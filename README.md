@@ -60,7 +60,7 @@ checks, even where the logs show nothing wrong.
   quarter of an hour: a workflow whose latest run failed becomes a "Fix the build" finding, which follows the
   workflow's latest failed run while it keeps failing and is marked fixed when it passes again, unless you acted on
   it or dismissed it. `senti build` checks now. Set `GITHUB_TOKEN` for a private repository, a higher rate limit
-  (GitHub allows 60 requests an hour without one) and the end of each failed job's log.
+  (GitHub allows 60 requests an hour without one) and the failed steps' failure lines from each failed job's log. GitHub serves job logs only to a logged-in caller, even for a public repository: a token with read access to public repositories is enough for those.
 - **Digest** (`senti digest`): the only thing people see. It is written only after enough hours of
   watching, holds at most 3 suggestions (and 10 a week), skips anything below the priority threshold or
   seen in only one bucket, and never repeats what was suggested, acted on, dismissed or fixed. When nothing
