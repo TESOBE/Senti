@@ -203,3 +203,32 @@ def test_a_finding_made_without_logs_is_read_again_once_they_can_be_read(monkeyp
     assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0, "refreshed": 1}
     assert "check available funds without params *** FAILED ***" in evidence(config)
     assert build.record(config)["refreshed"] == 0  # read once
+
+
+def test_when_maven_says_an_artifact_is_unavailable_the_line_saying_why_is_kept(monkeypatch):
+    monkeypatch.setattr(build, "BEFORE", 1)
+    monkeypatch.setattr(build, "AFTER", 0)
+    bom = "com.fasterxml.jackson:jackson-bom:pom:2.18.7"
+    log = "\n".join([f"[INFO] Artifact {bom} is present in the local repository, but cached from a remote repository ID "
+                     "that is unavailable in current build context, verifying that is downloadable from [central]",
+                     "Downloading from a: x", "Downloading from b: y", "Downloading from central: z",
+                     f"[ERROR] Non-resolvable import POM: {bom} (present, but unavailable): status code: 429"])
+    lines = build.log_lines(log, [])
+    assert lines[0].startswith("[INFO] Artifact") and lines[1] == "..." and lines[-1].endswith("429")
+
+
+def test_an_open_finding_is_read_again_once_after_a_restart(monkeypatch, config):
+    monkeypatch.setenv("GITHUB_TOKEN", "a-token")
+    monkeypatch.setattr(build, "pushed_to", lambda source: (REPO, "develop"))
+    def get(url, text=False):
+        if url.endswith("/logs"):
+            return LOG
+        if "/annotations" in url:
+            return []
+        if "/jobs" in url:
+            return {"jobs": [{"id": 9, "name": "test (5)", "conclusion": "failure", "steps": [STEP]}]}
+        return {"workflow_runs": [run(6, "Build", "failure")]}
+    monkeypatch.setattr(build, "_get", get)
+    assert build.record(config)["added"] == 1 and build.record(config)["refreshed"] == 0
+    monkeypatch.setattr(build, "_read_since_start", set())  # Senti was restarted
+    assert build.record(config)["refreshed"] == 1 and build.record(config)["refreshed"] == 0

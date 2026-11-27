@@ -43,11 +43,13 @@ LOG_MARK = "From its log"  # what a finding's evidence says before the log lines
 FAILURE_LINE = re.compile(r"\*\*\* (?:FAILED|RUN ABORTED|SUITE ABORTED) \*\*\*|\[ERROR\]|^##\[error\]|\berror:|"
                           r"\bFAIL(?:ED)?\b|Tests? failed|AssertionError|Exception:")
 BEFORE, AFTER = 3, 12  # lines kept around each failure line
+UNAVAILABLE = re.compile(r"([\w.-]+:[\w.-]+:[\w.-]+:[\w.-]+) \(present, but unavailable\)")  # Maven names the artifact
 ECHOED = re.compile(r"^(?:\x1b\[36;1m|##\[(?:group|endgroup)\])")  # the step's own script, which GitHub prints first
 STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z ?")
 DETAILS_MAX = 12000
 _cache: dict[tuple, tuple[float, dict]] = {}
 _lock = threading.Lock()
+_read_since_start: set[str] = set()  # the failed runs whose logs this process has read: each is read again once after a restart
 
 
 def _get(url: str, text: bool = False) -> dict | str:
@@ -198,6 +200,7 @@ def log_lines(log: str, failed_steps: list[dict]) -> list[str]:
     hits = [i for i, line in enumerate(lines) if FAILURE_LINE.search(line)]
     if not hits:
         return lines[-LOG_LINES:]
+    hits = sorted(set(hits) | set(_why_unavailable(lines, hits)))
     keep: list[int] = []
     for i in hits:
         keep += [j for j in range(max(0, i - BEFORE), min(len(lines), i + AFTER + 1)) if not keep or j > keep[-1]]
@@ -208,6 +211,18 @@ def log_lines(log: str, failed_steps: list[dict]) -> list[str]:
         picked.append(lines[j])
         last = j
     return picked
+
+
+def _why_unavailable(lines: list[str], hits: list[int]) -> list[int]:
+    """When Maven says an artifact is "present, but unavailable", the reason is said earlier, on the first line that
+    names that artifact, such as "cached from a remote repository ID that is unavailable in current build context"."""
+    named = {m.group(1) for i in hits for m in UNAVAILABLE.finditer(lines[i])}
+    first = {}
+    for i, line in enumerate(lines):
+        for artifact in named:
+            if artifact not in first and artifact in line and not UNAVAILABLE.search(line):
+                first[artifact] = i
+    return list(first.values())
 
 
 def _workflow_prefix(repo: str, branch: str | None, workflow: str) -> str:
@@ -282,10 +297,12 @@ def record(config: Config) -> dict:
                 continue
             key = prefix + str(run["id"])
             known = store.db.execute("SELECT evidence, status FROM findings WHERE key = ?", (key,)).fetchone()
-            if known:  # this failed run is a finding already: read it again only if its logs can now be read
-                if (os.environ.get("GITHUB_TOKEN") and LOG_MARK not in (known["evidence"] or "")
-                        and known["status"] in STILL_OPEN):
+            if known:  # this failed run is a finding already: read its logs again if they can now be read, or once
+                # after a restart, so a newer Senti picks what matters in them again
+                if (os.environ.get("GITHUB_TOKEN") and known["status"] in STILL_OPEN
+                        and (LOG_MARK not in (known["evidence"] or "") or key not in _read_since_start)):
                     store.upsert_finding(as_finding(_failure(repo, branch, run)))
+                    _read_since_start.add(key)
                     done["refreshed"] += 1
                 continue
             if still:  # the workflow still fails, at a later run: its finding follows it
@@ -294,6 +311,7 @@ def record(config: Config) -> dict:
             else:
                 done["added"] += 1
             store.upsert_finding(as_finding(_failure(repo, branch, run)))
+            _read_since_start.add(key)
         store.commit()
     finally:
         store.close()
