@@ -111,31 +111,31 @@ def test_a_failing_workflow_becomes_one_finding_that_follows_it_and_is_marked_fi
     monkeypatch.setattr(build, "_get", get)
 
     runs[:] = [run(5, "Build", "failure"), run(4, "Scan")]
-    assert build.record(config) == {"added": 1, "moved": 0, "fixed": 0}
-    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0}  # the same failed run: nothing new
+    assert build.record(config) == {"added": 1, "moved": 0, "fixed": 0, "refreshed": 0}
+    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0, "refreshed": 0}  # the same failed run: nothing new
     first = findings(config)
     assert [(f["key"], f["status"]) for f in first] == [("build:ada/OBP-API:develop:Build:5", "open")]
 
     runs[:] = [run(6, "Build", "failure", sha="1234567890abc"), run(5, "Build", "failure")]
-    assert build.record(config) == {"added": 0, "moved": 1, "fixed": 0}
+    assert build.record(config) == {"added": 0, "moved": 1, "fixed": 0, "refreshed": 0}
     moved = findings(config)
     assert moved[0]["id"] == first[0]["id"] and moved[0]["key"].endswith(":Build:6") and "123456789" in moved[0]["title"]
 
     runs[:] = [run(7, "Build"), *runs]
-    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 1}
+    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 1, "refreshed": 0}
     assert findings(config)[0]["status"] == "fixed"
 
     runs[:] = [run(8, "Build", "failure"), *runs]  # broken again: a new finding
-    assert build.record(config) == {"added": 1, "moved": 0, "fixed": 0}
+    assert build.record(config) == {"added": 1, "moved": 0, "fixed": 0, "refreshed": 0}
     assert [f["status"] for f in findings(config)] == ["fixed", "open"]
 
 
 def test_running_runs_change_nothing_and_no_checkout_means_no_build(monkeypatch, config):
     monkeypatch.setattr(build, "pushed_to", lambda source: (REPO, "develop"))
     fake(monkeypatch, [run(5, "Build", None, "in_progress")])
-    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0}
+    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0, "refreshed": 0}
     monkeypatch.setattr(build, "pushed_to", lambda source: None)
-    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0} and build.status(config) is None
+    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0, "refreshed": 0} and build.status(config) is None
 
 
 def test_one_instance_watches_each_build(monkeypatch, config):
@@ -144,3 +144,62 @@ def test_one_instance_watches_each_build(monkeypatch, config):
     c = replace(config, name="c", obp_api_source="/x", build_workflows=("Build",))
     none = replace(config, name="d", obp_api_source="")
     assert [x.name for x in build.watched([a, b, c, none])] == ["a", "c"]
+
+
+LOG = """2026-11-26T10:56:16.1Z ##[group]Run actions/checkout@v4
+2026-11-26T10:56:17.2Z checked out
+2026-11-26T10:59:24.1Z AccountApplicationTest:
+2026-11-26T11:00:02.5Z ##[group]Run echo "Checking shard 5 log for failing tests..."
+2026-11-26T11:00:02.5Z \x1b[36;1mif grep -E "\\*\\*\\* FAILED \\*\\*\\*" maven-build-shard5.log; then\x1b[0m
+2026-11-26T11:00:02.6Z 44550-    When We make a request v3.1.0 without all params
+2026-11-26T11:00:02.6Z 44554:  Scenario: We will check available funds without params *** FAILED ***
+2026-11-26T11:00:02.6Z 44555-  org.json4s.package$MappingException: No usable value for id
+2026-11-26T11:00:02.6Z Failing/aborted tests detected in shard 5.
+2026-11-26T11:00:02.6Z ##[error]Process completed with exit code 1.
+2026-11-26T11:00:03.1Z ##[group]Run actions/upload-artifact@v4
+2026-11-26T11:00:03.5Z Artifact maven-build-log-shard5 has been successfully uploaded!"""
+STEP = {"name": "Report failing tests", "conclusion": "failure",
+        "started_at": "2026-11-26T11:00:02Z", "completed_at": "2026-11-26T11:00:02Z"}
+
+
+def test_the_log_kept_is_the_failed_steps_failure_lines_without_times():
+    lines = build.log_lines(LOG, [STEP])
+    assert "  Scenario: We will check available funds without params *** FAILED ***" in "\n".join(lines)
+    assert any(line.endswith("MappingException: No usable value for id") for line in lines)
+    assert not any("upload-artifact" in line or "checked out" in line or line.startswith("2026-") or "grep" in line
+                   for line in lines)
+
+
+def test_without_failure_lines_the_end_of_the_failed_step_is_kept(monkeypatch):
+    monkeypatch.setattr(build, "LOG_LINES", 2)
+    quiet = "2026-11-26T11:00:02.1Z one\n2026-11-26T11:00:02.2Z two\n2026-11-26T11:00:02.3Z three\n2026-11-26T11:00:09.0Z later"
+    assert build.log_lines(quiet, [STEP]) == ["two", "three"]
+    assert build.log_lines("no times at all", []) == ["no times at all"]
+
+
+def evidence(config):
+    store = Store(config.db_path)
+    try:
+        return store.db.execute("SELECT evidence FROM findings ORDER BY id DESC").fetchone()[0]
+    finally:
+        store.close()
+
+
+def test_a_finding_made_without_logs_is_read_again_once_they_can_be_read(monkeypatch, config):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(build, "pushed_to", lambda source: (REPO, "develop"))
+    def get(url, text=False):
+        if url.endswith("/logs"):
+            return LOG
+        if "/annotations" in url:
+            return []
+        if "/jobs" in url:
+            return {"jobs": [{"id": 9, "name": "test (5)", "conclusion": "failure", "steps": [STEP]}]}
+        return {"workflow_runs": [run(5, "Build", "failure")]}
+    monkeypatch.setattr(build, "_get", get)
+    assert build.record(config)["added"] == 1
+    assert build.LOG_MARK not in evidence(config)
+    monkeypatch.setenv("GITHUB_TOKEN", "a-token")
+    assert build.record(config) == {"added": 0, "moved": 0, "fixed": 0, "refreshed": 1}
+    assert "check available funds without params *** FAILED ***" in evidence(config)
+    assert build.record(config)["refreshed"] == 0  # read once

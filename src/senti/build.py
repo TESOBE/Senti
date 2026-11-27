@@ -12,7 +12,8 @@ failed becomes a finding, "Fix the build", in the first instance that watches th
 failing, the same finding follows its latest failed run. When its latest run passes, the finding is marked fixed,
 unless the person has already acted on it or dismissed it. If it fails again later, that is a new finding.
 
-GITHUB_TOKEN, if set, is sent along: for a private repository, a higher rate limit, and the end of a failed job's log.
+GITHUB_TOKEN, if set, is sent along: for a private repository, a higher rate limit, and a failed job's log (GitHub serves
+job logs only to a logged-in caller, even for a public repository). Of the log, Senti keeps the failed steps' failure lines.
 Without it GitHub allows 60 requests an hour, which is why Senti checks by itself only every quarter of an hour.
 """
 
@@ -37,7 +38,13 @@ GITHUB_REMOTE = re.compile(r"github\.com[:/](?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:
 PASSED = {"success", "skipped", "neutral"}
 STILL_OPEN = ("open", "suggested", "accepted", "later")  # a build finding Senti may still move on or mark fixed
 KEY_PREFIX = "build:"
-LOG_LINES = 150  # Fix the build: the end of each failed job's log
+LOG_LINES = 150  # Fix the build: of each failed step's log, at most this many lines
+LOG_MARK = "From its log"  # what a finding's evidence says before the log lines; without it, the log was not read
+FAILURE_LINE = re.compile(r"\*\*\* (?:FAILED|RUN ABORTED|SUITE ABORTED) \*\*\*|\[ERROR\]|^##\[error\]|\berror:|"
+                          r"\bFAIL(?:ED)?\b|Tests? failed|AssertionError|Exception:")
+BEFORE, AFTER = 3, 12  # lines kept around each failure line
+ECHOED = re.compile(r"^(?:\x1b\[36;1m|##\[(?:group|endgroup)\])")  # the step's own script, which GitHub prints first
+STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z ?")
 DETAILS_MAX = 12000
 _cache: dict[tuple, tuple[float, dict]] = {}
 _lock = threading.Lock()
@@ -145,7 +152,7 @@ def check(repo: str, branch: str | None, workflows: tuple[str, ...] = ()) -> dic
 
 def _details(repo: str, run: dict) -> str:
     """The failed jobs and steps of a run, GitHub's error annotations and (with GITHUB_TOKEN, which job logs need)
-    the end of each failed job's log."""
+    what matters in each failed job's log (log_lines)."""
     api = f"https://api.github.com/repos/{repo}"
     details = []
     for job in _get(f"{api}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]:
@@ -161,11 +168,46 @@ def _details(repo: str, run: dict) -> str:
             logger.warning("Could not read the annotations of job %s: %s", job["id"], e)
         if os.environ.get("GITHUB_TOKEN"):
             try:
-                tail = _get(f"{api}/actions/jobs/{job['id']}/logs", text=True).splitlines()[-LOG_LINES:]
-                details.append("The end of its log:\n" + "\n".join(tail))
+                log = _get(f"{api}/actions/jobs/{job['id']}/logs", text=True)
+                failed_steps = [s for s in job.get("steps", []) if s.get("conclusion") == "failure"]
+                details.append(f"{LOG_MARK}:\n" + "\n".join(log_lines(log, failed_steps)))
             except httpx.HTTPError as e:
                 logger.warning("Could not read the log of job %s: %s", job["id"], e)
     return "\n".join(details)[-DETAILS_MAX:]
+
+
+def _second(iso: str | None) -> str | None:
+    return iso[:19] if iso else None
+
+
+def log_lines(log: str, failed_steps: list[dict]) -> list[str]:
+    """What matters in a failed job's log: the lines of its failed steps (by their start and end times, which each
+    log line carries), without the times or the steps' own scripts; of those, each failure line (a failed or aborted test, an error) with the
+    lines around it; else the end of the steps. At most LOG_LINES."""
+    lines = []
+    windows = [(_second(s.get("started_at")), _second(s.get("completed_at"))) for s in failed_steps]
+    for raw in log.splitlines():
+        m = STAMP.match(raw)
+        at = m.group(1) if m else None
+        if windows and at and not any(start and end and start <= at <= end for start, end in windows):
+            continue
+        line = raw[m.end():] if m else raw
+        if not ECHOED.match(line):
+            lines.append(line)
+    lines = lines or [line for line in (STAMP.sub("", raw) for raw in log.splitlines()) if not ECHOED.match(line)]
+    hits = [i for i, line in enumerate(lines) if FAILURE_LINE.search(line)]
+    if not hits:
+        return lines[-LOG_LINES:]
+    keep: list[int] = []
+    for i in hits:
+        keep += [j for j in range(max(0, i - BEFORE), min(len(lines), i + AFTER + 1)) if not keep or j > keep[-1]]
+    picked, last = [], None
+    for j in keep[:LOG_LINES]:
+        if last is not None and j != last + 1:
+            picked.append("...")
+        picked.append(lines[j])
+        last = j
+    return picked
 
 
 def _workflow_prefix(repo: str, branch: str | None, workflow: str) -> str:
@@ -216,14 +258,15 @@ def _still_open(store: Store, prefix: str) -> list:
 
 def record(config: Config) -> dict:
     """Bring the build findings up to date with the latest run of each workflow counted: a failing workflow's
-    finding is added or follows its latest failed run; a passing workflow's open finding is marked fixed.
-    Returns how many were added, moved on to a later run and marked fixed (all 0 if there is no build)."""
+    finding is added or follows its latest failed run; a passing workflow's open finding is marked fixed. A finding
+    made before Senti could read job logs (no GITHUB_TOKEN then) is read again once it can.
+    Returns how many were added, moved on to a later run, marked fixed and read again (all 0 if there is no build)."""
     where = pushed_to(config.obp_api_source)
     if not where:
-        return {"added": 0, "moved": 0, "fixed": 0}
+        return {"added": 0, "moved": 0, "fixed": 0, "refreshed": 0}
     repo, branch = where
     latest = latest_runs(repo, branch, config.build_workflows)
-    done = {"added": 0, "moved": 0, "fixed": 0}
+    done = {"added": 0, "moved": 0, "fixed": 0, "refreshed": 0}
     store = Store(config.db_path)
     try:
         for name, run in latest.items():
@@ -238,8 +281,13 @@ def record(config: Config) -> dict:
                     done["fixed"] += 1
                 continue
             key = prefix + str(run["id"])
-            if store.db.execute("SELECT 1 FROM findings WHERE key = ?", (key,)).fetchone():
-                continue  # this failed run is a finding already
+            known = store.db.execute("SELECT evidence, status FROM findings WHERE key = ?", (key,)).fetchone()
+            if known:  # this failed run is a finding already: read it again only if its logs can now be read
+                if (os.environ.get("GITHUB_TOKEN") and LOG_MARK not in (known["evidence"] or "")
+                        and known["status"] in STILL_OPEN):
+                    store.upsert_finding(as_finding(_failure(repo, branch, run)))
+                    done["refreshed"] += 1
+                continue
             if still:  # the workflow still fails, at a later run: its finding follows it
                 store.db.execute("UPDATE findings SET key = ? WHERE id = ?", (key, still[0]["id"]))
                 done["moved"] += 1
