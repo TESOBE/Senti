@@ -667,8 +667,17 @@ function renderBuild(b) {
                           unknown: ['?', 'Build unknown'] }[b.state] || ['?', b.state];
   $('build').replaceChildren(el('b', { textContent: `${mark} ${label}` }), ' ',
     b.state === 'ok' ? b.text.replace(/^Build OK: /, '') : b.text, ' · ', el('a', { href: b.url, textContent: 'GitHub Actions' }),
-    ...(b.state === 'failing' && !state.overview.fix_unavailable ? [' ', fixBuildButton()] : []));
+    ...(b.state !== 'failing' || state.overview.fix_unavailable ? []
+      : buildFix() ? [' ', el('span', { className: 'sub' }, withFindingLinks(buildFixText(buildFix())))] : [' ', fixBuildButton()]));
 }
+
+// The build's finding while Senti is fixing it (queued, running or ready), so the build line says so and is not
+// offered again
+const buildFix = () => state.findings.find((f) => (f.key || '').startsWith('build:')
+                                                  && ['queued', 'running', 'staged'].includes(f.fix_status));
+const buildFixText = (f) => ({ queued: `Fix the build: #${f.id} is in the Fix this queue.`,
+                               running: `Senti is fixing the build: #${f.id}.`,
+                               staged: `Senti's fix of the build is ready to review: #${f.id}.` })[f.fix_status];
 
 // Whether the endpoints Senti reads (log cache, Telemetry, aggregate metrics, or an app's /monitoring) refuse a
 // call with no token, as checked hourly by the collector (every poll while it cannot tell)
@@ -1128,11 +1137,11 @@ function fixBuildButton() {
     btn.disabled = true;
     said.textContent = ' Reading the build from GitHub…';
     try {
-      const done = await api('/api/fix-queue/fix-the-build', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                               body: '{}' });
+      await api('/api/fix-queue/fix-the-build', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: '{}' });
       state.findings = await api('/api/findings');
       renderFixQueue();
-      said.textContent = ` #${done.finding_id} is at the head of the Fix this queue.`;
+      renderBuild(state.overview.build);  // the build line now says the build is being fixed, with a link to its finding
     } catch (e) {
       said.textContent = ` Could not: ${e.message}`;
       btn.disabled = false;
