@@ -25,6 +25,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The OBP-API version of each call: one that serves it. obp-api-contract/contract.json checks each against what OBP-API documents
+ROOT_VERSION = "v5.1.0"
+LOG_CACHE_VERSION = "v5.1.0"
+TELEMETRY_VERSION = "v7.0.0"
+AGGREGATE_METRICS_VERSION = "v6.0.0"
+
 PLATFORM_APP_API_VERSION = "v7.0.0"
 # OBP-API's error when a declared Scope names a Role it does not know (among other checks)
 UNKNOWN_ROLE_DECLARED = "OBP-35048"
@@ -164,7 +170,7 @@ class ObpSource(Source):
 
     def root(self) -> dict:
         """The instance's API info, with the git_commit it runs. Public: no token needed."""
-        url = f"{self.config.obp_base_url}/obp/{self.config.root_api_version}/root"
+        url = f"{self.config.obp_base_url}/obp/{ROOT_VERSION}/root"
         response = self._send("GET", url)
         if response.status_code != 200:
             raise OBPError(f"GET {url} failed ({response.status_code}): {response.text[:300]}")
@@ -172,16 +178,16 @@ class ObpSource(Source):
 
     def log_cache(self, level: str, limit: int) -> list[str]:
         """Raw log messages of one level, newest first."""
-        body = self._request("GET", self.config.log_cache_api_version, f"system/log-cache/{level}", {"limit": limit})
+        body = self._request("GET", LOG_CACHE_VERSION, f"system/log-cache/{level}", {"limit": limit})
         return [entry["message"] for entry in body.get("entries", [])]
 
     def telemetry(self) -> dict:
-        return self._request("GET", self.config.telemetry_api_version, "management/telemetry")
+        return self._request("GET", TELEMETRY_VERSION, "management/telemetry")
 
     def aggregate_metrics(self, from_ts: int, to_ts: int) -> dict:
         """Call count, response times (ms) and distinct users/consumers/consents for calls in [from_ts, to_ts)."""
         params = {"from_date": _obp_date(from_ts), "to_date": _obp_date(to_ts)}
-        body = self._request("GET", self.config.aggregate_metrics_api_version, "management/aggregate-metrics", params)
+        body = self._request("GET", AGGREGATE_METRICS_VERSION, "management/aggregate-metrics", params)
         # Versions before v6.0.0 return a one-element list
         return (body[0] if body else {}) if isinstance(body, list) else body
 
@@ -258,9 +264,9 @@ class ObpSource(Source):
     def secured_paths(self) -> list[str]:
         """OBP-API's log cache, Telemetry and aggregate metrics."""
         c = self.config
-        return ([f"/obp/{c.log_cache_api_version}/system/log-cache/{level}" for level in [*c.log_levels, "all"]]
-                + [f"/obp/{c.telemetry_api_version}/management/telemetry",
-                   f"/obp/{c.aggregate_metrics_api_version}/management/aggregate-metrics"])
+        return ([f"/obp/{LOG_CACHE_VERSION}/system/log-cache/{level}" for level in [*c.log_levels, "all"]]
+                + [f"/obp/{TELEMETRY_VERSION}/management/telemetry",
+                   f"/obp/{AGGREGATE_METRICS_VERSION}/management/aggregate-metrics"])
 
     def before_poll(self, store: "Store") -> None:
         """Tell OBP-API which Scopes Senti needs, and say which are missing.

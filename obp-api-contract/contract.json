@@ -7,11 +7,11 @@
    "path": "/obp/v5.1.0/root",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "f\"{self.config.obp_base_url}/obp/{self.config.root_api_version}/root\""
+    "f\"{self.config.obp_base_url}/obp/{ROOT_VERSION}/root\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_ROOT_API_VERSION\", \"v5.1.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "ROOT_VERSION = \"v5.1.0\""
    },
    "reads": [
     "git_commit"
@@ -23,12 +23,12 @@
    "path": "/obp/v5.1.0/system/log-cache/error",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.log_cache_api_version, f\"system/log-cache/{level}\", {\"limit\": limit})",
-    "f\"/obp/{c.log_cache_api_version}/system/log-cache/{level}\""
+    "self._request(\"GET\", LOG_CACHE_VERSION, f\"system/log-cache/{level}\", {\"limit\": limit})",
+    "f\"/obp/{LOG_CACHE_VERSION}/system/log-cache/{level}\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_LOG_CACHE_API_VERSION\", \"v5.1.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "LOG_CACHE_VERSION = \"v5.1.0\""
    },
    "reads": [
     "entries[].message"
@@ -43,12 +43,12 @@
    "path": "/obp/v5.1.0/system/log-cache/warning",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.log_cache_api_version, f\"system/log-cache/{level}\", {\"limit\": limit})",
-    "f\"/obp/{c.log_cache_api_version}/system/log-cache/{level}\""
+    "self._request(\"GET\", LOG_CACHE_VERSION, f\"system/log-cache/{level}\", {\"limit\": limit})",
+    "f\"/obp/{LOG_CACHE_VERSION}/system/log-cache/{level}\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_LOG_CACHE_API_VERSION\", \"v5.1.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "LOG_CACHE_VERSION = \"v5.1.0\""
    },
    "reads": [
     "entries[].message"
@@ -63,12 +63,12 @@
    "path": "/obp/v5.1.0/system/log-cache/info",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.log_cache_api_version, f\"system/log-cache/{level}\", {\"limit\": limit})",
-    "f\"/obp/{c.log_cache_api_version}/system/log-cache/{level}\""
+    "self._request(\"GET\", LOG_CACHE_VERSION, f\"system/log-cache/{level}\", {\"limit\": limit})",
+    "f\"/obp/{LOG_CACHE_VERSION}/system/log-cache/{level}\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_LOG_CACHE_API_VERSION\", \"v5.1.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "LOG_CACHE_VERSION = \"v5.1.0\""
    },
    "reads": [
     "entries[].message"
@@ -83,12 +83,12 @@
    "path": "/obp/v5.1.0/system/log-cache/debug",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.log_cache_api_version, f\"system/log-cache/{level}\", {\"limit\": limit})",
-    "f\"/obp/{c.log_cache_api_version}/system/log-cache/{level}\""
+    "self._request(\"GET\", LOG_CACHE_VERSION, f\"system/log-cache/{level}\", {\"limit\": limit})",
+    "f\"/obp/{LOG_CACHE_VERSION}/system/log-cache/{level}\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_LOG_CACHE_API_VERSION\", \"v5.1.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "LOG_CACHE_VERSION = \"v5.1.0\""
    },
    "reads": [
     "entries[].message"
@@ -103,12 +103,12 @@
    "path": "/obp/v5.1.0/system/log-cache/trace",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.log_cache_api_version, f\"system/log-cache/{level}\", {\"limit\": limit})",
-    "f\"/obp/{c.log_cache_api_version}/system/log-cache/{level}\""
+    "self._request(\"GET\", LOG_CACHE_VERSION, f\"system/log-cache/{level}\", {\"limit\": limit})",
+    "f\"/obp/{LOG_CACHE_VERSION}/system/log-cache/{level}\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_LOG_CACHE_API_VERSION\", \"v5.1.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "LOG_CACHE_VERSION = \"v5.1.0\""
    },
    "reads": [
     "entries[].message"
@@ -123,12 +123,12 @@
    "path": "/obp/v5.1.0/system/log-cache/all",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.log_cache_api_version, f\"system/log-cache/{level}\", {\"limit\": limit})",
-    "f\"/obp/{c.log_cache_api_version}/system/log-cache/{level}\""
+    "self._request(\"GET\", LOG_CACHE_VERSION, f\"system/log-cache/{level}\", {\"limit\": limit})",
+    "f\"/obp/{LOG_CACHE_VERSION}/system/log-cache/{level}\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_LOG_CACHE_API_VERSION\", \"v5.1.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "LOG_CACHE_VERSION = \"v5.1.0\""
    },
    "reads": [
     "entries[].message"
@@ -143,12 +143,12 @@
    "path": "/obp/v7.0.0/management/telemetry",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.telemetry_api_version, \"management/telemetry\")",
-    "f\"/obp/{c.telemetry_api_version}/management/telemetry\""
+    "self._request(\"GET\", TELEMETRY_VERSION, \"management/telemetry\")",
+    "f\"/obp/{TELEMETRY_VERSION}/management/telemetry\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_TELEMETRY_API_VERSION\", \"v7.0.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "TELEMETRY_VERSION = \"v7.0.0\""
    },
    "reads": [
     "api_instance_id",
@@ -165,12 +165,12 @@
    "path": "/obp/v6.0.0/management/aggregate-metrics",
    "source": "src/senti/packs/obp/api_source.py",
    "needles": [
-    "self._request(\"GET\", self.config.aggregate_metrics_api_version, \"management/aggregate-metrics\", params)",
-    "f\"/obp/{c.aggregate_metrics_api_version}/management/aggregate-metrics\""
+    "self._request(\"GET\", AGGREGATE_METRICS_VERSION, \"management/aggregate-metrics\", params)",
+    "f\"/obp/{AGGREGATE_METRICS_VERSION}/management/aggregate-metrics\""
    ],
    "version_from": {
-    "source": "src/senti/config.py",
-    "needle": "env(\"OBP_AGGREGATE_METRICS_API_VERSION\", \"v6.0.0\")"
+    "source": "src/senti/packs/obp/api_source.py",
+    "needle": "AGGREGATE_METRICS_VERSION = \"v6.0.0\""
    },
    "reads": [
     "count",

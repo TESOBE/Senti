@@ -5,6 +5,7 @@ from dataclasses import replace
 import httpx
 
 from senti.collector import SECURED, Collector
+from senti.packs.obp import api_source
 from senti.sources import source_for
 from senti.store import Store
 
@@ -30,10 +31,10 @@ def test_obp_api_is_secured_when_its_log_cache_telemetry_and_metrics_refuse_with
     state, asked, _ = check(replace(config, obp_base_url="http://obp", log_levels=["error"]), lambda path: 401)
     assert state["verdict"] == "secured"
     assert [r.url.path for r in asked] == [
-        f"/obp/{config.log_cache_api_version}/system/log-cache/error",
-        f"/obp/{config.log_cache_api_version}/system/log-cache/all",
-        f"/obp/{config.telemetry_api_version}/management/telemetry",
-        f"/obp/{config.aggregate_metrics_api_version}/management/aggregate-metrics"]
+        f"/obp/{api_source.LOG_CACHE_VERSION}/system/log-cache/error",
+        f"/obp/{api_source.LOG_CACHE_VERSION}/system/log-cache/all",
+        f"/obp/{api_source.TELEMETRY_VERSION}/management/telemetry",
+        f"/obp/{api_source.AGGREGATE_METRICS_VERSION}/management/aggregate-metrics"]
     assert not any("authorization" in r.headers for r in asked)
 
 

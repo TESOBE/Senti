@@ -1,7 +1,7 @@
 """The OBP-API version every Sentinel call uses.
 
 OBP-API deployments can switch off the versions below v5.1.0, so every path Sentinel sends to OBP-API must use
-v5.1.0 or newer. Sentinel builds some paths from a version setting (OBP_ROOT_API_VERSION ...), so this test reads
+v5.1.0 or newer. This test reads
 the sources and the example settings and fails on any `obp/vX.Y.Z` below v5.1.0, and on any version written on its
 own as a value (`"v4.0.0"`, `=v4.0.0`), that is not listed in BELOW_V510. So a new call on an old version cannot
 slip in.
