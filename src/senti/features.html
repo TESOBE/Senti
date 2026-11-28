@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Senti: feature requests</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+// The theme chosen on the main page, if any
+try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
+<style>
+:root {
+  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --accent: #0B5F5B;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); }
+header { background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { max-width: 760px; margin: 0 auto; padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.bar strong { font-size: 18px; }
+a { color: var(--accent); }
+main { max-width: 760px; margin: 0 auto; padding: 8px 16px 64px; overflow-wrap: break-word; }
+h1 { font-size: 28px; line-height: 1.2; margin: 24px 0 8px; }
+h2 { font-size: 20px; margin: 40px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 16px; margin: 24px 0 4px; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 16px; }
+code { font: 14px var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+pre { font: 13px/1.4 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px; overflow-x: auto; }
+table { border-collapse: collapse; } th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+li { margin: 4px 0; }
+.source { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 40px; }
+.item { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+.item h2 { font-size: 17px; margin: 0 0 4px; padding: 0; border: 0; }
+.meta { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+.item p { margin: 4px 0; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+footer.from { margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; text-align: center; }
+footer.from a { color: inherit; }
+
+label { display: block; font-weight: 600; margin: 20px 0 4px; }
+.hint { color: var(--muted); font-size: 14px; margin: 0 0 6px; font-weight: 400; }
+select, textarea, input[type=file] { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; }
+select { width: auto; min-width: 280px; }
+textarea { min-height: 160px; resize: vertical; }
+button.primary { font: inherit; font-weight: 600; margin-top: 20px; padding: 8px 18px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button.primary:disabled { opacity: .6; cursor: default; }
+.status { margin: 12px 0 0; }
+.status.error { color: #9A3A0A; }
+.item pre { margin: 8px 0 0; max-height: 200px; }
+button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: inherit; cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+.parts { padding-left: 24px; margin: 8px 0; }
+.parts > li { margin: 10px 0; }
+.part-title { font-weight: 600; }
+.part-state { color: var(--muted); font-size: 14px; }
+.part-state.staged { color: var(--accent); font-weight: 600; }
+.detail { white-space: pre-wrap; margin: 2px 0; font-size: 15px; }
+.report { white-space: pre-wrap; margin: 4px 0; font-size: 15px; }
+input[type=text] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; width: 100%; }
+.item textarea { min-height: 70px; background: var(--bg); }
+.check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+.check input { width: auto; }
+.edit-part { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 8px 0; }
+.log { max-height: 320px; overflow: auto; font: 12px/1.4 var(--mono); white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-top: 6px; }
+</style>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='28' role='img' aria-label='Senti' viewBox='0 0 96 110' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="28" role="img" aria-label="Senti" viewBox="0 0 96 110" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/">Back to the suggestions</a>
+  </div>
+</header>
+<main>
+<h1>Feature requests</h1>
+<p class="lead">Ask Senti to build something a service does not do yet. Claude reads the code and plans it in parts, each the size of one commit. When you press Start, Senti builds the first part and stages it in your working tree. You review and commit it, and Senti goes on with the next part.</p>
+<form id="form">
+  <label for="service">Service</label>
+  <select id="service" required></select>
+  <label for="instance">Instance <span class="hint">its checkout is where the parts are staged</span></label>
+  <select id="instance" required></select>
+  <label for="text">What the feature should do</label>
+  <p class="hint">What it is for, who uses it, and what you expect to see. Leave out passwords and other secrets.</p>
+  <textarea id="text" required></textarea>
+  <label for="file">Attach a file <span class="hint">optional, such as a spec</span></label>
+  <input type="file" id="file">
+  <p class="hint" id="file-note" hidden></p>
+  <label class="check"><input type="checkbox" id="tests" checked> Build each part with its tests</label>
+  <p class="hint">Without them, Claude adds tests and checks they compile, and your CI runs them.</p>
+  <button type="submit" class="primary" id="send">Plan it</button>
+  <p class="status" id="status" role="status"></p>
+</form>
+<h2 id="list-head">Feature requests</h2>
+<p class="status" id="queue" role="status" hidden></p>
+<div id="list"><p class="meta">Choose an instance.</p></div>
+</main>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<script>
+// What is shown comes from Senti's databases and from people: set as text, never as HTML.
+const ATTACHMENT_MAX_CHARS = 1000000;
+const FOLLOW_SECONDS = 5;  // how often the page looks again while Claude is planning or building
+const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const $ = (id) => document.getElementById(id);
+const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleString() : '';
+const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? 'just now' : `${m} min ago`; };
+let instances = [], attachment = null, timer = null;
+let editing = null;  // the request whose parts are being edited: {id, parts}
+const openLogs = new Set();  // parts whose log is shown
+const STATES = { planning: 'Being planned', failed: 'Could not be planned', planned: 'Planned: not started', building: 'Being built',
+  waiting: 'Waiting for you: a part is staged', stopped: 'Stopped: press Carry on to go on', done: 'Done' };
+const PART_STATES = { queued: 'Queued', running: 'Being built', staged: 'Staged in your working tree: review it, then Commit or Discard',
+  committed: 'Committed', discarded: 'Discarded', failed: 'Not built', skipped: 'Found done already' };
+
+const instance = () => $('instance').value;
+const api = async (path, body) => {
+  const r = await fetch(path + (path.includes('?') ? '&' : '?') + 'instance=' + encodeURIComponent(instance()),
+    body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = await r.json();
+  if (!r.ok) throw new Error(answer.error || r.statusText);
+  return answer;
+};
+
+function fillInstances(wanted) {
+  const service = $('service').value;
+  const mine = instances.filter((i) => i.service === service)
+    .sort((a, b) => (a.environment_rank - b.environment_rank) || a.name.localeCompare(b.name));
+  $('instance').replaceChildren(...mine.map((i) => el('option', { value: i.name, textContent: `${i.name} (${i.environment})`, selected: i.name === wanted })));
+  show();
+}
+
+// A button that runs `act`, shows its error next to it, and reads the list again
+function button(label, act, title) {
+  const b = el('button', { type: 'button', textContent: label, title: title || '' });
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    const said = b.parentElement.querySelector('.said');
+    try { await act(); if (said) said.textContent = ''; } catch (e) { if (said) said.textContent = e.message; }
+    b.disabled = false;
+    show();
+  });
+  return b;
+}
+
+async function showLog(part, box) {
+  try {
+    const steps = await api(`/api/wanted/parts/${part.id}/log`);
+    box.textContent = steps.map((s) => `${new Date(s.ts * 1000).toLocaleTimeString()} ${s.kind}: ${s.text}`).join('\n') || 'Nothing yet.';
+  } catch (e) { box.textContent = 'Could not read it: ' + e.message; }
+}
+
+function partItem(part) {
+  const li = el('li', {}, [el('div', { className: 'part-title', textContent: part.title })]);
+  if (part.detail) li.append(el('p', { className: 'detail', textContent: part.detail }));
+  if (part.fix_status) {
+    let state = PART_STATES[part.fix_status] || part.fix_status;
+    if (part.fix_status === 'running' && part.progress) state += `, started ${ago(part.progress.started)}. Now: ${part.progress.step}`;
+    li.append(el('p', { className: 'part-state' + (part.fix_status === 'staged' ? ' staged' : ''), textContent: state }));
+  }
+  if (part.fix && part.fix_status !== 'queued') li.append(el('p', { className: 'report', textContent: part.fix }));
+  if (part.fix_status === 'staged') {
+    const files = part.fix_files.join(', ');
+    li.append(el('p', { className: 'meta', textContent: `Files: ${files}` + (part.index === 'unstaged' ? ' (unstaged: press Stage before Commit)' : part.index === 'partly' ? ' (partly staged)' : '') }));
+    const message = el('input', { type: 'text', value: part.fix_message || part.title, 'aria-label': 'Commit message' });
+    li.append(el('label', { textContent: 'Commit message' }), message,
+      el('div', { className: 'actions' }, [
+        button('Stage', () => api(`/api/wanted/parts/${part.id}/stage`, {}), 'git add its files again, with your changes'),
+        button('Unstage', () => api(`/api/wanted/parts/${part.id}/unstage`, {})),
+        button('Commit', () => api(`/api/wanted/parts/${part.id}/commit`, { message: message.value }), 'Commit it, then Senti builds the next part'),
+        button('Discard', () => api(`/api/wanted/parts/${part.id}/discard`, {}), 'Take it back out of your working tree; the request stops until Carry on'),
+        el('span', { className: 'said status error' }),
+      ]));
+  }
+  if (part.fix_status && part.fix_status !== 'queued') {
+    const box = el('div', { className: 'log', hidden: !openLogs.has(part.id) });
+    const toggle = el('button', { type: 'button', textContent: openLogs.has(part.id) ? 'Hide what Claude did' : 'What Claude did' });
+    toggle.addEventListener('click', () => {
+      if (openLogs.has(part.id)) { openLogs.delete(part.id); box.hidden = true; toggle.textContent = 'What Claude did'; }
+      else { openLogs.add(part.id); box.hidden = false; toggle.textContent = 'Hide what Claude did'; showLog(part, box); }
+    });
+    if (openLogs.has(part.id)) showLog(part, box);
+    li.append(el('div', { className: 'actions' }, [toggle]), box);
+  }
+  return li;
+}
+
+function editor(request) {
+  const box = el('div', {});
+  const draw = () => {
+    box.replaceChildren(...editing.parts.map((part, i) => {
+      const title = el('input', { type: 'text', value: part.title, 'aria-label': `Part ${i + 1} title` });
+      const detail = el('textarea', { value: part.detail, 'aria-label': `Part ${i + 1} detail` });
+      title.addEventListener('input', () => { part.title = title.value; });
+      detail.addEventListener('input', () => { part.detail = detail.value; });
+      const move = (by) => { const j = i + by; if (j < 0 || j >= editing.parts.length) return; [editing.parts[i], editing.parts[j]] = [editing.parts[j], editing.parts[i]]; draw(); };
+      const up = el('button', { type: 'button', textContent: 'Up', disabled: i === 0 }); up.addEventListener('click', () => move(-1));
+      const down = el('button', { type: 'button', textContent: 'Down', disabled: i === editing.parts.length - 1 }); down.addEventListener('click', () => move(1));
+      const drop = el('button', { type: 'button', textContent: 'Remove' }); drop.addEventListener('click', () => { editing.parts.splice(i, 1); draw(); });
+      return el('div', { className: 'edit-part' }, [el('p', { className: 'meta', textContent: `Part ${request.parts.filter(done).length + i + 1}` }), title, detail, el('div', { className: 'actions' }, [up, down, drop])]);
+    }));
+    const add = el('button', { type: 'button', textContent: 'Add a part' }); add.addEventListener('click', () => { editing.parts.push({ title: '', detail: '' }); draw(); });
+    const save = button('Save the parts', async () => { await api(`/api/wanted/${request.id}/parts`, { parts: editing.parts }); editing = null; });
+    const cancel = el('button', { type: 'button', textContent: 'Cancel' }); cancel.addEventListener('click', () => { editing = null; show(); });
+    box.append(el('div', { className: 'actions' }, [add, save, cancel, el('span', { className: 'said status error' })]));
+  };
+  draw();
+  return box;
+}
+
+const done = (part) => part.fix_status === 'committed' || part.fix_status === 'skipped';
+
+function requestItem(request) {
+  const item = el('div', { className: 'item' }, [
+    el('p', { className: 'meta', textContent: `${fmt(request.ts)} · ${STATES[request.state] || request.state}` + (request.tests ? '' : ' · without tests')
+      + (request.attachment_chars ? ` · attached ${request.attachment_name || 'a file'}` : '') }),
+    el('p', { className: 'detail', textContent: request.text }),
+  ]);
+  for (const note of request.notes) item.append(el('p', { className: 'detail meta', textContent: 'Added: ' + note }));
+  if (request.planning) item.append(el('p', { className: 'status', textContent: `Claude is planning it, started ${ago(request.planning.started)}.` + (request.planning.step ? ` Now: ${request.planning.step}` : '') }));
+  if (request.state === 'failed') item.append(el('p', { className: 'status error', textContent: request.plan_error }));
+  if (request.plan) item.append(el('h3', { textContent: 'The plan' }), el('p', { className: 'detail', textContent: request.plan }));
+  const idle = ['planned', 'stopped', 'failed', 'done'].includes(request.state);
+  if (request.questions.length) item.append(el('h3', { textContent: 'Questions from Claude' }), el('ol', {}, request.questions.map((q) => el('li', { textContent: q }))));
+  if (request.questions.length && request.state === 'planned')
+    item.append(el('p', { className: 'meta', textContent: 'Answer them in the note below and press Plan again, or Start if the plan is right as it is.' }));
+  const editingThis = editing && editing.id === request.id;
+  if (request.parts.length) {
+    item.append(el('h3', { textContent: 'Parts' }));
+    const shown = editingThis ? request.parts.filter(done) : request.parts;
+    item.append(el('ol', { className: 'parts' }, shown.map(partItem)));
+    if (editingThis) item.append(editor(request));
+  }
+  if (idle && !editingThis) {
+    const note = el('textarea', { placeholder: 'A note for Claude (optional): answers to its questions, or what to do differently', 'aria-label': 'Note' });
+    const buttons = [];
+    if (request.state === 'planned' || request.state === 'stopped')
+      buttons.push(button(request.state === 'planned' ? 'Start' : 'Carry on', () => api(`/api/wanted/${request.id}/start`, { note: note.value }),
+        'Build the next part; the note goes with it'));
+    buttons.push(button('Plan again', () => api(`/api/wanted/${request.id}/plan`, { note: note.value }), 'Plan the parts not done yet again, with the note'));
+    if (request.parts.some((p) => !done(p)))
+      buttons.push(button('Edit the parts', async () => { editing = { id: request.id, parts: request.parts.filter((p) => !done(p)).map((p) => ({ title: p.title, detail: p.detail })) }; }));
+    buttons.push(button('Remove', async () => { if (confirm('Remove this feature request? Commits made for it stay.')) await api(`/api/wanted/${request.id}/remove`, {}); }));
+    item.append(note, el('div', { className: 'actions' }, [...buttons, el('span', { className: 'said status error' })]));
+  }
+  return item;
+}
+
+async function show() {
+  const name = instance();
+  $('list-head').textContent = name ? `Feature requests on ${name}` : 'Feature requests';
+  if (!name) return $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Choose an instance.' }));
+  history.replaceState(null, '', '/features?instance=' + encodeURIComponent(name));
+  clearTimeout(timer);
+  // While a note, a commit message or the parts are being written, the list is not drawn again under the person
+  const writing = document.activeElement && document.activeElement.closest('#list') && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName);
+  try {
+    const answer = await api('/api/wanted');
+    if (name !== instance()) return;
+    $('queue').hidden = !(answer.unavailable || answer.waiting);
+    $('queue').textContent = answer.unavailable ? `Parts cannot be built here: ${answer.unavailable}.` : answer.waiting ? `The queue waits: ${answer.waiting}.` : '';
+    const busy = answer.requests.some((r) => ['planning', 'building'].includes(r.state));
+    if (busy) timer = setTimeout(show, FOLLOW_SECONDS * 1000);
+    if (writing) { if (!busy) timer = setTimeout(show, FOLLOW_SECONDS * 1000); return; }
+    $('list').replaceChildren(...(answer.requests.length ? answer.requests.map(requestItem) : [el('p', { className: 'meta', textContent: 'None yet.' })]));
+  } catch (e) {
+    $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Could not read the feature requests: ' + e.message }));
+  }
+}
+
+$('service').addEventListener('change', () => fillInstances());
+$('instance').addEventListener('change', () => { editing = null; show(); });
+$('file').addEventListener('change', async () => {
+  const file = $('file').files[0];
+  attachment = null;
+  $('file-note').hidden = true;
+  if (!file) return;
+  let text = await file.text();
+  if (text.length > ATTACHMENT_MAX_CHARS) {
+    text = text.slice(0, ATTACHMENT_MAX_CHARS);
+    $('file-note').textContent = `The file is long, so only its first ${ATTACHMENT_MAX_CHARS.toLocaleString()} characters will be sent.`;
+    $('file-note').hidden = false;
+  }
+  attachment = { name: file.name, text };
+});
+
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const text = $('text').value.trim();
+  $('status').className = 'status';
+  if (!instance() || !text) { $('status').textContent = 'Choose the service and instance, and say what the feature should do.'; return; }
+  $('send').disabled = true;
+  $('status').textContent = 'Sending…';
+  try {
+    await api('/api/wanted', { text, attachment_name: attachment?.name ?? null, attachment: attachment?.text ?? null, tests: $('tests').checked });
+    $('status').textContent = 'Claude is reading the code and planning it. The plan shows below when it is ready, usually in a few minutes.';
+    $('text').value = ''; $('file').value = ''; attachment = null; $('file-note').hidden = true;
+    show();
+  } catch (e) {
+    $('status').className = 'status error';
+    $('status').textContent = 'Could not send it: ' + e.message;
+  } finally {
+    $('send').disabled = false;
+  }
+});
+
+(async () => {
+  try {
+    instances = await fetch('/api/instances').then((r) => r.json());
+    const wanted = new URLSearchParams(location.search).get('instance');
+    const first = instances.find((i) => i.name === wanted) || instances[0];
+    const services = [...new Set(instances.map((i) => i.service))].sort();
+    $('service').replaceChildren(...services.map((s) => el('option', { value: s, textContent: s, selected: first && s === first.service })));
+    fillInstances(first?.name);
+  } catch (e) {
+    $('status').className = 'status error';
+    $('status').textContent = 'Could not read the services: ' + e.message;
+  }
+})();
+</script>
+</body>
+</html>

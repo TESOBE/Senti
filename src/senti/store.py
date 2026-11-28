@@ -210,6 +210,51 @@ CREATE TABLE IF NOT EXISTS noticed (
     finding_id      INTEGER REFERENCES findings(id),  -- the finding it raised or updated, if any
     answer          TEXT                   -- what the analyst found, in a sentence or two
 );
+
+-- What a person wants a service to do that it does not do yet (Feature request), and Claude's plan for it.
+CREATE TABLE IF NOT EXISTS wanted (
+    id              INTEGER PRIMARY KEY,
+    ts              INTEGER NOT NULL,
+    text            TEXT NOT NULL,         -- what the person wants, in their words
+    attachment_name TEXT,                  -- a file they added, such as a spec
+    attachment      TEXT,
+    notes           TEXT NOT NULL DEFAULT '[]',  -- JSON list: what they added later (Plan again), oldest first
+    tests           INTEGER NOT NULL DEFAULT 1,  -- each part is built with its tests (0: without; CI runs them)
+    plan_status     TEXT,                  -- planning | planned | failed
+    plan_pid        INTEGER,               -- the Senti process planning it, to tell a stale 'planning' row
+    plan            TEXT,                  -- Claude's summary of the plan
+    questions       TEXT NOT NULL DEFAULT '[]',  -- JSON list: what Claude would like the person to answer
+    plan_error      TEXT,
+    planned_at      INTEGER
+);
+
+-- The parts of a feature request's plan, in order: each is built, staged and committed on its own, one commit each.
+CREATE TABLE IF NOT EXISTS wanted_parts (
+    id          INTEGER PRIMARY KEY,
+    wanted_id   INTEGER NOT NULL REFERENCES wanted(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,          -- 1, 2, 3, ...
+    title       TEXT NOT NULL,
+    detail      TEXT NOT NULL,
+    comment     TEXT,                      -- the person's note for building it, or building it again
+    fix_status  TEXT,                      -- NULL (not built yet) | queued | running | staged | committed | discarded
+                                           -- | failed | skipped
+    fix         TEXT,                      -- what Claude reported, or the commit
+    fix_at      INTEGER,
+    fix_message TEXT,
+    fix_files   TEXT,
+    fix_patch   TEXT
+);
+CREATE INDEX IF NOT EXISTS wanted_parts_wanted ON wanted_parts(wanted_id);
+
+-- Everything Claude and Senti did while building a part (its latest build), as fix_steps is for a finding.
+CREATE TABLE IF NOT EXISTS wanted_steps (
+    id      INTEGER PRIMARY KEY,
+    part_id INTEGER NOT NULL REFERENCES wanted_parts(id) ON DELETE CASCADE,
+    ts      INTEGER NOT NULL,
+    kind    TEXT NOT NULL,
+    text    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS wanted_steps_part ON wanted_steps(part_id);
 """
 
 SAMPLES_PER_SIGNATURE = 5
