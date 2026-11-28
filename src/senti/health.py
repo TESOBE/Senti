@@ -10,15 +10,13 @@ import re
 from urllib.parse import urlencode
 
 from .analyst import unavailable_reason
-from .config import Config, api_manager_url
+from .config import env_setup_notice, Config, api_manager_url
 from .packs.obp.app_directory import APPS
 from .store import Store, now
 
 SOURCE_NAMES = {"log:error": "Error log", "log:warning": "Warning log", "log:info": "Info log",
                 "log:debug": "Debug log", "telemetry": "Telemetry", "metrics": "Aggregate metrics",
                 "root": "Root endpoint", "platform-app": "Scope declaration"}
-API_VERSION_SETTINGS = {"telemetry": "OBP_TELEMETRY_API_VERSION", "metrics": "OBP_AGGREGATE_METRICS_API_VERSION",
-                        "root": "OBP_ROOT_API_VERSION"}
 HTTP_FAILURE = re.compile(r"^(?P<method>[A-Z]+) (?P<url>\S+) failed \((?P<status>\d+)\): (?P<body>.*)$", re.S)
 OBP_VERSION_PATH = re.compile(r"/obp/(?P<version>v\d+\.\d+\.\d+)/(?P<path>[^?\s]+)")
 ROLE = re.compile(r"\bCan[A-Z]\w+")
@@ -31,8 +29,15 @@ def _source_name(source: str) -> str:
 
 
 def _oidc_prefix(config: Config) -> str:
-    """The prefix of the OIDC settings this instance uses: an app's are usually its OBP-API instance's."""
-    return config.oidc_client_setting.removesuffix("OIDC_CLIENT_ID")
+    """The prefix of the OIDC settings this instance uses, such as LOCAL_OIDC_: an app's are usually its OBP-API instance's."""
+    return config.oidc_client_setting.removesuffix("CLIENT_ID")
+
+
+def _url_setting(config: Config) -> str:
+    """Where the instance's URL is set, for advice."""
+    if env_setup_notice():
+        return f"{config.env_prefix}OBP_BASE_URL ({config.obp_base_url})"
+    return f"the url of instance {config.parent or config.name} in senti.toml ({config.obp_api_url})"
 
 
 def _who(config: Config, consumer_id: str | None) -> str:
@@ -54,20 +59,20 @@ def diagnose(source: str, error: str, config: Config, who: str | None = None) ->
     p = _oidc_prefix(config)
     if "must be set" in error:
         return {"key": "settings", "title": "Senti's OIDC settings are missing",
-                "action": f"Set {p}OIDC_ISSUER, {p}OIDC_CLIENT_ID and {p}OIDC_CLIENT_SECRET (in .env), then restart Senti."}
+                "action": f"Set {p}ISSUER, {p}CLIENT_ID and {p}CLIENT_SECRET (in .env), then restart Senti."}
     if error.startswith("OIDC discovery"):
         return {"key": "oidc-discovery", "title": "Senti cannot find the OIDC provider",
-                "action": f"Check {p}OIDC_ISSUER ({config.oidc_issuer}): {config.oidc_issuer}/.well-known/openid-configuration "
+                "action": f"Check {p}ISSUER ({config.oidc_issuer}): {config.oidc_issuer}/.well-known/openid-configuration "
                           "should answer with the provider's settings."}
     if error.startswith("Client credentials token request"):
         return {"key": "oidc-token", "title": "The OIDC provider refuses to give Senti a token",
-                "action": f"Check {p}OIDC_CLIENT_ID and {p}OIDC_CLIENT_SECRET, and that this "
+                "action": f"Check {p}CLIENT_ID and {p}CLIENT_SECRET, and that this "
                           "client is registered at the provider and allowed the client_credentials grant."}
     m = HTTP_FAILURE.match(error)
     if not m:
         if " failed: " in error:  # httpx could not connect, or timed out
             return {"key": "unreachable", "title": "Senti cannot reach OBP-API or the OIDC provider",
-                    "action": f"Check {p}OBP_BASE_URL ({config.obp_base_url}) and {p}OIDC_ISSUER ({config.oidc_issuer}), "
+                    "action": f"Check {_url_setting(config)} and {p}ISSUER ({config.oidc_issuer}), "
                               "and that this machine can reach them."}
         return {"key": "other", "title": f"{_source_name(source)} fails", "action": "See what Senti got below."}
     status, body = int(m["status"]), m["body"]
@@ -98,10 +103,8 @@ def diagnose(source: str, error: str, config: Config, who: str | None = None) ->
             return {"key": "not-served", "title": f"This OBP-API has no {version}, so Senti cannot declare its Scopes",
                     "action": "Upgrade OBP-API to have Senti's Scopes listed for an administrator. Until then, "
                               "an administrator must grant them by hand.", "warn": True}
-        setting = API_VERSION_SETTINGS.get(source) or ("OBP_LOG_CACHE_API_VERSION" if source.startswith("log:") else None)
         return {"key": "not-served", "title": f"This OBP-API does not serve {version}/{path}",
-                "action": "It is probably older than that version. Upgrade OBP-API"
-                          + (f", or set {p}{setting} to a version it serves." if setting else ".")}
+                "action": "It is probably older than that version, or has it switched off. Upgrade OBP-API, or turn the version on."}
     if source == "platform-app":
         return {"key": "not-platform-app", "title": "Senti's Consumer is not marked as a Platform App",
                 "action": f"Ask an OBP-API administrator to mark {who or _who(config, None)} "
@@ -118,13 +121,9 @@ def analyst_action(reason: str, config: Config) -> str:
         return (f"Install Claude Code and log in to it, or set SENTINEL_CLAUDE_COMMAND (in .env) to the full path of "
                 f"claude: `which claude` in your own terminal shows it. Senti looks for {config.claude_command!r} on "
                 "the PATH of the shell that started it, which may not be your login shell's. Then restart Senti.")
-    if reason.startswith("OBP_API_SOURCE"):
-        # An app's checkout is one setting shared by all instances (EXPLORER_SOURCE ...), not a prefixed OBP_API_SOURCE
-        setting = next((a.source_setting for name, a in APPS.items() if config.name in (name, f"{config.parent}-{name}")),
-                       None) if config.is_app else None
-        return (f"Set {setting or config.env_prefix + 'OBP_API_SOURCE'} (in .env) to the "
-                f"{'app' if config.is_app else 'OBP-API'} checkout (now {config.obp_api_source or 'not set'}), "
-                "then restart Senti.")
+    if reason.startswith("No source checkout"):
+        return (f"Set source for the service {config.service} in senti.toml to its checkout (now "
+                f"{config.obp_api_source or 'not set'}), then restart Senti.")
     return reason
 
 

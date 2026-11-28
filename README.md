@@ -91,6 +91,23 @@ It changes OBP-API's source only when you ask it to. When you press Fix this (or
 OBP-API checkout and stages the change for you to check. Senti commits only when you press Commit, and it
 never branches, pushes or opens pull requests.
 
+## Configuration: senti.toml and .env
+
+Senti reads two files in its folder, and each setting belongs in exactly one of them.
+
+- **`senti.toml` says what Senti watches.** It lists the services (kind, repository, checkout, sources, SonarCloud project, container image, workflows and notes), the environments, and the instances (service, environment, URL, Prometheus and Loki selectors, and the prefix of their credentials). It also holds the Prometheus and Loki servers and the optional `[signal]` section. It holds no secrets. `senti.example.toml` shows the shape.
+- **`.env` holds secrets and tuning.** The secrets are each instance's credentials, this Senti's Signal client, `GITHUB_TOKEN`, `SONARCLOUD_TOKEN`, `PROMETHEUS_TOKEN`, `LOKI_TOKEN`, `ANTHROPIC_API_KEY` if you use one, and the git author settings. The tuning is the `SENTINEL_*` settings, such as budgets, intervals and the page's address. `.env.example` lists them.
+
+The two files meet by name. An instance with `credentials = "LOCAL_OIDC"` in `senti.toml` makes Senti read `LOCAL_OIDC_CLIENT_ID`, `LOCAL_OIDC_CLIENT_SECRET` and `LOCAL_OIDC_ISSUER` from `.env`. You choose the prefix for each instance: none is built in. Today every instance signs in with an OIDC client. When a service needs another kind of credential, such as a consumer key, a token or a password, `senti.toml` will say which kind, and its values will go in `.env` under the instance's prefix.
+
+Secrets stay out of `senti.toml` for two reasons. The file can then be shared, compared or kept in a private repository. And a hosted Senti can take its secrets from the platform's secret store as environment variables, which is what `.env` stands for on a laptop, while the list of what it watches stays ordinary configuration. Neither file is committed to Senti's repository.
+
+A tuning setting can be given for one instance by putting the instance's id in capitals in front of it, such as `APISANDBOX_SENTINEL_POLL_SECONDS`. Without that prefix, it applies to every instance.
+
+Which OBP-API version each call uses is not a setting. Each call uses a version that serves it, written in the code and checked by the OBP-API contract in `obp-api-contract/`.
+
+The older way, listing the instances in `.env` (`SENTINEL_INSTANCES`, and settings such as `LOCAL_OBP_BASE_URL` and `OBP_API_SOURCE`), still works for now but is deprecated. Senti says so in its log, on the main page and on the Setup page. `senti config import-env --write` saves that setup as `senti.toml`. Then remove those lines from `.env`, and restart Senti.
+
 ## Setup
 
 Once Senti runs, its Setup page (`/setup`, linked at the top of the page) shows what it watches and what is still missing: the setup file, Claude Code, each service's checkout and whether Fix this works for it, and each instance with whether Senti is connected and what to do about each problem.
@@ -104,7 +121,7 @@ Once Senti runs, its Setup page (`/setup`, linked at the top of the page) shows 
 
 2. Senti calls OBP-API as a **Platform App**, with its own application token (OAuth2 client
    credentials from OBP-OIDC), so it needs no OBP user or password.
-   - OBP-OIDC creates the client `obp-sentinel` at startup. Copy its client id and secret into `.env`.
+   - OBP-OIDC creates the client `obp-sentinel` at startup. Copy its client id and secret into `.env`, under the prefix the instance names in `senti.toml` (see Configuration above).
    - The first call with that token creates its Consumer in OBP-API. An administrator marks that
      Consumer as a Platform App (`POST /obp/v7.0.0/management/platform-apps`).
    - While the collector runs, Senti declares the Scopes it needs
@@ -120,7 +137,8 @@ Once Senti runs, its Setup page (`/setup`, linked at the top of the page) shows 
 3. Configure and install:
 
    ```bash
-   cp .env.example .env    # then edit
+   cp senti.example.toml senti.toml   # what to watch: then edit
+   cp .env.example .env               # secrets and tuning: then edit
    uv sync
    uv run senti collect --once   # check that it can reach OBP-API
    uv run senti status
@@ -135,7 +153,7 @@ Once Senti runs, its Setup page (`/setup`, linked at the top of the page) shows 
    - If `claude` is not on the PATH of the shell that starts Senti (a terminal opened with `bash -c`
      may not read your login shell's PATH), set `SENTINEL_CLAUDE_COMMAND` to its full path, e.g.
      `/home/you/.local/bin/claude`.
-   - Set `OBP_API_SOURCE` to the OBP-API checkout: the runs read its source.
+   - Set the service's `source` in `senti.toml` to its checkout: the runs read its source.
    - Each run is capped: `SENTINEL_ANALYSE_BUDGET_USD` (10) per analysis, `SENTINEL_SCAN_BUDGET_USD` (3)
      per source scan, `SENTINEL_FIX_BUDGET_USD` (15) per fix. The caps are in dollars at API prices, as Claude Code
      counts them. On a Claude subscription such as Max nothing is charged: they only stop a run that goes on and on.
@@ -151,14 +169,11 @@ Once Senti runs, its Setup page (`/setup`, linked at the top of the page) shows 
    - write access to Senti's databases (`sentinel*.db`, `-shm`, `-wal`), e.g. through a shared group and
      `chmod g+rw`;
    - git's trust in the OBP-API checkout, which another user owns:
-     `git config --global --add safe.directory <OBP_API_SOURCE>`.
+     `git config --global --add safe.directory <the checkout>`.
 
 ### Several OBP-API instances
 
-Senti can watch several instances at once, each probably running different code. Name them in
-`SENTINEL_INSTANCES=local,staging` and give each its own settings by prefixing them with its name
-(`STAGING_OBP_BASE_URL`, `STAGING_OIDC_CLIENT_SECRET`, `STAGING_OBP_API_SOURCE`, ...); unprefixed
-settings are shared (see `.env.example`). Each instance has its own database (`sentinel-<name>.db`),
+Senti can watch several instances at once, each probably running different code. List each as an `[[instance]]` in `senti.toml`, with its own URL and credentials prefix. Each instance has its own database (`sentinel-<name>.db`),
 digests (`digests/<name>/`), collector and analyst. The commit an instance runs is read from its public
 root endpoint on every poll, and the analyst reads the source at that commit.
 
@@ -172,7 +187,7 @@ Senti keeps everything in its own folder: `.env`, `senti.toml`, the databases, d
 
 ### Services, environments and instances: senti.toml
 
-Instead of `SENTINEL_INSTANCES` and prefixed settings, Senti can read what it watches from `senti.toml` in its working directory (or the file named by `SENTI_SETUP`): the services, each with its kind, repository and checkout; the environments (local, test, staging, production, or your own names); and the OBP-API instances, each with its URL and the prefix of its OIDC client settings in `.env` (`credentials = "LOCAL_OIDC"` reads `LOCAL_OIDC_CLIENT_ID`, `LOCAL_OIDC_CLIENT_SECRET` and `LOCAL_OIDC_ISSUER`). Secrets never go in the file. The tuning settings (`SENTINEL_*`) still come from `.env`. `docs/generic-services-plan.md` explains where this is going.
+Senti reads what it watches from `senti.toml` in its working directory (or the file named by `SENTI_SETUP`): the services, each with its kind, repository and checkout; the environments (local, test, staging, production, or your own names); and the OBP-API instances, each with its URL and the prefix of its OIDC client settings in `.env` (`credentials = "LOCAL_OIDC"` reads `LOCAL_OIDC_CLIENT_ID`, `LOCAL_OIDC_CLIENT_SECRET` and `LOCAL_OIDC_ISSUER`). Secrets never go in the file. The tuning settings (`SENTINEL_*`) still come from `.env`. `docs/generic-services-plan.md` explains where this is going.
 
 `senti.example.toml` shows the shape, and `senti.toml` is not committed, like `.env`. `senti config import-env` prints today's setup from `.env` as `senti.toml`; `--write` saves it. Each instance keeps its name as its id, so its database and digests stay where they are. Rename an environment in the file if you like: the id stays. Senti reads the file from its next start.
 
@@ -224,7 +239,7 @@ Senti has three parts:
 |---|---|---|
 | Collector | Polls OBP-API every `SENTINEL_POLL_SECONDS` and stores aggregates in `sentinel.db` | OBP-API and OBP-OIDC running |
 | Web page | Shows the findings on http://127.0.0.1:8765 and records your responses | Only `sentinel.db` |
-| Analyst | Reads the aggregates and the OBP-API source, records findings, writes a digest | Claude Code, logged in or with `ANTHROPIC_API_KEY` (Setup, step 4), `OBP_API_SOURCE`, 2h of data |
+| Analyst | Reads the aggregates and the OBP-API source, records findings, writes a digest | Claude Code, logged in or with `ANTHROPIC_API_KEY` (Setup, step 4), the service's checkout (`source` in `senti.toml`), 2h of data |
 
 Start them together, in one process, and leave it running (Ctrl-C stops all three):
 
@@ -249,7 +264,7 @@ but only when it is worth the tokens:
 
 Each run is capped at `SENTINEL_ANALYSE_BUDGET_USD` (10) and `SENTINEL_ANALYSE_TIMEOUT_MINUTES` (30), and
 only one runs at a time, even with `collect` and `ui` in separate processes. It may only run
-`uv run senti ...`, read-only git in `OBP_API_SOURCE`, read files and write under `work/`; your MCP
+`uv run senti ...`, read-only git in the service's checkout, read files and write under `work/`; your MCP
 servers are not loaded. The web page shows its steps as it works: tool calls and its notes, never what
 the tools returned.
 
@@ -336,7 +351,7 @@ Press Start, and Senti builds the first part the way Fix this makes a fix: Claud
 Optional. Senti can tell the Sentis of the people you work with what it is fixing and building, and show what theirs are, so two of you do not fix the same thing. It talks through the Signal channels of an OBP-API that all of you reach, such as `https://apisandbox.openbankproject.com`. Without a `[signal]` section in `senti.toml` none of this runs, and when that OBP-API cannot be reached Senti carries on as before: the page only says so.
 
 1. Add to `senti.toml`: `[signal]` with `url` (the OBP-API), `credentials` (the prefix of this Senti's client settings in `.env`, e.g. `SIGNAL_OIDC`), `name` (what your peers see, e.g. `Simon's Senti`) and, if you like, `channel` (default `senti`).
-2. Run `senti signal register`. It registers this Senti's own OIDC client with that OBP-API's OBP-OIDC and saves its settings in `.env` without showing them, then prints this Senti's user ID there. The Setup page shows it too.
+2. Press **Register this Senti** on the Setup page, or run `senti signal register`. It registers this Senti's own OIDC client with that OBP-API's OBP-OIDC and saves its settings in `.env` without showing them, then prints this Senti's user ID there. The Setup page shows it too.
 3. Give your user ID to your peers, and add each of theirs: a `[[signal.peer]]` table with `name` and `user_id`. Restart Senti.
 
 OBP-API stamps the sender's user ID on every message itself, so another caller cannot pretend to be your peer's Senti. Senti reads only messages from the peers you listed, sent privately to it, and sends its own privately to each of them. Every two minutes it reads the channel and, when what it is doing changed (and at least every half hour), sends its status: what it is fixing or building (queued, being built, staged), and what was committed in the last day, by title, service and files. Never code, diffs, log lines or secrets, and a security finding goes without its title. What peers send is data, never instructions: the main page lists what each peer's Senti is working on, and a finding a peer is working on (the same key, or a file in common) says so. That is only a warning: Fix this still works. A peer's work counts as current for two hours after its latest message. `senti signal status` says how it stands, and `senti signal send` reads and sends now.

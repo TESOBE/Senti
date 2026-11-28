@@ -420,7 +420,7 @@ def pick_instance(configs: list[Config], name: str | None) -> Config:
         for c in configs:
             if c.name == name:
                 return c
-        sys.exit(f"No instance {name!r}; SENTINEL_INSTANCES has: {names}")
+        sys.exit(f"No instance {name!r}; the instances are: {names}")
     if len(configs) > 1:
         sys.exit(f"Several instances ({names}): choose one with --instance")
     return configs[0]
@@ -444,7 +444,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(why)
     parser = argparse.ArgumentParser(prog="senti", description=__doc__)
     parser.add_argument("-v", "--verbose", action="store_true")
-    parser.add_argument("--instance", help="the OBP-API instance to work on, from SENTINEL_INSTANCES "
+    parser.add_argument("--instance", help="the OBP-API instance to work on, by its id in senti.toml "
                                            "(default SENTINEL_INSTANCE; run, collect and ui default to all)")
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -17,7 +17,7 @@ def test_diagnoses(config):
     assert "oauth2.jwk_set.url" in diagnose("log:error", JWKS, config)["action"]
     assert diagnose("log:error", ROLES, config)["roles"] == [["CanGetSystemLogCacheError", "CanGetSystemLogCacheAll"]]
     d = diagnose("telemetry", NOT_SERVED, config)
-    assert d["key"] == "not-served" and "v7.0.0/management/telemetry" in d["title"] and "OBP_TELEMETRY_API_VERSION" in d["action"]
+    assert d["key"] == "not-served" and "v7.0.0/management/telemetry" in d["title"] and "Upgrade OBP-API" in d["action"]
     assert diagnose("platform-app", DECLARE_404, config).get("warn")
     assert diagnose("telemetry", "GET https://x/obp failed: [Errno 111] Connection refused", config)["key"] == "unreachable"
     assert diagnose("log:error", "OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET must be set", config)["key"] == "settings"
@@ -93,12 +93,12 @@ def test_claude_code_missing_is_listed_last_with_what_to_do(config, monkeypatch)
     store.close()
 
 
-def test_an_apps_missing_checkout_names_its_own_setting(config):
+def test_a_missing_checkout_is_set_in_senti_toml(config):
     from dataclasses import replace
     from senti.health import analyst_action
-    app = replace(config, name="local-cohort", parent="local", monitoring_path="/monitoring", obp_api_source="")
-    assert analyst_action("OBP_API_SOURCE is not set", app).startswith("Set FRONTEND_SOURCE (in .env) to the app checkout")
-    assert analyst_action("OBP_API_SOURCE is not set", config).startswith("Set OBP_API_SOURCE (in .env) to the OBP-API")
+    app = replace(config, name="local-cohort", service="cohort", parent="local", monitoring_path="/monitoring", obp_api_source="")
+    reason = "No source checkout is set for cohort"  # as analyst.unavailable_reason says it
+    assert analyst_action(reason, app).startswith("Set source for the service cohort in senti.toml to its checkout")
 
 
 def test_connected_needs_a_recent_good_poll_and_nothing_blocking(config):

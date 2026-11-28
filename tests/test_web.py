@@ -302,7 +302,7 @@ def test_fix_the_rated_findings_from_the_page(server, config, monkeypatch):
     status, data = request(server, "POST", "/api/fix-queue/fix-all-rated", {"rating": "relevant", "tests": "no"}, json_headers)
     assert status == 400  # tests must be true or false
     status, data = request(server, "POST", "/api/fix-queue/fix-all-rated", {"rating": "relevant"}, json_headers)
-    assert status == 409 and "OBP_API_SOURCE" in json.loads(data)["error"]  # no OBP-API checkout in tests
+    assert status == 409 and "its source in senti.toml" in json.loads(data)["error"]  # no OBP-API checkout in tests
     monkeypatch.setattr(fixer, "unavailable_reason", lambda config: None)
     monkeypatch.setattr(web, "unavailable_reason", lambda config, scheduled=True: None)
     monkeypatch.setattr(fixer, "start", lambda config: None)

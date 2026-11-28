@@ -80,12 +80,27 @@ def current_setup() -> Setup | None:
     return _setups[key]
 
 
+# Listing what Senti watches in .env, without senti.toml, still works for now, so everyone has time to move
+ENV_SETUP_DEPRECATED = ("Senti's instances are listed in .env, without senti.toml. That way is deprecated and will be "
+                        "removed. Run senti config import-env --write to save them as senti.toml, then restart Senti.")
+_warned = False
+
+
+def env_setup_notice() -> str | None:
+    """ENV_SETUP_DEPRECATED while there is no senti.toml, else None."""
+    return None if setup_path().is_file() else ENV_SETUP_DEPRECATED
+
+
 def _obp_instance_names() -> list[str]:
+    global _warned
     load_dotenv(home() / ".env")  # Senti's own .env (home.py), wherever it is run from
     if setup := current_setup():
         if not setup.instances:
             raise ConfigError(f"{setup.path} lists no instances")
         return [i.id for i in setup.instances]
+    if not _warned:
+        logger.warning(ENV_SETUP_DEPRECATED)
+        _warned = True
     names = _list(os.environ.get("SENTINEL_INSTANCES", ""))
     for name in names:
         if not INSTANCE_NAME.match(name):
@@ -171,10 +186,6 @@ class Config:
     oidc_client_secret: str
     oidc_client_setting: str  # the setting the OIDC client id was read from (an app's is usually its OBP-API instance's)
     obp_api_url: str  # the OBP-API that checks Senti's token: obp_base_url, or for an app its instance's
-    log_cache_api_version: str
-    telemetry_api_version: str
-    aggregate_metrics_api_version: str
-    root_api_version: str
     obp_api_source: str
     folder: str  # where the service's code is in that checkout, as in a monorepo; "" at the top
     obp_api_github_repo: str  # owner/name, to date running commits missing from the checkout; "" for none
@@ -323,10 +334,6 @@ class Config:
                                  else setting("OIDC_CLIENT_ID") or _prefix(name) + "OIDC_CLIENT_ID"),
             obp_api_url=(Config.from_env(parent).obp_base_url if is_app else (listed.url or own_url) if listed
                          else env("OBP_BASE_URL", "http://localhost:8080").rstrip("/")),
-            log_cache_api_version=env("OBP_LOG_CACHE_API_VERSION", "v5.1.0"),
-            telemetry_api_version=env("OBP_TELEMETRY_API_VERSION", "v7.0.0"),
-            aggregate_metrics_api_version=env("OBP_AGGREGATE_METRICS_API_VERSION", "v6.0.0"),
-            root_api_version=env("OBP_ROOT_API_VERSION", "v5.1.0"),
             obp_api_source=source,
             folder=APPS[app].folder if is_app else "",
             obp_api_github_repo=github_repo,

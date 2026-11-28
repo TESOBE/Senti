@@ -2,11 +2,7 @@
 instances. The names follow OpenTelemetry's resource attributes: system (service.namespace), service
 (service.name), environment (deployment.environment.name) and instance (service.instance.id).
 
-The setup is read from `senti.toml` in Senti's folder (home.py), or the file named by SENTI_SETUP. Secrets are never
-in it: an instance names the prefix of its OIDC client settings in the environment (`credentials = "LOCAL_OIDC"`
-reads LOCAL_OIDC_CLIENT_ID, LOCAL_OIDC_CLIENT_SECRET and LOCAL_OIDC_ISSUER). Without the file, the setup comes from
-the environment as before (SENTINEL_INSTANCES and the settings prefixed with each instance's name), and
-`senti config import-env` writes that setup to the file once.
+The setup is read from `senti.toml` in Senti's folder (home.py), or the file named by SENTI_SETUP. Secrets are never in it: an instance names the prefix of its OIDC client settings in the environment (`credentials = "LOCAL_OIDC"` reads LOCAL_OIDC_CLIENT_ID, LOCAL_OIDC_CLIENT_SECRET and LOCAL_OIDC_ISSUER). Without the file, the setup comes from the environment as before (SENTINEL_INSTANCES and the settings prefixed with each instance's name), which is deprecated, and `senti config import-env` writes that setup to the file once. The rule: senti.toml says what Senti watches, and .env holds secrets and tuning (README.md, Configuration).
 
 A service's kind says what its code is: how its log lines read, what the analyst is told about it, and how a fix is
 built. What Senti learns from the person's responses is kept per kind.

@@ -77,6 +77,7 @@ def status(configs: list[Config], with_store: Callable[[Config, Callable[[Store]
     return {
         "home": str(home()),
         "setup_file": setup.path if setup else None,
+        "setup_deprecated": not setup,  # the instances come from .env: deprecated
         "setup_file_expected": str(setup_path()),
         "env_file": str(home() / ".env"),
         "env_file_found": (home() / ".env").is_file(),

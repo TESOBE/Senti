@@ -384,6 +384,7 @@ footer.from a { color: inherit; }
     <h1>Suggested improvements</h1>
     <p id="rules"></p>
   </div>
+  <p class="peer-claim" id="setup-notice" data-testid="setup-notice" hidden></p>
   <p class="sub" id="learned" data-testid="learned" hidden></p>
   <div class="fix-queue" id="fix-queue" hidden></div>
   <div class="peers" id="peers" data-testid="peers" hidden></div>
@@ -662,6 +663,8 @@ function renderHeader() {
   $('chips').replaceChildren(...securedChip(o.secured));
   renderBuild(o.build);
   $('rules').textContent = `At most ${o.digest_size} per digest, ${o.max_per_week} a week.`;
+  $('setup-notice').hidden = !o.setup_notice;
+  $('setup-notice').textContent = o.setup_notice || '';
 }
 
 // The service's build: GitHub Actions of the repository its checkout pushes to; green when it passed, red with the cause if not

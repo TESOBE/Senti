@@ -62,8 +62,7 @@ def unavailable_reason(config: Config) -> str | None:
     if not toolchain_of(config):
         return f"Fix this is not set up for {config.kind} services yet"
     if not config.obp_api_source or not (Path(config.obp_api_source) / ".git").exists():
-        return (f"No git checkout of {config.service} is set up for the fixes to be staged in (its source in "
-                "senti.toml, or OBP_API_SOURCE)")
+        return f"No git checkout of {config.service} is set up for the fixes to be staged in (its source in senti.toml)"
     return None
 
 
