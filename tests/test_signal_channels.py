@@ -151,5 +151,29 @@ def test_register_saves_the_client_in_env_without_showing_it(senti_home, monkeyp
     env = (senti_home / ".env").read_text()
     assert "SIGNAL_OIDC_CLIENT_ID=new-client" in env and "SIGNAL_OIDC_CLIENT_SECRET=new-secret" in env
     assert fake.registered[0]["grant_types"] == ["client_credentials"] and fake.registered[0]["client_name"] == "Simon's Senti"
+    page = sc.page_status()
+    assert page["me"] == ME and page["can_register"] is False  # shown at once, and the button goes
     with pytest.raises(sc.SignalError, match="set already"):
         sc.register(sc.settings(), http)
+
+
+def test_the_setup_page_registers_this_senti(config, senti_home, monkeypatch):
+    from http.server import ThreadingHTTPServer
+    from senti.web import make_handler
+    from test_web import request as http
+    (senti_home / "senti.toml").write_text(SIGNAL + '\n[[service]]\nname = "obp-api"\nkind = "obp-api"\n')
+    for key in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET"):
+        monkeypatch.delenv(f"SIGNAL_OIDC_{key}", raising=False)
+    assert sc.page_status()["can_register"] is True
+    monkeypatch.setattr(sc, "register", lambda signal: ME)
+    allowed = set()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler([config], allowed))
+    port = httpd.server_address[1]
+    allowed.add(f"127.0.0.1:{port}")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        status, data = http(port, "POST", "/api/signal/register", {}, {"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"})
+        assert status == 200 and json.loads(data) == {"me": ME}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

@@ -25,7 +25,7 @@ import httpx
 from . import build, classes, commits, fixer, focus, history, preferences, probes, recheck, replies, setup_page, sonar, wanted
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
-from .config import Config, current_setup
+from .config import Config, current_setup, env_setup_notice
 from .health import health
 from .packs.obp import help as obp_help
 from .scanner import Scanner
@@ -166,6 +166,7 @@ def overview(store: Store, config: Config) -> dict:
         "sweep": recheck.sweep_progress(config.name),
         "fix_unavailable": fixer.unavailable_reason(config),
         "fix_waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
+        "setup_notice": env_setup_notice(),  # the .env-only setup is deprecated
         "obp_api_source": config.obp_api_source,  # for the git commands a staged fix is committed with
         "fix_budget_usd": config.fix_budget_usd,
         "build": build.status(config),
@@ -521,6 +522,14 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._turn_scanner()
             if path == CLAUDE_CHECK_PATH:
                 return self._check_claude()
+            if path == "/api/signal/register":  # Register this Senti: its own client on the Signal channels' OBP-API
+                signal = signal_channels.settings()
+                if signal is None:
+                    return self._json(HTTPStatus.CONFLICT, {"error": "There is no [signal] section in senti.toml"})
+                try:
+                    return self._json(HTTPStatus.OK, {"me": signal_channels.register(signal)})
+                except (signal_channels.SignalError, httpx.HTTPError, OSError, KeyError, ValueError) as e:
+                    return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
             if path == "/api/signal/check":  # read and send now, rather than at the next round
                 result = signal_channels.check(configs, force=True)
                 return self._json(HTTPStatus.CONFLICT if result.get("error") else HTTPStatus.OK, result)

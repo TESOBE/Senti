@@ -94,6 +94,8 @@ footer.from a { color: inherit; }
 <h2>Other Sentis</h2>
 <p class="sub">Optional. With a <code>[signal]</code> section in senti.toml, Senti tells the Sentis of the people listed there what it is fixing and building, and shows what theirs are, through the Signal channels of an OBP-API you all reach. Only titles, services and files are sent, never code or log lines.</p>
 <dl class="facts" id="signal" data-testid="signal"></dl>
+<p id="signal-register-row" hidden><button type="button" id="signal-register" data-testid="signal-register" title="Register this Senti's own OIDC client on that OBP-API, and save its settings in .env">Register this Senti</button></p>
+<p class="sub" id="signal-register-state"></p>
 <p id="signal-now-row" hidden><button type="button" id="signal-now" data-testid="signal-now">Read and send now</button> <span class="sub" id="signal-now-state"></span></p>
 
 <h2>Instances</h2>
@@ -179,8 +181,8 @@ async function load() {
     $('error').hidden = true;
     facts($('where'), [
       ["Senti's folder", code(s.home)],
-      ['Setup file', ...(s.setup_file ? [code(s.setup_file)] : ['None: the setup comes from ', code('.env'), ' (SENTINEL_INSTANCES). ',
-        code('senti config import-env --write'), ' saves it as ', code(s.setup_file_expected), '.'])],
+      ['Setup file', ...(s.setup_file ? [code(s.setup_file)] : [el('span', { className: 'bad', textContent: 'None: the instances are listed in .env (SENTINEL_INSTANCES), which is deprecated and will be removed. ' }),
+        code('senti config import-env --write'), ' saves them as ', code(s.setup_file_expected), '; then restart Senti.'])],
       ...(s.system ? [['System', s.system]] : []),
       ['Settings and secrets', code(s.env_file), ' ', mark(s.env_file_found, 'found', 'missing')],
       ['This page', s.ui],
@@ -200,6 +202,7 @@ async function loadSignal() {
     const s = await response.json();
     if (!response.ok) throw new Error(s.error || response.statusText);
     $('signal-now-row').hidden = !s.on || !!s.unavailable;
+    $('signal-register-row').hidden = !s.on || !s.can_register;
     if (!s.on) return facts($('signal'), [['Set up', 'No: there is no ', code('[signal]'), ' section in senti.toml']]);
     facts($('signal'), [
       ['OBP-API', s.url],
@@ -215,6 +218,21 @@ async function loadSignal() {
     facts($('signal'), [['Could not read it', e.message]]);
   }
 }
+
+$('signal-register').addEventListener('click', async () => {
+  $('signal-register').disabled = true;
+  $('signal-register-state').textContent = 'Registering…';
+  try {
+    const response = await fetch('/api/signal/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await response.json();
+    $('signal-register-state').textContent = response.ok ? "Registered, and its client's settings saved in .env. This Senti's user ID is shown above: give it to your peers." : `Could not register: ${r.error}`;
+    await loadSignal();
+  } catch (e) {
+    $('signal-register-state').textContent = `Could not register: ${e.message}`;
+  } finally {
+    $('signal-register').disabled = false;
+  }
+});
 
 $('signal-now').addEventListener('click', async () => {
   $('signal-now').disabled = true;

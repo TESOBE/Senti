@@ -60,7 +60,7 @@ def unavailable_reason(signal: Signal | None) -> str | None:
         return "Not set up: there is no [signal] section in senti.toml"
     if not all(credentials(signal)):
         p = signal.credentials
-        return f"{p}_ISSUER, {p}_CLIENT_ID and {p}_CLIENT_SECRET are not all set in .env: run senti signal register"
+        return f"Not registered yet ({p}_ISSUER, {p}_CLIENT_ID and {p}_CLIENT_SECRET are not all set in .env): press Register this Senti on the Setup page, or run senti signal register"
     return None
 
 
@@ -364,7 +364,7 @@ def page_status() -> dict:
                           "current": bool(row) and now() - row["received_at"] < CURRENT_SECONDS, "latest": latest})
         me_now = kept.get("me_for") == [signal.url, credentials(signal)[1]]
         return {"on": True, "url": signal.url, "channel": signal.channel, "name": signal.name,
-                "unavailable": unavailable_reason(signal), "me": kept.get("me") if me_now else None,
+                "unavailable": unavailable_reason(signal), "can_register": not any(credentials(signal)), "me": kept.get("me") if me_now else None,
                 "last_ok": kept.get("last_ok"), "last_error": kept.get("last_error"), "last_sent_at": kept.get("last_sent_at"),
                 "peers": peers}
     finally:
@@ -423,4 +423,11 @@ def register(signal: Signal, http: httpx.Client | None = None) -> str:
     for line in lines:
         key, value = line.split("=", 1)
         os.environ[key] = value
-    return Client(signal, http).me()
+    me = Client(signal, http).me()
+    kept = Kept()
+    try:
+        kept.set("me", me)
+        kept.set("me_for", [signal.url, body["client_id"]])
+    finally:
+        kept.close()
+    return me
