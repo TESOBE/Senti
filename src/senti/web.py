@@ -22,7 +22,8 @@ from importlib.resources import files
 
 import httpx
 
-from . import build, classes, commits, fixer, focus, history, preferences, probes, recheck, replies, setup_page, sonar
+from . import build, classes, commits, fixer, focus, history, preferences, probes, recheck, replies, setup_page, sonar, wanted
+from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
 from .config import Config, current_setup
 from .health import health
@@ -56,6 +57,10 @@ MAX_BODY_BYTES = 10_000
 NOTICED_PATH = "/api/noticed"
 ATTACHMENT_MAX_CHARS = 1_000_000  # a log file the person adds to an observation
 NOTICED_BODY_BYTES = 6 * ATTACHMENT_MAX_CHARS + MAX_BODY_BYTES  # in JSON a character can take up to 6 bytes (\u0000)
+WANTED_PATH = "/api/wanted"  # feature requests
+WANTED_ACTION_PATH = re.compile(r"^/api/wanted/(\d+)/(plan|parts|start|remove)$")
+PART_ACTION_PATH = re.compile(r"^/api/wanted/parts/(\d+)/(stage|unstage|commit|discard)$")
+PART_LOG_PATH = re.compile(r"^/api/wanted/parts/(\d+)/log$")
 COMMIT_HASH = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")  # at least one letter: not a plain number
 _commits: dict[tuple[str, str], dict | None] = {}  # commits never change, so neither do their dates and authors
 
@@ -295,6 +300,7 @@ def findings(store: Store, config: Config) -> list[dict]:
     for n in store.db.execute("SELECT id, ts, text, attachment_name, finding_id FROM noticed "
                               "WHERE finding_id IS NOT NULL ORDER BY id"):
         noticed.setdefault(n["finding_id"], []).append({k: n[k] for k in ("id", "ts", "text", "attachment_name")})
+    claimed = signal_channels.claims()  # what other Sentis are working on: a warning on the finding, nothing more
     result = []
     for f in store.findings():
         item = dict(f)
@@ -330,6 +336,7 @@ def findings(store: Store, config: Config) -> list[dict]:
             sha: info for sha in set(COMMIT_HASH.findall(item["evidence"] or ""))
             if (info := commit_info(config.obp_api_source, sha))
         }
+        item["peer_claim"] = signal_channels.claim_on(item, config.service, claimed) if claimed else None
         result.append(item)
     return result
 
@@ -415,6 +422,18 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._send(HTTPStatus.OK, page("changes.html"), "text/html; charset=utf-8")
             if path == "/make-observation":
                 return self._send(HTTPStatus.OK, page("make-observation.html"), "text/html; charset=utf-8")
+            if path == "/features":
+                return self._send(HTTPStatus.OK, page("features.html"), "text/html; charset=utf-8")
+            if path == WANTED_PATH:  # the instance's feature requests, their plans and parts
+                if config := self._instance():
+                    self._json(HTTPStatus.OK, {"requests": wanted.requests(config),
+                                               "unavailable": fixer.unavailable_reason(config) or unavailable_reason(config, scheduled=False),
+                                               "waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config)})
+                return
+            if log := PART_LOG_PATH.match(path):
+                if config := self._instance():
+                    self._json(HTTPStatus.OK, wanted.log_of(config, int(log.group(1))))
+                return
             if path == NOTICED_PATH:  # what people noticed on the instance, and what the analyst made of it
                 if config := self._instance():
                     self._json(HTTPStatus.OK, self._with_store(config, noticed_now))
@@ -438,6 +457,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return
             if path == "/api/setup":
                 return self._json(HTTPStatus.OK, setup_page.status(configs, self._with_store))
+            if path == "/api/signal":  # other Sentis: this one's user ID there, and what each peer is working on
+                return self._json(HTTPStatus.OK, signal_channels.page_status())
             if path == "/api/help":
                 return self._json(HTTPStatus.OK, help_text(configs))
             if path == "/api/instances":
@@ -490,10 +511,19 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._commits(action.group(1))
             if path == NOTICED_PATH:
                 return self._add_noticed()
+            if path == WANTED_PATH:
+                return self._add_wanted()
+            if action := WANTED_ACTION_PATH.match(path):
+                return self._wanted_action(int(action.group(1)), action.group(2))
+            if action := PART_ACTION_PATH.match(path):
+                return self._part_action(int(action.group(1)), action.group(2))
             if path == "/api/source/scanner":
                 return self._turn_scanner()
             if path == CLAUDE_CHECK_PATH:
                 return self._check_claude()
+            if path == "/api/signal/check":  # read and send now, rather than at the next round
+                result = signal_channels.check(configs, force=True)
+                return self._json(HTTPStatus.CONFLICT if result.get("error") else HTTPStatus.OK, result)
             if path == "/api/focus":
                 return self._save_focus()
             if path == "/api/preferences/forget":
@@ -726,6 +756,92 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._json(HTTPStatus.OK, {"id": noticed_id, "not_started": reason})
             run_id = analysts[config.name].run("An observation from a person", background=True)
             self._json(HTTPStatus.OK, {"id": noticed_id, "run_id": run_id})
+
+        def _body(self, limit: int = MAX_BODY_BYTES) -> dict | None:
+            """The request's JSON object, or None (and the error sent)."""
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > limit:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Too large"})
+                return None
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+                return None
+            if not isinstance(body, dict):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Send a JSON object"})
+                return None
+            return body
+
+        def _add_wanted(self):
+            """Feature request: what the person wants the service to do, and a file such as a spec. Claude plans it now."""
+            config = self._instance()
+            if config is None:
+                return
+            if reason := unavailable_reason(config, scheduled=False):
+                return self._json(HTTPStatus.CONFLICT, {"error": reason})
+            body = self._body(NOTICED_BODY_BYTES)
+            if body is None:
+                return
+            text, name, attachment, tests = body.get("text"), body.get("attachment_name"), body.get("attachment"), body.get("tests", True)
+            if not isinstance(text, str) or not text.strip():
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Say what the feature should do"})
+            if not isinstance(name, (str, type(None))) or not isinstance(attachment, (str, type(None))):
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Send the file as text"})
+            if attachment and len(attachment) > ATTACHMENT_MAX_CHARS:
+                return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                                  {"error": f"The file is too large: send at most {ATTACHMENT_MAX_CHARS:,} characters"})
+            if not isinstance(tests, bool):
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "tests must be true or false."})
+            wanted_id = wanted.add(config, text, (name or "").strip()[:200] or None, attachment, tests)
+            self._json(HTTPStatus.OK, {"id": wanted_id, **wanted.start_planning(config, wanted_id)})
+
+        def _wanted_action(self, wanted_id: int, action: str):
+            """Plan again (with a note), save the edited parts, Start or Carry on (with a note), or Remove."""
+            config = self._instance()
+            if config is None:
+                return
+            body = self._body(200_000)
+            if body is None:
+                return
+            note = body.get("note")
+            if note is not None and not isinstance(note, str):
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "note must be text."})
+            try:
+                if action == "plan":
+                    if reason := unavailable_reason(config, scheduled=False):
+                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
+                    return self._json(HTTPStatus.OK, wanted.start_planning(config, wanted_id, note))
+                if action == "parts":
+                    return self._json(HTTPStatus.OK, wanted.save_parts(config, wanted_id, body.get("parts")))
+                if action == "start":
+                    if reason := unavailable_reason(config, scheduled=False):
+                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
+                    return self._json(HTTPStatus.OK, wanted.go(config, wanted_id, note))
+                return self._json(HTTPStatus.OK, wanted.remove(config, wanted_id))
+            except ValueError as e:
+                return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
+
+        def _part_action(self, part_id: int, action: str):
+            """Stage, Unstage, Commit (with the person's edit of the message) or Discard a staged part."""
+            config = self._instance()
+            if config is None:
+                return
+            if reason := fixer.unavailable_reason(config):
+                return self._json(HTTPStatus.CONFLICT, {"error": reason})
+            body = self._body()
+            if body is None:
+                return
+            message = body.get("message")
+            if message is not None and not isinstance(message, str):
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "message must be text."})
+            try:
+                if action == "commit":
+                    return self._json(HTTPStatus.OK, wanted.commit(config, part_id, message))
+                act = {"stage": wanted.stage, "unstage": wanted.unstage, "discard": wanted.take_back}[action]
+                return self._json(HTTPStatus.OK, act(config, part_id))
+            except ValueError as e:
+                return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
 
         def _save_focus(self):
             length = int(self.headers.get("Content-Length") or 0)

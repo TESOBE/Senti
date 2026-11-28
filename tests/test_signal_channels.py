@@ -1,0 +1,155 @@
+import json
+import threading
+
+import httpx
+import pytest
+
+from senti.packs.obp import signal_channels as sc
+from senti.model import SetupError, parse
+from senti.store import Store
+from test_recheck import finding
+
+PEER = "hongwei-user-id"
+ME = "simon-senti-user-id"
+SIGNAL = """
+[signal]
+url = "https://obp.example.com"
+credentials = "SIGNAL_OIDC"
+name = "Simon's Senti"
+
+[[signal.peer]]
+name = "Hongwei"
+user_id = "hongwei-user-id"
+"""
+
+
+@pytest.fixture
+def signal_on(senti_home, monkeypatch):
+    (senti_home / "senti.toml").write_text(SIGNAL)
+    for key, value in (("ISSUER", "https://oidc.example.com"), ("CLIENT_ID", "the-client"), ("CLIENT_SECRET", "the-secret")):
+        monkeypatch.setenv(f"SIGNAL_OIDC_{key}", value)
+    return sc.settings()
+
+
+class FakeOBP:
+    """OBP-OIDC and an OBP-API's Signal channels: what Senti sends, and messages waiting to be read."""
+
+    def __init__(self, waiting=()):
+        self.waiting, self.published, self.registered = list(waiting), [], []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/.well-known/openid-configuration"):
+            return httpx.Response(200, json={"issuer": "https://oidc.example.com", "token_endpoint": "https://oidc.example.com/token",
+                                             "registration_endpoint": "https://oidc.example.com/register"})
+        if path == "/token":
+            assert b"client_secret=the-secret" in request.content
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 300})
+        if path == "/register":
+            self.registered.append(json.loads(request.content))
+            return httpx.Response(201, json={"client_id": "new-client", "client_secret": "new-secret"})
+        if path == "/obp/v5.1.0/well-known":
+            return httpx.Response(200, json={"well_known_uris": [{"provider": "obp-oidc", "url": "https://oidc.example.com/.well-known/openid-configuration"}]})
+        assert request.headers["Authorization"] == "Bearer t"
+        if path == "/obp/v5.1.0/users/current":
+            return httpx.Response(200, json={"user_id": ME})
+        if path == "/obp/v6.0.0/signal-channels/senti/messages" and request.method == "POST":
+            self.published.append(json.loads(request.content))
+            return httpx.Response(201, json={"sequence": 1})
+        if path == "/obp/v6.0.0/signal-channels/senti/messages":
+            after = int(request.url.params["after_sequence"])
+            messages = [m for m in self.waiting if m["sequence"] > after]
+            return httpx.Response(200, json={"messages": messages, "has_more": False,
+                                             "next_after_sequence": max([after] + [m["sequence"] for m in messages])})
+        return httpx.Response(404, json={"error": path})
+
+
+def client(signal, fake):
+    return sc.Client(signal, httpx.Client(transport=httpx.MockTransport(fake)))
+
+
+def status_message(sequence, sender, to, title="Make sure that Get Accounts checks the bank", files=("obp-api/src/A.scala",)):
+    payload = {"agent_name": "Hongwei's Senti", "text": "Working on one thing. <script>", "from_user_id": sender,
+               "senti": {"version": 1, "sent_at": 1, "working_on": [
+                   {"kind": "finding", "service": "obp-api", "title": title, "key": "accounts-bank", "files": list(files),
+                    "state": "running", "since": 1, "extra": "dropped"}], "committed": []}}
+    return {"sequence": sequence, "sender_user_id": sender, "to_user_id": to, "payload": payload}
+
+
+def test_signal_is_optional_and_checked_in_senti_toml():
+    assert parse({}).signal is None
+    signal = parse(json.loads(json.dumps({"signal": {"url": "https://obp.example.com/", "credentials": "SIGNAL_OIDC", "name": "Mine",
+                                                     "peer": [{"name": "Hongwei", "user_id": "u1"}]}}))).signal
+    assert (signal.url, signal.channel, signal.peers[0].user_id) == ("https://obp.example.com", "senti", "u1")
+    with pytest.raises(SetupError, match="credentials"):
+        parse({"signal": {"url": "https://x", "credentials": "lower", "name": "n"}})
+    with pytest.raises(SetupError, match="channel"):
+        parse({"signal": {"url": "https://x", "credentials": "A", "name": "n", "channel": "no spaces"}})
+
+
+def test_without_signal_nothing_runs_and_nothing_is_written(senti_home):
+    stopped = threading.Event()
+    sc.watch_forever([], stopped)  # returns at once
+    assert sc.page_status() == {"on": False} and sc.claims() == []
+    assert not (senti_home / sc.DB).exists()
+
+
+def test_the_status_says_what_is_being_fixed_and_built_without_security_titles(config, signal_on):
+    store = Store(config.db_path)
+    open_one = finding(store)
+    store.db.execute("UPDATE findings SET fix_status = 'running', fix_at = 5, files = '[\"obp-api/src/A.scala:12\"]' WHERE id = ?", (open_one,))
+    store.db.execute("INSERT INTO findings (key, title, category, signature_ids, evidence, hypothesis, files, suggested_fix, impact, "
+                     "confidence, effort, trend, priority, status, created_at, updated_at, fix_status, fix, fix_at) "
+                     "VALUES ('sql', 'SQL injection in getCustomer', 'security', '[]', '', '', '[\"B.scala\"]', '', 5, 1, 1, 'new', 5, 'open', 1, 1, "
+                     "'committed', 'abc1234 on develop: Fix: Make sure that', strftime('%s','now'))")
+    store.commit()
+    store.close()
+    status = sc.status_now([config])
+    assert status["working_on"] == [{"kind": "finding", "service": config.service, "title": "t", "key": "k",
+                                     "files": ["obp-api/src/A.scala"], "state": "running", "since": 5}]
+    [done] = status["committed"]
+    assert done["title"] == "A security finding" and done["commit"] == "abc1234" and "SQL" not in json.dumps(status)
+
+
+def test_a_round_reads_only_peers_private_messages_and_sends_the_status_when_it_changed(config, signal_on):
+    fake = FakeOBP([status_message(1, PEER, ME), status_message(2, "someone-else", ME), status_message(3, PEER, None),
+                    {"sequence": 4, "sender_user_id": PEER, "to_user_id": ME, "payload": "not a status"}])
+    c = client(signal_on, fake)
+    assert sc.check([config], c) == {"me": ME, "heard": 1, "sent": True}
+    [sent] = fake.published
+    assert sent["to_user_id"] == PEER and sent["message_type"] == "status"
+    assert sent["payload"]["agent_name"] == "Simon's Senti" and sent["payload"]["from_user_id"] == ME
+    assert sc.check([config], c)["sent"] is False and len(fake.published) == 1  # nothing changed
+    page = sc.page_status()
+    assert page["me"] == ME and page["last_error"] is None
+    [peer] = page["peers"]
+    assert peer["current"] and peer["latest"]["working_on"][0]["title"] == "Make sure that Get Accounts checks the bank"
+    assert "extra" not in peer["latest"]["working_on"][0]  # only the fields Senti knows
+    claimed = sc.claims()
+    assert sc.claim_on({"key": "other", "files": ["obp-api/src/A.scala:40"]}, "obp-api", claimed)["peer"] == "Hongwei"
+    assert sc.claim_on({"key": "other", "files": ["obp-api/src/C.scala"]}, "obp-api", claimed) is None
+    assert sc.claim_on({"key": "accounts-bank", "files": []}, "portal", claimed) is None
+
+
+def test_when_the_obp_api_cannot_be_reached_it_is_recorded_and_nothing_else_fails(config, signal_on):
+    def down(request):
+        raise httpx.ConnectError("no route")
+    assert "no route" in sc.check([config], client(signal_on, down))["error"]
+    assert "no route" in sc.page_status()["last_error"]["text"]
+
+
+def test_register_saves_the_client_in_env_without_showing_it(senti_home, monkeypatch):
+    (senti_home / "senti.toml").write_text(SIGNAL)
+    for key in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET"):
+        monkeypatch.delenv(f"SIGNAL_OIDC_{key}", raising=False)
+    fake = FakeOBP()
+    monkeypatch.setattr(sc, "credentials", lambda signal: tuple(
+        __import__("os").environ.get(f"SIGNAL_OIDC_{k}", "") for k in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET")))
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: fake(r) if r.url.path != "/token" else
+                                                       httpx.Response(200, json={"access_token": "t", "expires_in": 300})))
+    assert sc.register(sc.settings(), http) == ME
+    env = (senti_home / ".env").read_text()
+    assert "SIGNAL_OIDC_CLIENT_ID=new-client" in env and "SIGNAL_OIDC_CLIENT_SECRET=new-secret" in env
+    assert fake.registered[0]["grant_types"] == ["client_credentials"] and fake.registered[0]["client_name"] == "Simon's Senti"
+    with pytest.raises(sc.SignalError, match="set already"):
+        sc.register(sc.settings(), http)

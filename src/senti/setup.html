@@ -91,6 +91,11 @@ footer.from a { color: inherit; }
   <tbody></tbody>
 </table></div>
 
+<h2>Other Sentis</h2>
+<p class="sub">Optional. With a <code>[signal]</code> section in senti.toml, Senti tells the Sentis of the people listed there what it is fixing and building, and shows what theirs are, through the Signal channels of an OBP-API you all reach. Only titles, services and files are sent, never code or log lines.</p>
+<dl class="facts" id="signal" data-testid="signal"></dl>
+<p id="signal-now-row" hidden><button type="button" id="signal-now" data-testid="signal-now">Read and send now</button> <span class="sub" id="signal-now-state"></span></p>
+
 <h2>Instances</h2>
 <p class="sub">Each instance is one running copy of a service, in one environment. Senti signs in as a Platform App with the OIDC client in the setting named here.</p>
 <div id="instances"></div>
@@ -189,6 +194,43 @@ async function load() {
   }
 }
 
+async function loadSignal() {
+  try {
+    const response = await fetch('/api/signal');
+    const s = await response.json();
+    if (!response.ok) throw new Error(s.error || response.statusText);
+    $('signal-now-row').hidden = !s.on || !!s.unavailable;
+    if (!s.on) return facts($('signal'), [['Set up', 'No: there is no ', code('[signal]'), ' section in senti.toml']]);
+    facts($('signal'), [
+      ['OBP-API', s.url],
+      ['Channel', code(s.channel)],
+      ['This Senti', s.name],
+      ["This Senti's user ID", ...(s.me ? [code(s.me), sub(' give it to your peers, for [[signal.peer]] in their senti.toml')] : [sub(s.unavailable || 'not known yet: it is read at the next round, within two minutes')])],
+      ['Last worked', s.last_ok ? fmtDate(s.last_ok) : 'never', ...(s.last_error ? [' ', el('span', { className: 'bad', textContent: s.last_error.text })] : [])],
+      ['Status last sent', fmtDate(s.last_sent_at)],
+      ...s.peers.map((p) => [`${p.name}'s Senti`, code(p.user_id), sub(p.heard_at ? ` last heard ${fmtDate(p.heard_at)}` : ' not heard from yet')]),
+      ...(s.peers.length ? [] : [['Peers', 'None listed: add [[signal.peer]] tables with their name and user_id']]),
+    ]);
+  } catch (e) {
+    facts($('signal'), [['Could not read it', e.message]]);
+  }
+}
+
+$('signal-now').addEventListener('click', async () => {
+  $('signal-now').disabled = true;
+  $('signal-now-state').textContent = 'Reading and sending…';
+  try {
+    const response = await fetch('/api/signal/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await response.json();
+    $('signal-now-state').textContent = response.ok ? `Done: ${r.heard} new message${r.heard === 1 ? '' : 's'} read.` : `Could not: ${r.error}`;
+    await loadSignal();
+  } catch (e) {
+    $('signal-now-state').textContent = `Could not: ${e.message}`;
+  } finally {
+    $('signal-now').disabled = false;
+  }
+});
+
 $('claude-check').addEventListener('click', async () => {
   $('claude-check').disabled = true;
   $('claude-check-state').textContent = 'Asking Claude Code one tiny question…';
@@ -205,6 +247,7 @@ $('claude-check').addEventListener('click', async () => {
 });
 
 load();
+loadSignal();
 </script>
 </body>
 </html>

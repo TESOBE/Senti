@@ -267,10 +267,7 @@
     "held_by.user",
     "allowed"
    ],
-   "note": "Read in collector.py (check_app_access) and health.py (_allowed). Sentinel reads allowed (true or false). OBP-API develop (474d4bc, k8s.openbankproject.com, checked live 2026-11-13) neither documents nor returns it: it answers role_name, bank_id, caller, held_by, scopes_required and allowed_for_auth_modes, so there answer.get(\"allowed\") is never true and every role reads as not allowed. allowed comes with the OBP-API change that removes auth modes, which is not merged into develop yet.",
-   "undocumented_fields": [
-    "allowed"
-   ]
+   "note": "Read in collector.py (check_app_access) and health.py (_allowed). Sentinel reads allowed (true or false). It comes with the OBP-API change that removes auth modes: documented on a local build (41e02b3, 2026-11-28), while k8s.openbankproject.com (474d4bc, checked live 2026-11-13) neither documents nor returns it, so there every role reads as not allowed."
   },
   {
    "verb": "PUT",
@@ -317,6 +314,81 @@
     "description.html"
    ],
    "note": "Sent with no token, for the help page."
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v5.1.0/users/current",
+   "source": "src/senti/packs/obp/signal_channels.py",
+   "needles": [
+    "self.call(\"GET\", USER_VERSION, \"users/current\")"
+   ],
+   "version_from": {
+    "source": "src/senti/packs/obp/signal_channels.py",
+    "needle": "USER_VERSION = \"v5.1.0\""
+   },
+   "reads": [
+    "user_id"
+   ],
+   "note": "Only with [signal] in senti.toml: this Senti's user ID on the OBP-API its Signal channel is on, which the person gives to their peers."
+  },
+  {
+   "verb": "POST",
+   "path": "/obp/v6.0.0/signal-channels/CHANNEL_NAME/messages",
+   "source": "src/senti/packs/obp/signal_channels.py",
+   "needles": [
+    "self.call(\"POST\", SIGNAL_VERSION, f\"signal-channels/{self.signal.channel}/messages\""
+   ],
+   "version_from": {
+    "source": "src/senti/packs/obp/signal_channels.py",
+    "needle": "SIGNAL_VERSION = \"v6.0.0\""
+   },
+   "reads": [],
+   "note": "Only with [signal]: this Senti's status, sent privately (to_user_id) to each peer."
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v6.0.0/signal-channels/CHANNEL_NAME/messages",
+   "source": "src/senti/packs/obp/signal_channels.py",
+   "needles": [
+    "self.call(\"GET\", SIGNAL_VERSION, f\"signal-channels/{self.signal.channel}/messages\""
+   ],
+   "version_from": {
+    "source": "src/senti/packs/obp/signal_channels.py",
+    "needle": "SIGNAL_VERSION = \"v6.0.0\""
+   },
+   "reads": [
+    "messages[].sequence",
+    "messages[].sender_user_id",
+    "messages[].to_user_id",
+    "messages[].payload",
+    "has_more",
+    "next_after_sequence"
+   ],
+   "note": "Only with [signal]: read with after_sequence (a query parameter) and limit (a header). to_user_id is in the response but not in OBP-API's example, which leaves it out when empty.",
+   "undocumented_fields": [
+    "messages[].to_user_id"
+   ]
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v5.1.0/well-known",
+   "source": "src/senti/packs/obp/signal_channels.py",
+   "needles": [
+    "f\"{signal.url}/obp/{USER_VERSION}/well-known\""
+   ],
+   "version_from": {
+    "source": "src/senti/packs/obp/signal_channels.py",
+    "needle": "USER_VERSION = \"v5.1.0\""
+   },
+   "reads": [
+    "well_known_uris[].provider",
+    "well_known_uris[].url"
+   ],
+   "note": "Sent with no token, by senti signal register: finds the OBP-OIDC to register this Senti's client with. Its ResourceDoc's example is the JWKS one (jwks_uris), not what it answers: well_known_uris[], each with provider and url (seen on apisandbox and k8s, 2026-11-28).",
+   "undocumented_fields": [
+    "well_known_uris[].provider",
+    "well_known_uris[].url"
+   ]
   }
  ]
 }

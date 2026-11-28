@@ -86,4 +86,13 @@ discover = true
 # id = "senti-local"
 # service = "senti"
 # environment = "local"
-# 
+# #
+# Optional: telling the Sentis of the people you work with what this one is fixing and building, through the Signal channels of an OBP-API you all reach (README: Other Sentis). Run senti signal register once, then give your user ID to your peers.
+# [signal]
+# url = "https://apisandbox.openbankproject.com"
+# credentials = "SIGNAL_OIDC"
+# name = "Simon's Senti"
+#
+# [[signal.peer]]
+# name = "Hongwei"
+# user_id = "the user ID his Senti shows on its Setup page"

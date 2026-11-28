@@ -19,6 +19,8 @@ SOURCE = ROOT / "src"
 NOT_CALLS = {
     ("src/senti/packs/obp/api_source.py", 'f"{self.config.obp_base_url}/obp/{version}/{path}"'):
         "the helper every self._request call goes through; each of those calls is listed by its own line",
+    ("src/senti/packs/obp/signal_channels.py", 'f"{self.signal.url}/obp/{version}/{path}"'):
+        "the helper every self.call goes through; each of those calls is listed by its own line",
     ("src/senti/health.py", "OBP_VERSION_PATH = re.compile("):
         "a pattern that finds OBP-API paths in the error messages the health page shows",
     ("src/senti/packs/obp/app_source.py", 'self._monitoring(f"log-cache/{level}")'):

@@ -306,6 +306,9 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 #d-fixing { white-space: pre-line; }
 #d-fix-now { font-weight: 600; margin: 0 0 6px; }
 .fix-queue { margin: 0 0 16px; font-size: 14px; }
+.peers { margin: 0 0 16px; font-size: 14px; }
+.peers ul { margin: 4px 0 0; padding-left: 20px; }
+.peer-claim { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 8px 0; font-size: 14px; }
 .fix-queue[hidden] { display: none; }
 .fix-queue p { margin: 0 0 4px; }
 .fix-queue ol { margin: 0 0 4px; padding-left: 24px; }
@@ -350,6 +353,7 @@ footer.from a { color: inherit; }
       <strong>Senti</strong>
     </a>
     <a class="help-link add-observation" id="observe-link" href="/make-observation" title="Tell Senti something you noticed on a service, such as a log file">Add observation</a>
+    <a class="help-link add-observation" id="features-link" href="/features" title="Ask Senti to build something a service does not do yet, one commit at a time">Feature requests</a>
     <a class="help-link" href="/fixed">Fixed</a>
     <a class="help-link" href="/changes">Changes</a>
     <a class="help-link" href="/setup">Setup</a>
@@ -382,6 +386,7 @@ footer.from a { color: inherit; }
   </div>
   <p class="sub" id="learned" data-testid="learned" hidden></p>
   <div class="fix-queue" id="fix-queue" hidden></div>
+  <div class="peers" id="peers" data-testid="peers" hidden></div>
   <nav aria-label="Filter suggestions" id="tabs"></nav>
   <p class="sub" id="bug-classes" hidden></p>
   <div class="sweep" id="sweep" hidden>
@@ -419,6 +424,7 @@ footer.from a { color: inherit; }
         <div><small>Trend</small><b id="d-trend"></b></div>
       </div>
       <div id="d-noticed" hidden><h3>What a person noticed</h3><div id="d-noticed-list"></div></div>
+      <p class="peer-claim" id="d-peer" data-testid="peer-claim" hidden></p>
       <h3>Evidence</h3><p id="d-evidence"></p>
       <h3>Why it happens</h3><p id="d-hypothesis"></p>
       <h3>Where in OBP-API</h3><ul class="files" id="d-files"></ul>
@@ -854,6 +860,7 @@ function render() {
   $('d-evidence').textContent = (current.evidence || '').replace(/\b[0-9a-f]{7,40}\b/g,
     (sha) => commits[sha] ? `${sha.slice(0, 9)} (${daysAgo(commits[sha].ts)})` : sha);  // a commit: short, and how old
   renderNoticed(current);
+  renderPeerClaim(current);
   renderRecheck(current);
   renderFix(current);
   renderHistory(current);
@@ -923,6 +930,34 @@ function renderReply(f) {
   const earlier = comments.length - 1;
   $('d-comments-count').hidden = earlier < 1;
   $('d-comments-count').textContent = `${earlier} earlier comment${earlier === 1 ? '' : 's'}: Fix this follows them all.`;
+}
+
+// Another Senti working on the same finding or its files (Signal channels): only a warning, Fix this still works
+function renderPeerClaim(f) {
+  const c = f.peer_claim;
+  $('d-peer').hidden = !c;
+  if (c) $('d-peer').textContent = `${c.peer}'s Senti is working on this (${c.state}): ${c.title}. Fix this still works here: check with ${c.peer} first.`;
+}
+
+// What other Sentis are working on (Signal channels, when set up in senti.toml)
+async function loadPeers() {
+  let s;
+  try { s = await api('/api/signal'); } catch (e) { return; }
+  const box = $('peers');
+  box.hidden = !s.on;
+  if (!s.on) return;
+  const said = [];
+  if (s.unavailable) said.push(el('p', { textContent: `Other Sentis: ${s.unavailable}.` }));
+  else if (s.last_error) said.push(el('p', { textContent: `Other Sentis: cannot reach ${s.url} (${s.last_error.text}). Senti carries on; it tries again every two minutes.` }));
+  for (const peer of s.peers) {
+    const latest = peer.latest;
+    if (!latest) { said.push(el('p', { textContent: `${peer.name}'s Senti: not heard from yet.` })); continue; }
+    const when = `heard ${fmtDate(peer.heard_at)}` + (peer.current ? '' : ', a while ago');
+    said.push(el('p', {}, [el('b', { textContent: `${peer.name}'s Senti` }), ` (${when}): ${latest.text}`]));
+    if (peer.current && latest.working_on.length)
+      said.push(el('ul', {}, latest.working_on.map((w) => el('li', { textContent: `${w.state}: ${w.title} (${w.service}${w.files.length ? ', ' + w.files.join(', ') : ''})` }))));
+  }
+  box.replaceChildren(...said);
 }
 
 // The observations from people (Make observation) that led to this finding, or that the analyst tied to it
@@ -1628,6 +1663,7 @@ function openInstance(name) {
   if (name === state.instance) return;
   state.instance = name;
   document.getElementById('observe-link').href = '/make-observation?instance=' + encodeURIComponent(name);
+  document.getElementById('features-link').href = '/features?instance=' + encodeURIComponent(name);
   Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null });
   activityData = null;
   history.replaceState(null, '', '#' + encodeURIComponent(name));
@@ -1831,6 +1867,7 @@ async function loadActivity() {
 
 async function refresh() {
   loadInstances().catch(() => {});
+  loadPeers();
   await loadActivity();
   try {
     [state.overview, state.findings] = await Promise.all([api('/api/overview'), api('/api/findings')]);
@@ -1841,6 +1878,7 @@ async function refresh() {
 
 setInterval(renderActivity, 1000);
 setInterval(refresh, 30000);
+loadPeers();
 
 // --- Analyst ---------------------------------------------------------------------------------
 const RUN_STATUS = { running: 'Running', done: 'Done', failed: 'Failed' };

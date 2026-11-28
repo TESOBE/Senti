@@ -1,17 +1,17 @@
 {
  "about": "Written by obp-api-contract/snapshot.py; do not edit by hand.",
  "obp_api": {
-  "https://k8s.openbankproject.com": {
+  "http://localhost:8080": {
    "version": "v7.0.0",
-   "git_commit": "474d4bcc554f1d8e9516e12d85be121d92410aa5"
+   "git_commit": "41e02b3402eaf373278b40bdd9d35c899e693ff6"
   }
  },
- "taken_at": "2026-11-23T09:17:22Z",
+ "taken_at": "2026-11-28T18:17:59Z",
  "endpoints": [
   {
    "verb": "GET",
    "path": "/obp/v5.1.0/root",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv5.1.0-root",
    "documented_path": "/obp/v5.1.0/root",
    "fields": [
@@ -38,7 +38,7 @@
   {
    "verb": "GET",
    "path": "/obp/v5.1.0/system/log-cache/error",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv5.1.0-logCacheErrorEndpoint",
    "documented_path": "/obp/v5.1.0/system/log-cache/error",
    "fields": []
@@ -46,7 +46,7 @@
   {
    "verb": "GET",
    "path": "/obp/v5.1.0/system/log-cache/warning",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv5.1.0-logCacheWarningEndpoint",
    "documented_path": "/obp/v5.1.0/system/log-cache/warning",
    "fields": []
@@ -54,7 +54,7 @@
   {
    "verb": "GET",
    "path": "/obp/v5.1.0/system/log-cache/info",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv5.1.0-logCacheInfoEndpoint",
    "documented_path": "/obp/v5.1.0/system/log-cache/info",
    "fields": []
@@ -62,7 +62,7 @@
   {
    "verb": "GET",
    "path": "/obp/v5.1.0/system/log-cache/debug",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv5.1.0-logCacheDebugEndpoint",
    "documented_path": "/obp/v5.1.0/system/log-cache/debug",
    "fields": []
@@ -70,7 +70,7 @@
   {
    "verb": "GET",
    "path": "/obp/v5.1.0/system/log-cache/trace",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv5.1.0-logCacheTraceEndpoint",
    "documented_path": "/obp/v5.1.0/system/log-cache/trace",
    "fields": []
@@ -78,7 +78,7 @@
   {
    "verb": "GET",
    "path": "/obp/v5.1.0/system/log-cache/all",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv5.1.0-logCacheAllEndpoint",
    "documented_path": "/obp/v5.1.0/system/log-cache/all",
    "fields": []
@@ -86,7 +86,7 @@
   {
    "verb": "GET",
    "path": "/obp/v7.0.0/management/telemetry",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv7.0.0-getTelemetry",
    "documented_path": "/obp/v7.0.0/management/telemetry",
    "fields": [
@@ -107,7 +107,7 @@
   {
    "verb": "GET",
    "path": "/obp/v6.0.0/management/aggregate-metrics",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv6.0.0-getAggregateMetrics",
    "documented_path": "/obp/v6.0.0/management/aggregate-metrics",
    "fields": [
@@ -124,7 +124,7 @@
   {
    "verb": "GET",
    "path": "/obp/v6.0.0/api/versions",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv6.0.0-getScannedApiVersions",
    "documented_path": "/obp/v6.0.0/api/versions",
    "fields": [
@@ -140,7 +140,7 @@
   {
    "verb": "GET",
    "path": "/obp/v7.0.0/resource-docs/API_VERSION/obp",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv1.4.0-getResourceDocsObp",
    "documented_path": "/obp/v7.0.0/resource-docs/API_VERSION/obp",
    "fields": []
@@ -148,7 +148,7 @@
   {
    "verb": "GET",
    "path": "/obp/v7.0.0/reachable-roles",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv7.0.0-getReachableRoles",
    "documented_path": "/obp/v7.0.0/reachable-roles",
    "fields": [
@@ -159,7 +159,7 @@
   {
    "verb": "GET",
    "path": "/obp/v7.0.0/consumers/current/identity",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv7.0.0-getCurrentConsumerIdentity",
    "documented_path": "/obp/v7.0.0/consumers/current/identity",
    "fields": [
@@ -170,12 +170,11 @@
   {
    "verb": "GET",
    "path": "/obp/v7.0.0/banks/SYS/my/roles/ROLE_NAME",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv7.0.0-getMyRole",
    "documented_path": "/obp/v7.0.0/banks/BANK_ID/my/roles/ROLE_NAME",
    "fields": [
-    "allowed_for_auth_modes",
-    "allowed_for_auth_modes[]",
+    "allowed",
     "bank_id",
     "caller",
     "caller.application_only",
@@ -191,10 +190,11 @@
   {
    "verb": "PUT",
    "path": "/obp/v7.0.0/consumers/current/platform-app",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv7.0.0-updateCurrentConsumerPlatformApp",
    "documented_path": "/obp/v7.0.0/consumers/current/platform-app",
    "fields": [
+    "consumer_enabled",
     "consumer_id",
     "consumer_name",
     "declared_at",
@@ -215,7 +215,7 @@
   {
    "verb": "GET",
    "path": "/obp/v6.0.0/app-directory",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv6.0.0-getAppDirectory",
    "documented_path": "/obp/v6.0.0/app-directory",
    "fields": [
@@ -228,7 +228,7 @@
   {
    "verb": "GET",
    "path": "/obp/v7.0.0/api/glossary/OBP-Sentinel",
-   "docs_from": "https://k8s.openbankproject.com",
+   "docs_from": "http://localhost:8080",
    "operation_id": "OBPv7.0.0-getGlossaryItem",
    "documented_path": "/obp/v7.0.0/api/glossary/TITLE",
    "fields": [
@@ -243,6 +243,87 @@
     "shadows_static_glossary_item",
     "title",
     "updated_at"
+   ]
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v5.1.0/users/current",
+   "docs_from": "http://localhost:8080",
+   "operation_id": "OBPv3.0.0-getCurrentUser",
+   "documented_path": "/obp/v5.1.0/users/current",
+   "fields": [
+    "email",
+    "entitlements",
+    "entitlements.list",
+    "entitlements.list[]",
+    "entitlements.list[].bank_id",
+    "entitlements.list[].entitlement_id",
+    "entitlements.list[].role_name",
+    "provider",
+    "provider_id",
+    "user_id",
+    "username",
+    "views",
+    "views.list",
+    "views.list[]",
+    "views.list[].account_id",
+    "views.list[].bank_id",
+    "views.list[].view_id"
+   ]
+  },
+  {
+   "verb": "POST",
+   "path": "/obp/v6.0.0/signal-channels/CHANNEL_NAME/messages",
+   "docs_from": "http://localhost:8080",
+   "operation_id": "OBPv6.0.0-publishSignalMessage",
+   "documented_path": "/obp/v6.0.0/signal-channels/CHANNEL_NAME/messages",
+   "fields": [
+    "channel_message_count",
+    "channel_name",
+    "message_id",
+    "sequence",
+    "timestamp"
+   ]
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v6.0.0/signal-channels/CHANNEL_NAME/messages",
+   "docs_from": "http://localhost:8080",
+   "operation_id": "OBPv6.0.0-getSignalMessages",
+   "documented_path": "/obp/v6.0.0/signal-channels/CHANNEL_NAME/messages",
+   "fields": [
+    "channel_name",
+    "has_more",
+    "latest_sequence",
+    "messages",
+    "messages[]",
+    "messages[].channel_name",
+    "messages[].message_id",
+    "messages[].message_type",
+    "messages[].payload",
+    "messages[].payload.agent_name",
+    "messages[].payload.capabilities",
+    "messages[].payload.capabilities[]",
+    "messages[].payload.capabilities[].s",
+    "messages[].sender_consumer_id",
+    "messages[].sender_user_id",
+    "messages[].sequence",
+    "messages[].timestamp",
+    "next_after_sequence",
+    "total_count",
+    "visible_count"
+   ]
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v5.1.0/well-known",
+   "docs_from": "http://localhost:8080",
+   "operation_id": "OBPv5.1.0-getOAuth2ServerWellKnown",
+   "documented_path": "/obp/v5.1.0/well-known",
+   "fields": [
+    "jwks_uris",
+    "jwks_uris[]",
+    "jwks_uris[].jwks_uri"
    ]
   }
  ]

@@ -74,6 +74,22 @@ class Instance:
 
 
 @dataclass(frozen=True)
+class Peer:
+    name: str  # what the page calls it, e.g. Hongwei
+    user_id: str  # its OBP user ID on the Signal instance: only messages from this user are read
+
+
+@dataclass(frozen=True)
+class Signal:
+    """[signal]: talking to other people's Sentis through an OBP-API's Signal channels (signal.py). Optional: Senti works the same without it."""
+    url: str  # the OBP-API both Sentis reach, e.g. https://apisandbox.openbankproject.com
+    credentials: str  # the prefix of this Senti's own OIDC client settings there, e.g. SIGNAL_OIDC
+    name: str  # what peers call this Senti, e.g. Simon's Senti
+    channel: str = "senti"
+    peers: tuple[Peer, ...] = ()
+
+
+@dataclass(frozen=True)
 class Setup:
     system: str = ""  # service.namespace
     services: tuple[Service, ...] = ()
@@ -84,6 +100,7 @@ class Setup:
     loki_url: str = ""  # [loki] url: the Loki server Senti queries
     loki_tenant: str = ""  # [loki] tenant: sent as X-Scope-OrgID, for a Loki that has auth_enabled
     loki_level_from: str = "text"  # [loki] level_from: "text" (the level word in the line) or "detected_level" (Loki 3's)
+    signal: Signal | None = None  # [signal], if set
     by_service: dict = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self):
@@ -130,7 +147,7 @@ def _tables(data: dict, key: str) -> list[dict]:
 
 def parse(data: dict, path: str = "") -> Setup:
     """A setup from the parsed TOML, checked: every name unique, every reference to something defined."""
-    known = {"system", "service", "environment", "instance", "prometheus", "loki"}
+    known = {"system", "service", "environment", "instance", "prometheus", "loki", "signal"}
     if unknown := sorted(set(data) - known):
         raise SetupError(f"Unknown section {', '.join(unknown)}: use {', '.join(sorted(known))}")
     system = data.get("system", {})
@@ -211,7 +228,36 @@ def parse(data: dict, path: str = "") -> Setup:
             if section in service.sources and not servers[section]:
                 raise SetupError(f"[{section}] url is missing: service {service.name} reads {section}")
     return Setup(_text(system, "name", "[system]"), tuple(services), tuple(environments), tuple(instances), path,
-                 servers["prometheus"], servers["loki"], _text(loki, "tenant", "[loki]"), level_from)
+                 servers["prometheus"], servers["loki"], _text(loki, "tenant", "[loki]"), level_from,
+                 _signal(data.get("signal")))
+
+
+CHANNEL = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")  # what OBP-API accepts as a Signal channel's name
+
+
+def _signal(table) -> Signal | None:
+    """[signal] and its [[signal.peer]] tables, checked; None when there is no [signal]."""
+    if table is None:
+        return None
+    if not isinstance(table, dict):
+        raise SetupError("[signal] must be a table")
+    where = "[signal]"
+    url = _text(table, "url", where, required=True).rstrip("/")
+    if not url.startswith(("https://", "http://")):
+        raise SetupError(f"{where}: url must start with https:// (or http:// for a local OBP-API)")
+    credentials = _text(table, "credentials", where, required=True)
+    if not ENV_PREFIX.match(credentials):
+        raise SetupError(f"{where}: credentials {credentials!r} must be the prefix of environment variables, in capitals, e.g. SIGNAL_OIDC")
+    channel = _text(table, "channel", where) or "senti"
+    if not CHANNEL.match(channel):
+        raise SetupError(f"{where}: channel {channel!r} may have only letters, digits, '.', '_' and '-'")
+    peers = []
+    for n, t in enumerate(_tables(table, "peer"), 1):
+        name, user_id = _text(t, "name", f"[[signal.peer]] {n}", True), _text(t, "user_id", f"[[signal.peer]] {n}", True)
+        peers.append(Peer(name, user_id))
+    if len({p.user_id for p in peers}) != len(peers):
+        raise SetupError(f"{where}: two peers have the same user_id")
+    return Signal(url, credentials, _text(table, "name", where, required=True), channel, tuple(peers))
 
 
 def load(path: Path | None = None) -> Setup | None:
@@ -250,6 +296,11 @@ def to_toml(setup: Setup) -> str:
                 out += [f"{k} = {_quoted(v)}" for k, v in (("tenant", setup.loki_tenant),
                                                            ("level_from", setup.loki_level_from)) if v and v != "text"]
             out.append("")
+    if g := setup.signal:
+        out += ["[signal]", f"url = {_quoted(g.url)}", f"credentials = {_quoted(g.credentials)}", f"name = {_quoted(g.name)}",
+                f"channel = {_quoted(g.channel)}", ""]
+        for peer in g.peers:
+            out += ["[[signal.peer]]", f"name = {_quoted(peer.name)}", f"user_id = {_quoted(peer.user_id)}", ""]
     for e in setup.environments:
         out += ["[[environment]]", f"name = {_quoted(e.name)}", ""]
     for i in setup.instances:

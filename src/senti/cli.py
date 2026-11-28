@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 
 from . import build, history, images, preferences, sonar
+from .packs.obp import signal_channels
 from .analyst import Analyst, decide, start_scheduler, unavailable_reason
 from .collector import Collector
 from .scanner import Scanner
@@ -187,6 +188,43 @@ def cmd_noticed(args, config: Config, store: Store) -> None:
             print(f"{n['id']} at ts {n['ts']}{attached}: {n['text']}\n    {state}")
 
 
+def cmd_wanted(args, config: Config, store: Store) -> None:
+    """Feature requests on this instance (the Feature requests page): add one and plan it now, list them, or show one
+    with its plan and parts."""
+    from . import wanted
+    if args.action == "add":
+        if not args.text:
+            sys.exit("Say what the feature should do")
+        attachment = None
+        if args.file:
+            with open(args.file, errors="replace") as fh:
+                attachment = fh.read()
+        wanted_id = wanted.add(config, args.text, os.path.basename(args.file) if args.file else None, attachment,
+                               tests=not args.without_tests)
+        print(f"Feature request {wanted_id}: Claude is planning it")
+        wanted.plan(config, wanted_id)
+        args.text = str(wanted_id)
+    shown = wanted.requests(config)
+    if args.action == "list":
+        for request in shown:
+            print(f"{request['id']} at ts {request['ts']} ({request['state']}): {request['text'].splitlines()[0][:100]}")
+        return
+    request = next((r for r in shown if str(r["id"]) == (args.text or "")), None)
+    if not request:
+        sys.exit(f"No feature request {args.text}")
+    print(f"Feature request {request['id']} ({request['state']}):\n{request['text']}")
+    if request["plan_error"]:
+        print(f"\n{request['plan_error']}")
+    if request["plan"]:
+        print(f"\nThe plan: {request['plan']}")
+    for i, question in enumerate(request["questions"], start=1):
+        print(f"  Question {i}: {question}")
+    for part in request["parts"]:
+        print(f"\n{part['position']}. {part['title']} [{part['fix_status'] or 'not built yet'}]\n{part['detail']}")
+        if part["fix"]:
+            print(f"  {part['fix']}")
+
+
 def cmd_digest(args, config: Config, store: Store) -> None:
     try:
         print(write_digest(store, config, args.out or config.digest_dir, args.force, learned(config)))
@@ -261,6 +299,8 @@ def cmd_run(args, configs: list[Config]) -> None:
     threading.Thread(target=sonar.check_forever, args=(configs, tracing), name="sonarcloud", daemon=True).start()
     threading.Thread(target=build.watch_forever, args=(configs, tracing), name="build", daemon=True).start()
     threading.Thread(target=images.check_forever, args=(configs, tracing), name="images", daemon=True).start()
+    # Talking to other Sentis, only when [signal] is set in senti.toml
+    threading.Thread(target=signal_channels.watch_forever, args=(configs, tracing), name="signal", daemon=True).start()
     first = configs[0]
     server = serve_in_background(configs, args.host or first.ui_host, args.port or first.ui_port,
                                  tuple(args.allow_host), analysts, scanner)
@@ -272,6 +312,37 @@ def cmd_run(args, configs: list[Config]) -> None:
         tracing.set()
         server.shutdown()
         server.server_close()
+
+
+def cmd_signal(args, configs: list[Config]) -> None:
+    """Signal channels: register this Senti's client, say how it stands, or read and send now."""
+    signal = signal_channels.settings()
+    if signal is None:
+        sys.exit("Signal channels are not set up: add a [signal] section to senti.toml (see the README)")
+    if args.action == "register":
+        try:
+            me = signal_channels.register(signal)
+        except (signal_channels.SignalError, OSError) as e:
+            sys.exit(str(e))
+        print(f"Registered this Senti on {signal.url} and saved its client's settings in .env.\n"
+              f"Its user ID there is {me}: give it to your peers, for [[signal.peer]] in their senti.toml.")
+        return
+    if args.action == "send":
+        result = signal_channels.check(configs, force=True)
+        if result.get("error"):
+            sys.exit(result["error"])
+        print(f"Sent the status; read {result['heard']} new message{'s' if result['heard'] != 1 else ''} from peers.")
+        return
+    status = signal_channels.page_status()
+    print(f"{status['name']} on {status['url']}, channel {status['channel']}")
+    print(f"User ID: {status['me'] or 'not known yet'}")
+    if status["unavailable"]:
+        print(status["unavailable"])
+    if status["last_error"]:
+        print(f"Last error: {status['last_error']['text']}")
+    for peer in status["peers"]:
+        latest = peer["latest"]
+        print(f"\n{peer['name']} ({peer['user_id']}): " + (f"heard at ts {peer['heard_at']}: {latest['text']}" if latest else "not heard from yet"))
 
 
 def cmd_source(args, configs: list[Config]) -> None:
@@ -421,6 +492,13 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--all", action="store_true", help="include those already answered (list)")
     p.set_defaults(func=cmd_noticed)
 
+    p = sub.add_parser("wanted", help="feature requests on this instance: add and plan one, list them, show one")
+    p.add_argument("action", choices=("list", "show", "add"))
+    p.add_argument("text", nargs="?", help="the request's id (show), or what the feature should do (add)")
+    p.add_argument("--file", help="a file to attach, such as a spec (add)")
+    p.add_argument("--without-tests", action="store_true", help="build its parts without running tests (add)")
+    p.set_defaults(func=cmd_wanted)
+
     p = sub.add_parser("digest", help="write the next digest of top suggestions")
     p.add_argument("--out", help="directory (default SENTINEL_DIGEST_DIR: digests, or digests/<instance>)")
     p.add_argument("--force", action="store_true", help="skip the minimum watch time")
@@ -455,6 +533,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("action", choices=("import-env",),
                    help="import-env: today's settings from the environment, as senti.toml")
     p.add_argument("--write", action="store_true", help="write senti.toml (default: print it)")
+
+    p = sub.add_parser("signal", help="talking to other Sentis through Signal channels ([signal] in senti.toml)")
+    p.add_argument("action", choices=("status", "register", "send"),
+                   help="status: this Senti's user ID and what peers said; register: make this Senti's OIDC client "
+                        "there and save it in .env; send: read and send the status now")
+    p.set_defaults(func=cmd_signal, all_instances=True)
 
     p = sub.add_parser("ui", help="only the web page to read findings and respond to them")
     add_ui_arguments(p)
