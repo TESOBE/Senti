@@ -340,6 +340,10 @@ def cmd_signal(args, configs: list[Config]) -> None:
         print(status["unavailable"])
     if status["last_error"]:
         print(f"Last error: {status['last_error']['text']}")
+    if sent := status["last_sent"]:
+        print(f"Last sent at ts {status['last_sent_at']}, to {', '.join(sent['to'])}: {sent['text']}")
+    else:
+        print("Nothing sent yet" + ("" if status["peers"] else ": it is sent once a peer is listed"))
     for peer in status["peers"]:
         latest = peer["latest"]
         print(f"\n{peer['name']} ({peer['user_id']}): " + (f"heard at ts {peer['heard_at']}: {latest['text']}" if latest else "not heard from yet"))

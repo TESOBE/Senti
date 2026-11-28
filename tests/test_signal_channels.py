@@ -122,6 +122,7 @@ def test_a_round_reads_only_peers_private_messages_and_sends_the_status_when_it_
     assert sc.check([config], c)["sent"] is False and len(fake.published) == 1  # nothing changed
     page = sc.page_status()
     assert page["me"] == ME and page["last_error"] is None
+    assert page["last_sent"] == {"text": sent["payload"]["text"], "to": ["Hongwei"], "working_on": 0, "committed": 0}
     [peer] = page["peers"]
     assert peer["current"] and peer["latest"]["working_on"][0]["title"] == "Make sure that Get Accounts checks the bank"
     assert "extra" not in peer["latest"]["working_on"][0]  # only the fields Senti knows

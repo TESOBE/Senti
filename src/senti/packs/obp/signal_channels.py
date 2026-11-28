@@ -297,8 +297,13 @@ def send(client: Client, signal: Signal, kept: Kept, me: str, configs: list[Conf
     message = payload(signal, me, status)
     for peer in signal.peers:
         client.publish(message, peer.user_id)
+    to = [peer.name for peer in signal.peers]
     kept.set("last_status", status)
     kept.set("last_sent_at", now())
+    # What was sent, for the Setup page and senti signal status
+    kept.set("last_sent", {"text": message["text"], "to": to, "working_on": len(status["working_on"]),
+                           "committed": len(status["committed"])})
+    logger.info("Signal: sent the status to %s: %s", ", ".join(to), message["text"])
     return True
 
 
@@ -365,7 +370,7 @@ def page_status() -> dict:
         me_now = kept.get("me_for") == [signal.url, credentials(signal)[1]]
         return {"on": True, "url": signal.url, "channel": signal.channel, "name": signal.name,
                 "unavailable": unavailable_reason(signal), "can_register": not any(credentials(signal)), "me": kept.get("me") if me_now else None,
-                "last_ok": kept.get("last_ok"), "last_error": kept.get("last_error"), "last_sent_at": kept.get("last_sent_at"),
+                "last_ok": kept.get("last_ok"), "last_error": kept.get("last_error"), "last_sent_at": kept.get("last_sent_at"), "last_sent": kept.get("last_sent"),
                 "peers": peers}
     finally:
         kept.close()

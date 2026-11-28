@@ -91,9 +91,15 @@ footer.from a { color: inherit; }
   <tbody></tbody>
 </table></div>
 
-<h2>Other Sentis</h2>
+<h2>Other Sentis via Signal Channels</h2>
 <p class="sub">Optional. With a <code>[signal]</code> section in senti.toml, Senti tells the Sentis of the people listed there what it is fixing and building, and shows what theirs are, through the Signal channels of an OBP-API you all reach. Only titles, services and files are sent, never code or log lines.</p>
 <dl class="facts" id="signal" data-testid="signal"></dl>
+<div id="signal-for-peers" data-testid="signal-for-peers" hidden>
+  <h3>For your peers</h3>
+  <p class="sub">Send this to each person whose Senti should hear from yours. They paste it into their senti.toml, change the name in the first part to their own, and press Register this Senti on their Setup page. If they have a [signal] section already, they add only the [[signal.peer]] part.</p>
+  <pre id="signal-snippet" data-testid="signal-snippet"></pre>
+  <p><button type="button" id="signal-copy" data-testid="signal-copy">Copy</button> <span class="sub" id="signal-copy-state"></span></p>
+</div>
 <p id="signal-register-row" hidden><button type="button" id="signal-register" data-testid="signal-register" title="Register this Senti's own OIDC client on that OBP-API, and save its settings in .env">Register this Senti</button></p>
 <p class="sub" id="signal-register-state"></p>
 <p id="signal-now-row" hidden><button type="button" id="signal-now" data-testid="signal-now">Read and send now</button> <span class="sub" id="signal-now-state"></span></p>
@@ -127,8 +133,6 @@ function renderClaude(c) {
     ['Analyst agent', code(c.agent_file), ' ', mark(c.agent_file_found, 'found', 'missing')],
     ['Last check', check ? mark(check.ok, 'Worked', 'Failed') : sub('Not checked yet'),
       check ? ` ${fmtDate(check.ts)}${check.model ? `, model ${check.model}` : ''}${check.error ? `: ${check.error}` : ''}` : ''],
-    ['Budget per run', Object.entries(c.budgets_usd).map(([what, usd]) => `${what} $${usd}`).join(', ')
-      + ' (in dollars at API prices; on a subscription they only stop a run that goes on and on)'],
     ['Analysis', c.analyse_minutes > 0 ? `every ${c.analyse_minutes} minutes, when there is something new` : 'turned off (SENTINEL_ANALYSE_MINUTES=0)'],
   ]);
 }
@@ -210,14 +214,33 @@ async function loadSignal() {
       ['This Senti', s.name],
       ["This Senti's user ID", ...(s.me ? [code(s.me), sub(' give it to your peers, for [[signal.peer]] in their senti.toml')] : [sub(s.unavailable || 'not known yet: it is read at the next round, within two minutes')])],
       ['Last worked', s.last_ok ? fmtDate(s.last_ok) : 'never', ...(s.last_error ? [' ', el('span', { className: 'bad', textContent: s.last_error.text })] : [])],
-      ['Status last sent', fmtDate(s.last_sent_at)],
+      ['Status last sent', fmtDate(s.last_sent_at), ...(s.peers.length ? [] : [sub(' (only sent once a peer is listed)')])],
+      ...(s.last_sent ? [['Last message', s.last_sent.text,
+        sub(` sent to ${s.last_sent.to.join(', ')}; it listed ${s.last_sent.working_on} being worked on and ${s.last_sent.committed} committed in the last day`)]] : []),
       ...s.peers.map((p) => [`${p.name}'s Senti`, code(p.user_id), sub(p.heard_at ? ` last heard ${fmtDate(p.heard_at)}` : ' not heard from yet')]),
-      ...(s.peers.length ? [] : [['Peers', 'None listed: add [[signal.peer]] tables with their name and user_id']]),
+      ...(s.peers.length ? [] : [['Peers', 'None yet. When a peer sends you their settings, add their [[signal.peer]] to your senti.toml.']]),
     ]);
+    // What a peer pastes into their senti.toml: the same OBP-API and channel, and this Senti as their peer
+    $('signal-for-peers').hidden = !s.me;
+    if (s.me) {
+      const q = (text) => JSON.stringify(text);  // a TOML basic string escapes as JSON does
+      const myName = s.name.replace(/'s Senti$/, '');
+      $('signal-snippet').textContent = ['[signal]', `url = ${q(s.url)}`, 'credentials = "SIGNAL_OIDC"', 'name = "Your name\'s Senti"',
+        ...(s.channel === 'senti' ? [] : [`channel = ${q(s.channel)}`]), '', '[[signal.peer]]', `name = ${q(myName)}`, `user_id = ${q(s.me)}`].join('\n');
+    }
   } catch (e) {
     facts($('signal'), [['Could not read it', e.message]]);
   }
 }
+
+$('signal-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('signal-snippet').textContent);
+    $('signal-copy-state').textContent = 'Copied.';
+  } catch (e) {
+    $('signal-copy-state').textContent = 'Could not copy: select the text and copy it instead.';
+  }
+});
 
 $('signal-register').addEventListener('click', async () => {
   $('signal-register').disabled = true;

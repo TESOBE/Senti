@@ -88,8 +88,6 @@ def status(configs: list[Config], with_store: Callable[[Config, Callable[[Store]
             "found": claude,
             "agent_file": str(home() / AGENT_FILE),
             "agent_file_found": (home() / AGENT_FILE).exists(),
-            "budgets_usd": {"analysis": first.analyse_budget_usd, "source scan": first.scan_budget_usd,
-                            "fix": first.fix_budget_usd},
             "analyse_minutes": first.analyse_minutes,
             # Every instance runs the same Claude Code: the latest check is kept with each, so read the first's
             "last_check": with_store(first, lambda s: s.get_state("claude_check")),
