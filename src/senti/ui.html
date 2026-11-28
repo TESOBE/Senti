@@ -950,8 +950,8 @@ async function loadPeers() {
   box.hidden = !s.on;
   if (!s.on) return;
   const said = [];
-  if (s.unavailable) said.push(el('p', { textContent: `Other Sentis: ${s.unavailable}.` }));
-  else if (s.last_error) said.push(el('p', { textContent: `Other Sentis: cannot reach ${s.url} (${s.last_error.text}). Senti carries on; it tries again every two minutes.` }));
+  if (s.unavailable) said.push(el('p', { textContent: `Other Sentis via Signal Channels: ${s.unavailable}.` }));
+  else if (s.last_error) said.push(el('p', { textContent: `Other Sentis via Signal Channels: cannot reach ${s.url} (${s.last_error.text}). Senti carries on; it tries again every two minutes.` }));
   for (const peer of s.peers) {
     const latest = peer.latest;
     if (!latest) { said.push(el('p', { textContent: `${peer.name}'s Senti: not heard from yet.` })); continue; }

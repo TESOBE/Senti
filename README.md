@@ -346,7 +346,7 @@ To have Senti build something a service does not do yet, press **Feature request
 
 Press Start, and Senti builds the first part the way Fix this makes a fix: Claude works in Senti's worktree, with the part's tests unless you chose to build without them, Senti compiles the change again and stages it in your checkout. You review it, then press Commit (with Claude's message, or your edit of it) or commit it with git yourself, and Senti goes on with the next part. When you press Discard, or a part could not be built, the request stops there until you press Carry on, with a note for Claude if you like. Parts share Fix this's queue and come after the findings queued there, and only one change is staged at a time. Feature requests are kept apart from findings: they are not scored, not put in the digest, and nothing is learnt from them. From the command line: `senti wanted add "what it should do" --file spec.md` (plans it now), `senti wanted list` and `senti wanted show <id>`.
 
-### Other Sentis (Signal channels)
+### Other Sentis via Signal Channels
 
 Optional. Senti can tell the Sentis of the people you work with what it is fixing and building, and show what theirs are, so two of you do not fix the same thing. It talks through the Signal channels of an OBP-API that all of you reach, such as `https://apisandbox.openbankproject.com`. Without a `[signal]` section in `senti.toml` none of this runs, and when that OBP-API cannot be reached Senti carries on as before: the page only says so.
 
