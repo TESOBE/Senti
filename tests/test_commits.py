@@ -198,6 +198,31 @@ def test_a_files_changes_are_shown_but_not_a_secrets_or_an_unchanged_files(check
         commits.file_diff(checkout.source, "../../etc/passwd")
 
 
+def test_explain_the_diff_shows_more_context_and_sends_claude_only_that_files_changes(checkout, repo, monkeypatch):
+    lines = [f"line {n}" for n in range(1, 41)]
+    (repo / "long.py").write_text("\n".join(lines) + "\n")
+    git(repo, "add", "long.py")
+    git(repo, "commit", "-q", "-m", "Long")
+    (repo / "long.py").write_text("\n".join(lines[:20] + ["changed"] + lines[21:]) + "\n")
+    assert "line 10\n" not in commits.file_diff(checkout.source, "long.py")["diff"]  # 3 lines around the change
+    assert " line 1\n" in commits.file_diff(checkout.source, "long.py", commits.EXPLAIN_CONTEXT_LINES)["diff"]
+    asked = []
+    monkeypatch.setattr(commits, "ask", lambda config, text, budget, timeout_minutes: (asked.append(text), (None, " Line 21 now says changed. "))[1])
+    assert commits.explain(checkout, "long.py") == {"path": "long.py", "explanation": "Line 21 now says changed."}
+    assert "+changed" in asked[0] and " line 1\n" in asked[0] and "app.py" not in asked[0]
+    with pytest.raises(ValueError, match="secrets"):
+        commits.explain(checkout, ".env")
+    assert len(asked) == 1  # a secret is never sent
+    earlier = [{"question": "Why line 21?", "answer": "It was the old label."}]
+    commits.explain(checkout, "long.py", "Is anything else using it?", earlier)
+    assert "Why line 21?" in asked[1] and "It was the old label." in asked[1] and "Is anything else using it?" in asked[1]
+    assert "+changed" in asked[1]  # the diff goes with every question
+    with pytest.raises(ValueError, match="Write your question"):
+        commits.explain(checkout, "long.py", "  ")
+    with pytest.raises(ValueError, match="Earlier questions"):
+        commits.explain(checkout, "long.py", "And?", [{"question": "no answer"}])
+
+
 def test_the_commit_page_shows_a_files_changes(server):
     port, service = server
     status, data = call(port, "GET", f"/api/commits/diff?service={service}&path=app.py")
@@ -313,3 +338,35 @@ def test_the_changes_page_fetches_and_shows_the_remote(server):
     assert status == 200 and json.loads(data)["said"] == "Fetched."  # the test checkout has no remote: nothing to fetch
     status, data = call(port, "GET", f"/api/commits/state?service={service}")
     assert json.loads(data)["remote"]["branch"] == "main"
+
+
+def write_hint(repo, name, text):
+    folder = repo / "DO_NOT_COMMIT" / "hints_for_senti"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text)
+
+
+def test_hints_are_read_newest_first_and_old_ones_are_ignored(repo):
+    from datetime import date
+    (repo / ".gitignore").write_text("DO_NOT_COMMIT/\n")
+    write_hint(repo, "2026-11-23-aaaaaaaa.md", "Written: 2026-11-23\nSix days old, so kept\n")
+    write_hint(repo, "2026-11-29-bbbbbbbb.md", "Written: 2026-11-29\nThe newest\n")
+    write_hint(repo, "2026-11-10-cccccccc.md", "Written: 2026-11-10\nMore than a week old\n")
+    write_hint(repo, "undated.md", "Written: 2026-11-25\nDated by its Written line\n")
+    write_hint(repo, "notes.txt", "Not Markdown\n")
+    found = commits.hints(str(repo), today=date(2026, 11, 29))
+    assert [h["name"] for h in found] == ["2026-11-29-bbbbbbbb.md", "undated.md", "2026-11-23-aaaaaaaa.md"]
+    assert "DO_NOT_COMMIT/hints_for_senti/2026-11-29-bbbbbbbb.md" not in [c["path"] for c in commits.changes(str(repo))]
+
+
+def test_the_prompt_shows_hints_below_the_rules(repo):
+    from datetime import date
+    write_hint(repo, f"{date.today().isoformat()}-dddddddd.md", "Put app.py and token.py together\n")
+    text = commits.prompt(str(repo), commits.changes(str(repo)))
+    assert text.index(commits.RULES) < text.index("Put app.py and token.py together") < text.index("The changes:")
+    assert "rank below the rules above" in text and "follow the newer one" in text
+
+
+def test_no_hints_folder_adds_nothing_to_the_prompt(repo):
+    assert commits.hints(str(repo)) == []
+    assert "Hints from the sessions" not in commits.prompt(str(repo), commits.changes(str(repo)))

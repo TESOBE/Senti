@@ -51,7 +51,7 @@ QUEUE_TESTS_PATH = "/api/fix-queue/tests"
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
 FIX_RATED_PATH = "/api/fix-queue/fix-all-rated"
 CLAUDE_CHECK_PATH = "/api/claude-check"
-COMMITS_POST_PATH = re.compile(r"^/api/commits/(suggest|groups|stage|commit|fetch|pull|pull-rebase|push)$")
+COMMITS_POST_PATH = re.compile(r"^/api/commits/(suggest|groups|stage|commit|fetch|pull|pull-rebase|push|explain)$")
 COMMITS_BODY_BYTES = 200_000  # the groups of a large change: every path and message
 MAX_BODY_BYTES = 10_000
 NOTICED_PATH = "/api/noticed"
@@ -443,9 +443,12 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._json(HTTPStatus.OK, commit_checkouts(configs))
             if path == "/api/commits/diff":  # one changed file's changes, for the panel beside the groups
                 if checkout := self._checkout():
-                    paths = parse_qs(urlsplit(self.path).query).get("path")
+                    query = parse_qs(urlsplit(self.path).query)
+                    paths, context = query.get("path"), query.get("context", ["3"])[0]
+                    # More context (Explain the Diff) is one fixed amount: the page asks for it, not for any number
+                    lines = commits.EXPLAIN_CONTEXT_LINES if context == str(commits.EXPLAIN_CONTEXT_LINES) else 3
                     try:
-                        self._json(HTTPStatus.OK, commits.file_diff(checkout.source, paths[0] if paths else None))
+                        self._json(HTTPStatus.OK, commits.file_diff(checkout.source, paths[0] if paths else None, lines))
                     except ValueError as e:
                         self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
                 return
@@ -720,6 +723,10 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     if reason := unavailable_reason(checkout.config, scheduled=False):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     return self._json(HTTPStatus.OK, commits.suggest(checkout))
+                if action == "explain":  # Explain the Diff: one file's changes, explained by Claude
+                    if reason := unavailable_reason(checkout.config, scheduled=False):
+                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
+                    return self._json(HTTPStatus.OK, commits.explain(checkout, body.get("path"), body.get("question"), body.get("earlier", [])))
                 if action == "groups":
                     return self._json(HTTPStatus.OK, {"groups": commits.save_groups(checkout.source, body.get("groups"))})
                 if action in commits.SYNC_ACTIONS:

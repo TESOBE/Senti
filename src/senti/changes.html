@@ -86,6 +86,14 @@ body.with-diff #layout { display: grid; grid-template-columns: minmax(0, 1fr) mi
 #diff .hunk { color: var(--accent); background: var(--bg); }
 #diff .meta { color: var(--muted); }
 #diff .note { padding: 12px; margin: 0; color: var(--muted); }
+#diff .explain { padding: 12px; margin: 0; border-bottom: 1px solid var(--line); white-space: pre-wrap; font-size: 14px; max-height: 50vh; overflow: auto; }
+#diff .explain.waiting { color: var(--muted); }
+#diff .explain p { margin: 0 0 8px; white-space: pre-wrap; }
+#diff .explain .question { font-weight: 600; margin-top: 12px; }
+#diff .explain .ask { margin-top: 12px; white-space: normal; }
+#diff .explain textarea { width: 100%; font: 14px var(--sans); color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; resize: vertical; min-height: 0; height: 4em; }
+#diff .explain .ask-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+#diff .explain .ask-row .note { padding: 0; }
 button.file { border: 0; background: none; padding: 0; min-height: 0; font: 13px var(--mono); color: var(--accent);
   text-decoration: underline; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 a.open { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; text-decoration: none; white-space: nowrap; }
@@ -183,13 +191,78 @@ async function showDiff(path) {
     if (shownPath !== path) return;  // another file was pressed meanwhile
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
     const title = `${d.path} · ${d.state}${d.from ? ', from ' + d.from : ''}`;
+    const shown = d.diff ? el('pre', {}, diffLines(d.diff)) : el('p', { className: 'note', textContent: d.note || 'Nothing to show.' });
+    const explain = el('button', { type: 'button', textContent: 'Explain the Diff', title: 'Claude explains the change, and the diff shows more lines before and after each change' });
+    explain.dataset.testid = 'explain-diff';
+    explain.addEventListener('click', () => explainDiff(path, explain, shown));
     panel.replaceChildren(el('div', { className: 'head' }, [el('strong', { textContent: title }),
-      ...(data.editor_url ? [openLink(path, `Open in ${editorName()}`)] : []), close]),
-      d.diff ? el('pre', {}, diffLines(d.diff)) : el('p', { className: 'note', textContent: d.note || 'Nothing to show.' }));
+      ...(d.diff ? [explain] : []), ...(data.editor_url ? [openLink(path, `Open in ${editorName()}`)] : []), close]), shown);
   } catch (e) {
     if (shownPath === path) panel.replaceChildren(el('div', { className: 'head' }, [el('strong', { textContent: path }), close]),
       el('p', { className: 'note', textContent: `Could not show its changes: ${e.message}` }));
   }
+}
+
+// Explain the Diff: the diff again with more lines around each change, and Claude's explanation above it
+const EXPLAIN_CONTEXT_LINES = 25;
+async function explainDiff(path, button, shown) {
+  button.disabled = true;
+  const said = el('div', { className: 'explain waiting', textContent: 'Claude is reading the change. This usually takes under a minute.' });
+  said.dataset.testid = 'diff-explanation';
+  shown.before(said);
+  const query = `service=${encodeURIComponent(service)}&path=${encodeURIComponent(path)}`;
+  try {
+    const r = await fetch(`/api/commits/diff?${query}&context=${EXPLAIN_CONTEXT_LINES}`);
+    const d = await r.json();
+    if (shownPath !== path) return;
+    if (r.ok && d.diff) shown.replaceChildren(...diffLines(d.diff));
+  } catch (e) { /* the explanation still comes; the diff stays as it was */ }
+  try {
+    const answer = await post(`/api/commits/explain?service=${encodeURIComponent(service)}`, { path });
+    if (shownPath !== path) return;
+    said.className = 'explain';
+    said.replaceChildren(el('p', { className: 'answer', textContent: answer.explanation }), askBox(path, said));
+  } catch (e) {
+    if (shownPath !== path) return;
+    said.className = 'explain waiting';
+    said.textContent = `Could not explain it: ${e.message}`;
+    button.disabled = false;
+  }
+}
+
+// Under the explanation: ask Claude a question about the same diff. Each question goes with the earlier ones and their answers.
+const EARLIER_MAX = 10;
+function askBox(path, said) {
+  const earlier = [];
+  const question = el('textarea', { rows: 2, placeholder: 'Ask a question about this change', 'aria-label': 'Your question' });
+  question.dataset.testid = 'diff-question';
+  const send = el('button', { type: 'button', textContent: 'Ask' });
+  send.dataset.testid = 'diff-ask';
+  const status = el('span', { className: 'note' });
+  const box = el('div', { className: 'ask' }, [question, el('div', { className: 'ask-row' }, [send, status])]);
+  const ask = async () => {
+    const text = question.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    status.textContent = 'Claude is reading your question…';
+    try {
+      const answer = await post(`/api/commits/explain?service=${encodeURIComponent(service)}`, { path, question: text, earlier: earlier.slice(-EARLIER_MAX) });
+      if (shownPath !== path) return;
+      earlier.push({ question: text, answer: answer.explanation });
+      box.before(el('p', { className: 'question', textContent: text }), el('p', { className: 'answer', textContent: answer.explanation }));
+      question.value = '';
+      status.textContent = '';
+      said.scrollTop = said.scrollHeight;  // the new answer in view
+    } catch (e) {
+      status.textContent = `Could not answer: ${e.message}`;
+    } finally {
+      send.disabled = false;
+    }
+  };
+  send.addEventListener('click', ask);
+  // Enter asks; Shift and Enter starts a new line
+  question.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } });
+  return box;
 }
 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && shownPath) closeDiff(); });

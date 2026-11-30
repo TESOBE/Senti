@@ -8,6 +8,7 @@ name = "obp"
 [[service]]
 name = "obp-api"
 kind = "obp-api"
+# The public source of truth, used to date the commit an instance runs. If you push to a fork, it needs no setting here: Senti reads where you push from the git remotes of the checkout in `source`.
 repository = "https://github.com/OpenBankProject/OBP-API"
 source = "/path/to/OBP-API"
 sonarcloud = "OpenBankProject_OBP-API"

@@ -20,3 +20,6 @@ digests/*
 
 # Zed editor settings, which open_dev_env writes for each project
 .zed/
+
+# Notes that are never committed, such as hints for grouping commits
+DO_NOT_COMMIT/
