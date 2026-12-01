@@ -439,11 +439,11 @@ footer.from a { color: inherit; }
       </div>
       <aside class="d-side" aria-label="Status and actions">
       <div class="grades" role="group" aria-label="How much this matters to you">
-        <button type="button" data-verdict="relevant" data-testid="grade-relevant" title="Worth fixing">Relevant</button>
-        <button type="button" data-verdict="important" data-testid="grade-important" title="Worth fixing soon; counts twice in what Senti learns">Important</button>
-        <button type="button" data-verdict="urgent" data-testid="grade-urgent" title="Fix first: also puts it at the head of the Fix this queue">Urgent</button>
-        <button type="button" data-verdict="later" data-testid="grade-later" title="Brings it back later">Skip for now</button>
-        <button type="button" data-verdict="dismissed" data-testid="grade-dismissed" title="Hides it and its log messages for good">Dismiss</button>
+        <button type="button" autocomplete="off" data-verdict="relevant" data-testid="grade-relevant" title="Worth fixing">Relevant</button>
+        <button type="button" autocomplete="off" data-verdict="important" data-testid="grade-important" title="Worth fixing soon; counts twice in what Senti learns">Important</button>
+        <button type="button" autocomplete="off" data-verdict="urgent" data-testid="grade-urgent" title="Fix first: also puts it at the head of the Fix this queue">Urgent</button>
+        <button type="button" autocomplete="off" data-verdict="later" data-testid="grade-later" title="Brings it back later">Skip for now</button>
+        <button type="button" autocomplete="off" data-verdict="dismissed" data-testid="grade-dismissed" title="Hides it and its log messages for good">Dismiss</button>
       </div>
       <div class="respond">
         <p class="previous" id="d-previous" hidden></p>
@@ -455,7 +455,7 @@ footer.from a { color: inherit; }
         <label for="comment">Comment or question for Senti <span>(Senti answers it, and does what you ask: rate, skip, dismiss, mark fixed, rescan or fix again)</span></label>
         <textarea id="comment" rows="2" maxlength="2000"></textarea>
         <div class="actions">
-          <div class="act"><button type="button" data-verdict="comment" title="Keeps your comment with the finding">Save comment</button></div>
+          <div class="act"><button type="button" autocomplete="off" data-verdict="comment" title="Keeps your comment with the finding">Save comment</button></div>
           <div class="act" id="fix-off-row" hidden><span class="desc full" id="fix-off"></span></div>
           <div class="act" id="fix-row"><button type="button" class="primary" id="fix-btn" title="Claude fixes and tests it; Senti stages it in your working tree">Fix this</button></div>
           <div class="act" id="fix-fast-row"><button type="button" id="fix-fast-btn" title="The same without running tests; CI runs them once you push">Fix this without tests</button></div>
@@ -483,7 +483,7 @@ footer.from a { color: inherit; }
               <ol class="steps fixlog" id="d-fix-log" aria-live="polite"></ol>
             </details>
           </div>
-          <div class="act"><button type="button" data-verdict="fixed" title="You think it is fixed: moves to Done">Should be fixed now</button></div>
+          <div class="act"><button type="button" autocomplete="off" data-verdict="fixed" title="You think it is fixed: moves to Done">Should be fixed now</button></div>
           <div class="outcome" id="fixed-outcome" hidden><p class="previous" id="d-marked-fixed"></p></div>
           <div class="act"><button type="button" id="recheck-btn" title="Claude reads the code the instance runs now and answers in one line; if it finds the finding fixed, it moves to Done">Rescan</button></div>
           <div class="outcome" id="recheck-outcome" hidden><p class="previous" id="d-recheck"></p></div>
