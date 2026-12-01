@@ -402,6 +402,31 @@ def test_fix_the_build_puts_a_finding_of_the_failure_at_the_head_of_the_queue(cf
         fixer.fix_the_build(cfg)
 
 
+def test_a_failing_build_is_queued_for_fixing_by_itself_unless_the_person_put_it_off(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    queued = new_finding(cfg)
+    fixer.queue(cfg, queued)
+    failed = {"key": "build:ada/OBP-API:develop:Build:5", "run_id": 5, "name": "Build", "sha": "abcdef1234567",
+              "url": "https://github.com/x", "repo": "ada/OBP-API", "branch": "develop", "details": "Job compile failed."}
+    store = Store(cfg.db_path)
+    fid = store.upsert_finding(fixer.build.as_finding(failed))
+    store.commit()
+    store.close()
+    assert fixer.fix_failing_builds(cfg) == [fid]
+    assert fixer._next(cfg) == fid  # ahead of the finding queued first
+    assert fixer.fix_failing_builds(cfg) == []  # already queued
+    store = Store(cfg.db_path)
+    store.db.execute("UPDATE findings SET fix_status = 'failed', status = 'later' WHERE id = ?", (fid,))
+    store.commit()
+    store.close()
+    assert fixer.fix_failing_builds(cfg) == []  # put off by the person
+    store = Store(cfg.db_path)
+    store.db.execute("UPDATE findings SET status = 'open' WHERE id = ?", (fid,))
+    store.commit()
+    store.close()
+    assert fixer.fix_failing_builds(cfg) == [fid]  # a fix that did not work is tried again
+
+
 def test_sentinel_makes_its_worktree_with_the_props_when_first_needed(cfg, trees):
     source, worktree = trees
     git(source, "worktree", "remove", "--force", str(worktree))

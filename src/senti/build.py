@@ -10,7 +10,9 @@ page, asked of GitHub at most every CHECK_SECONDS, shared by the instances whose
 Senti also checks by itself, every WATCH_SECONDS while `senti run` runs (watch_forever): a workflow whose latest run
 failed becomes a finding, "Fix the build", in the first instance that watches that build. While the workflow keeps
 failing, the same finding follows its latest failed run. When its latest run passes, the finding is marked fixed,
-unless the person has already acted on it or dismissed it. If it fails again later, that is a new finding.
+unless the person has already acted on it or dismissed it. If it fails again later, that is a new finding. Each time a
+build finding is added or moves on to a later failed run, Senti queues Fix the build for it by itself, ahead of the other
+fixes (fixer.fix_failing_builds), unless the person put it off or dismissed it. The fix is staged for review, as usual.
 
 GITHUB_TOKEN, if set, is sent along: for a private repository, a higher rate limit, and a failed job's log (GitHub serves
 job logs only to a logged-in caller, even for a public repository). Of the log, Senti keeps the failed steps' failure lines.
@@ -338,5 +340,11 @@ def watch_forever(configs: list[Config], stopped: threading.Event) -> None:
                 done = record(config)
                 if any(done.values()):
                     logger.info("Build of %s (%s): %s", pushed_to(config.obp_api_source), config.name, done)
+                if done["added"] or done["moved"]:  # a new failed run: try to fix it straight away
+                    from . import fixer  # fixer imports this module
+                    queued = fixer.fix_failing_builds(config)
+                    if queued:
+                        logger.info("Queued Fix the build for %s (%s): findings %s", pushed_to(config.obp_api_source),
+                                    config.name, queued)
             except (httpx.HTTPError, KeyError, ValueError) as e:
                 logger.warning("Could not read the build of %s: %s", config.name, e)

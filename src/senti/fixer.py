@@ -323,6 +323,27 @@ def fix_the_build(config: Config) -> dict:
     return {"finding_id": finding_id}
 
 
+def fix_failing_builds(config: Config) -> list[int]:
+    """Queue Fix the build, ahead of the others, for each build finding that is still open and not being fixed: what
+    Senti does by itself when it sees a workflow fail, or fail again at a later run. A finding the person put off
+    (Skip for now), dismissed or marked fixed is left alone. Returns the findings queued."""
+    store = Store(config.db_path)
+    try:
+        ids = [r[0] for r in store.db.execute(
+            "SELECT id FROM findings WHERE substr(key, 1, ?) = ? AND status IN ('open', 'suggested', 'accepted') "
+            "AND (fix_status IS NULL OR fix_status NOT IN ('queued', 'running', 'staged'))",
+            (len(build.KEY_PREFIX), build.KEY_PREFIX))]
+        for finding_id in ids:  # fix_at 0: at the head of the queue
+            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = 0, fix_tests = 1 "
+                             "WHERE id = ?", (finding_id,))
+        store.commit()
+    finally:
+        store.close()
+    if ids:
+        start(config)
+    return ids
+
+
 def set_queued_tests(config: Config, tests: bool) -> dict:
     """Switch every queued finding to Fix this with or without tests, each keeping its place in the queue."""
     store = Store(config.db_path)
