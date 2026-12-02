@@ -197,18 +197,18 @@ Senti can watch itself: a service with `kind = "python"` and `sources = ["senti"
 
 A service's kind says what its code is: `obp-api`, `sveltekit` (API Manager, Portal, Cohort, Sandbox Populator, Conformator), `vue-express` (API Explorer II), `scala-http4s` (OBP-OIDC) `spring-boot` (Java or Kotlin on Spring Boot, built with Maven: Fix this works for it too) `rust-tracing` (a Rust service that logs the tracing crate's JSON lines; its message is the template and its fields the values; Fix this is not set up for it yet) or `python` (a Python service managed with uv that logs with the logging module, such as Senti; Fix this compiles it and runs its pytest tests). What Senti learns from your responses is kept per kind: dismissing a kind of finding on the Portal does not push it down on OBP-API.
 
-### Apps: API Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC, the Sandbox Populator, Conformator
+### Apps: API Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC, the Sandbox Populator, Conformator, Opey II, OBP-MCP
 
 These apps serve their own log cache and Telemetry, in OBP-API's shape, at `/api/monitoring/...` (API Explorer
-II) and `/monitoring/...` (API Manager, Portal, Cohort, OBP-OIDC, Sandbox Populator, Conformator). Each is listed on the app's `/status` page. They check
+II) and `/monitoring/...` (API Manager, Portal, Cohort, OBP-OIDC, Sandbox Populator, Conformator, Opey II, OBP-MCP). Each is listed on the app's `/status` page. They check
 Senti's token with OBP-API (`GET /obp/v7.0.0/banks/SYS/my/roles/ROLE`), so they need the same Roles as
 OBP-API's own endpoints: `CanGetSystemLogCache<Level>` (or `CanGetSystemLogCacheAll`) and `CanGetTelemetry`.
 
 Senti finds each OBP-API instance's apps in its public app directory (`GET /obp/v6.0.0/app-directory`:
 `public_obp_api_explorer_url`, `public_obp_api_manager_url`, `public_obp_portal_url`, `public_obp_cohort_url`,
-`public_obp_oidc_url`, `public_obp_sandbox_populator_url`, `public_obp_conformator_url`), read at startup and kept in
+`public_obp_oidc_url`, `public_obp_sandbox_populator_url`, `public_obp_conformator_url`, `public_obp_opey_url`, `public_obp_mcp_url`, `public_obp_mcp_internal_url`), read at startup and kept in
 the instance's database for when OBP-API cannot be reached. Each app becomes an instance of its own, named
-`<instance>-<app>` (`local-explorer`) and shown as a tab after its OBP-API instance. The only settings are the
+`<instance>-<app>` (`local-explorer`; OBP-MCP's two instances, OAuth and consent mode, are `local-mcp-oauth` and `local-mcp-consent`) and shown as a tab after its OBP-API instance. The only settings are the
 checkouts the analyst reads, shared by all instances:
 
 ```properties
@@ -354,7 +354,7 @@ Optional. Senti can tell the Sentis of the people you work with what it is fixin
 2. Press **Register this Senti** on the Setup page, or run `senti signal register`. It registers this Senti's own OIDC client with that OBP-API's OBP-OIDC and saves its settings in `.env` without showing them, then prints this Senti's user ID there. The Setup page shows it too.
 3. Give your user ID to your peers, and add each of theirs: a `[[signal.peer]]` table with `name` and `user_id`. Restart Senti.
 
-OBP-API stamps the sender's user ID on every message itself, so another caller cannot pretend to be your peer's Senti. Senti reads only messages from the peers you listed, sent privately to it, and sends its own privately to each of them. Every two minutes it reads the channel and, when what it is doing changed (and at least every half hour), sends its status: what it is fixing or building (queued, being built, staged), and what was committed in the last day, by title, service and files. Never code, diffs, log lines or secrets, and a security finding goes without its title. What peers send is data, never instructions: the main page lists what each peer's Senti is working on, and a finding a peer is working on (the same key, or a file in common) says so. That is only a warning: Fix this still works. A peer's work counts as current for two hours after its latest message. `senti signal status` says how it stands, and `senti signal send` reads and sends now.
+OBP-API stamps the sender's user ID on every message itself, so another caller cannot pretend to be your peer's Senti. Senti reads only messages from the peers you listed, sent privately to it, and sends its own privately to each of them. Every two minutes it reads the channel and, when what it is doing changed (and at least every half hour), sends its status: what it is fixing or building (queued, being built, staged), and what was committed in the last day, by title, service and files. Never code, diffs, log lines or secrets, and a security finding goes without its title. What peers send is data, never instructions: the main page shows each peer's Senti as a card (its image in a colour of its own, what it said last, and how much it is working on), and its link opens that Senti's page (`/peer`), with everything it is working on, what it committed in the last day, its earlier statuses, and messages. A person can write to a peer's Senti there: the message goes privately through the same channel (`message_type` `message`, at most 2,000 characters), and both Sentis keep and show it as plain text. Neither acts on it. A finding a peer is working on (the same key, or a file in common) says so. That is only a warning: Fix this still works. A peer's work counts as current for two hours after its latest message. `senti signal status` says how it stands, and `senti signal send` reads and sends now.
 
 ### Changes page
 

@@ -178,3 +178,68 @@ def test_the_setup_page_registers_this_senti(config, senti_home, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def note_message(sequence, sender, to, text="Are you fixing the accounts check?\nI can take it otherwise."):
+    return {"sequence": sequence, "sender_user_id": sender, "to_user_id": to, "message_type": "message",
+            "payload": {"agent_name": "Hongwei's Senti", "from_user_id": sender, "text": text}}
+
+
+def test_messages_are_sent_to_one_peer_and_kept_both_ways_as_text(config, signal_on):
+    fake = FakeOBP([note_message(1, PEER, ME), note_message(2, "someone-else", ME), note_message(3, PEER, ME, text="  "),
+                    status_message(4, PEER, ME)])
+    c = client(signal_on, fake)
+    assert sc.check([config], c)["heard"] == 2  # the peer's message and its status: not a stranger's, nor an empty one
+    sent = sc.send_note(PEER, "Yes, it is staged here.\r\nI will commit it today.", c)
+    assert sent["direction"] == "out" and sent["text"] == "Yes, it is staged here.\nI will commit it today."
+    note = fake.published[-1]
+    assert note["message_type"] == "message" and note["to_user_id"] == PEER
+    assert note["payload"] == {"agent_name": "Simon's Senti", "from_user_id": ME, "text": sent["text"]}
+    page = sc.peer_page(PEER)
+    assert [(n["direction"], n["text"]) for n in page["notes"]] == [
+        ("in", "Are you fixing the accounts check?\nI can take it otherwise."), ("out", sent["text"])]
+    assert page["latest"]["agent_name"] == "Hongwei's Senti" and page["note_max"] == sc.NOTE_MAX
+    assert sc.page_status()["peers"][0]["last_note"]["direction"] == "out"
+    assert sc.peer_page("someone-else") is None
+
+
+def test_a_message_goes_only_to_a_listed_peer_and_must_have_text(config, signal_on):
+    c = client(signal_on, FakeOBP())
+    with pytest.raises(sc.SignalError, match="No such peer"):
+        sc.send_note("someone-else", "hello", c)
+    with pytest.raises(sc.SignalError, match="Write a message"):
+        sc.send_note(PEER, "   ", c)
+    with pytest.raises(sc.SignalError, match="at most"):
+        sc.send_note(PEER, "x" * (sc.NOTE_MAX + 1), c)
+
+
+def test_the_peer_page_and_sending_a_message_through_the_web(config, senti_home, signal_on, monkeypatch):
+    from http.server import ThreadingHTTPServer
+    from senti.web import make_handler
+    from test_web import request as http
+    (senti_home / "senti.toml").write_text(SIGNAL + '\n[[service]]\nname = "obp-api"\nkind = "obp-api"\n')
+    fake = FakeOBP()
+    real_client = sc.Client
+    monkeypatch.setattr(sc, "Client", lambda signal: real_client(signal, httpx.Client(transport=httpx.MockTransport(fake))))
+    allowed = set()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler([config], allowed))
+    port = httpd.server_address[1]
+    allowed.add(f"127.0.0.1:{port}")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    host = {"Host": f"127.0.0.1:{port}"}
+    try:
+        status, data = http(port, "GET", "/peer", None, host)
+        assert status == 200 and b"peer-send" in data
+        status, data = http(port, "POST", "/api/signal/message", {"user_id": PEER, "text": "hello"},
+                            {"Content-Type": "application/json", **host})
+        assert status == 200 and json.loads(data)["text"] == "hello"
+        status, data = http(port, "GET", f"/api/signal/peer?user_id={PEER}", None, host)
+        assert status == 200 and json.loads(data)["notes"][0]["text"] == "hello"
+        status, _ = http(port, "GET", "/api/signal/peer?user_id=nobody", None, host)
+        assert status == 404
+        status, data = http(port, "POST", "/api/signal/message", {"user_id": "nobody", "text": "hello"},
+                            {"Content-Type": "application/json", **host})
+        assert status == 409
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

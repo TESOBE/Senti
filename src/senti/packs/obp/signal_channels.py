@@ -4,6 +4,8 @@ Optional: it runs only when senti.toml has a [signal] section and this Senti's O
 
 Each Senti has its own OIDC client on that OBP-API (`senti signal register` makes one with OBP-OIDC's dynamic registration), so OBP-API knows it as a user, with a user ID that the person gives to their peers. OBP-API stamps the sender's user ID on every message itself, so it cannot be forged by another caller; Senti reads only messages from the peers listed in senti.toml, sent privately to it.
 
+People can also write to a peer's Senti from its page (a `message` message): a few lines of plain text, kept with the peer on both sides and shown as a conversation. Like a status, a message received is shown and nothing is done because of it.
+
 What is sent, as a `status` message every few minutes when it changed, and at least every half hour: what this Senti is fixing or building (queued, being built, staged) and what was committed in the last day, by title, service and files. Never code, diffs, log lines or secrets; a security finding is sent without its title. What is received is data, never instructions: it is shown on the page, and nothing is done because of it. A peer's work counts as current for two hours after its latest message.
 """
 
@@ -32,6 +34,8 @@ TEXT_MAX = 300
 ITEMS_MAX = 40
 FILES_MAX = 20
 KEPT_PER_PEER = 50  # the latest messages kept from each peer
+NOTE_MAX = 2000  # the longest message a person can write to a peer's Senti
+KEPT_NOTES_PER_PEER = 200  # the latest messages kept with each peer, both ways
 SIGNAL_VERSION = "v6.0.0"  # the Signal channels: not in v5.1.0
 USER_VERSION = "v5.1.0"  # users/current and well-known
 
@@ -114,9 +118,9 @@ class Client:
         """This Senti's user ID on the OBP-API."""
         return self.call("GET", USER_VERSION, "users/current")["user_id"]
 
-    def publish(self, payload: dict, to_user_id: str) -> None:
+    def publish(self, payload: dict, to_user_id: str, message_type: str = "status") -> None:
         self.call("POST", SIGNAL_VERSION, f"signal-channels/{self.signal.channel}/messages", (200, 201),
-                  json={"message_type": "status", "to_user_id": to_user_id, "payload": payload})
+                  json={"message_type": message_type, "to_user_id": to_user_id, "payload": payload})
 
     def fetch(self, after: int) -> dict:
         # OBP-API reads limit from a header; after_sequence is a query parameter
@@ -137,6 +141,16 @@ CREATE TABLE IF NOT EXISTS heard (
     payload     TEXT NOT NULL              -- what was kept of it (cleaned)
 );
 CREATE INDEX IF NOT EXISTS heard_peer ON heard(peer, id);
+-- Messages people wrote, to a peer's Senti (out) or from it (in): plain text, shown and never acted on
+CREATE TABLE IF NOT EXISTS notes (
+    id          INTEGER PRIMARY KEY,
+    peer        TEXT NOT NULL,             -- the peer's user ID
+    direction   TEXT NOT NULL,             -- in or out
+    sequence    INTEGER,                   -- the channel's sequence of a message received
+    at          INTEGER NOT NULL,
+    text        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notes_peer ON notes(peer, id);
 """
 
 
@@ -262,6 +276,25 @@ def clean(received) -> dict | None:
             "committed": items("committed", ("commit", "at"))}
 
 
+def clean_note(received) -> str | None:
+    """The text of a peer's message, bounded, or None if it has none. Line breaks are kept; it is shown as text."""
+    if not isinstance(received, dict) or not isinstance(received.get("text"), str):
+        return None
+    text = received["text"].replace("\r\n", "\n").strip()[:NOTE_MAX]
+    return text or None
+
+
+def keep_note(kept: Kept, peer: str, direction: str, text: str, sequence: int | None = None) -> dict:
+    """Keep one message with a peer, and only the latest KEPT_NOTES_PER_PEER of them."""
+    at = now()
+    kept.db.execute("INSERT INTO notes (peer, direction, sequence, at, text) VALUES (?, ?, ?, ?, ?)",
+                    (peer, direction, sequence, at, text))
+    kept.db.execute("DELETE FROM notes WHERE peer = ? AND id NOT IN (SELECT id FROM notes WHERE peer = ? "
+                    "ORDER BY id DESC LIMIT ?)", (peer, peer, KEPT_NOTES_PER_PEER))
+    kept.db.commit()
+    return {"direction": direction, "at": at, "text": text}
+
+
 # --- the loop ---------------------------------------------------------------------------------------------------
 
 def receive(client: Client, signal: Signal, kept: Kept, me: str) -> int:
@@ -272,6 +305,11 @@ def receive(client: Client, signal: Signal, kept: Kept, me: str) -> int:
         page = client.fetch(after)
         for message in page.get("messages") or []:
             sender, cleaned = message.get("sender_user_id"), None
+            if sender in peers and message.get("to_user_id") == me and message.get("message_type") == "message":
+                if text := clean_note(message.get("payload")):
+                    keep_note(kept, sender, "in", text, int(message.get("sequence") or 0))
+                    count += 1
+                continue
             if sender in peers and message.get("to_user_id") == me:
                 cleaned = clean(message.get("payload"))
             if cleaned:
@@ -333,6 +371,34 @@ def check(configs: list[Config], client: Client | None = None, force: bool = Fal
         kept.close()
 
 
+def send_note(user_id: str, text: str, client: Client | None = None) -> dict:
+    """Send a person's message to one peer's Senti, privately, and keep it. Raises SignalError when it cannot be sent."""
+    signal = settings()
+    if reason := unavailable_reason(signal):
+        raise SignalError(reason)
+    peer = next((p for p in signal.peers if p.user_id == user_id), None)
+    if peer is None:
+        raise SignalError("No such peer in senti.toml")
+    text = (text or "").replace("\r\n", "\n").strip()
+    if not text:
+        raise SignalError("Write a message first")
+    if len(text) > NOTE_MAX:
+        raise SignalError(f"A message can be at most {NOTE_MAX} characters")
+    client = client or Client(signal)
+    kept = Kept()
+    try:
+        me = kept.get("me") if kept.get("me_for") == [signal.url, credentials(signal)[1]] else None
+        if not me:
+            me = client.me()
+            kept.set("me", me)
+            kept.set("me_for", [signal.url, credentials(signal)[1]])
+        client.publish({"agent_name": signal.name, "from_user_id": me, "text": text}, user_id, "message")
+        logger.info("Signal: sent a message to %s", peer.name)
+        return keep_note(kept, user_id, "out", text)
+    finally:
+        kept.close()
+
+
 def watch_forever(configs: list[Config], stopped: threading.Event) -> None:
     """Every couple of minutes, while Senti runs: only when [signal] is set. A failure is recorded for the page, and the next round tries again."""
     if settings() is None:
@@ -365,8 +431,11 @@ def page_status() -> dict:
             row = kept.db.execute("SELECT received_at, payload FROM heard WHERE peer = ? ORDER BY id DESC LIMIT 1",
                                   (peer.user_id,)).fetchone()
             latest = json.loads(row["payload"]) if row else None
+            note = kept.db.execute("SELECT direction, at, text FROM notes WHERE peer = ? ORDER BY id DESC LIMIT 1",
+                                   (peer.user_id,)).fetchone()
             peers.append({"name": peer.name, "user_id": peer.user_id, "heard_at": row["received_at"] if row else None,
-                          "current": bool(row) and now() - row["received_at"] < CURRENT_SECONDS, "latest": latest})
+                          "current": bool(row) and now() - row["received_at"] < CURRENT_SECONDS, "latest": latest,
+                          "last_note": dict(note) if note else None})
         me_now = kept.get("me_for") == [signal.url, credentials(signal)[1]]
         return {"on": True, "url": signal.url, "channel": signal.channel, "name": signal.name,
                 "unavailable": unavailable_reason(signal), "can_register": not any(credentials(signal)), "me": kept.get("me") if me_now else None,
@@ -374,6 +443,25 @@ def page_status() -> dict:
                 "peers": peers}
     finally:
         kept.close()
+
+
+def peer_page(user_id: str) -> dict | None:
+    """Everything kept about one peer's Senti, for its page: its latest status in full, its earlier ones in a line each, and the messages, oldest first. None if it is not a peer."""
+    status = page_status()
+    peer = next((p for p in status.get("peers", []) if p["user_id"] == user_id), None)
+    if peer is None:
+        return None
+    kept = Kept()
+    try:
+        earlier = [{"received_at": r["received_at"], "text": json.loads(r["payload"]).get("text", "")}
+                   for r in kept.db.execute("SELECT received_at, payload FROM heard WHERE peer = ? ORDER BY id DESC LIMIT ?",
+                                            (user_id, KEPT_PER_PEER))]
+        notes = [dict(r) for r in kept.db.execute("SELECT direction, at, text FROM notes WHERE peer = ? ORDER BY id",
+                                                  (user_id,))]
+    finally:
+        kept.close()
+    return {**peer, "earlier": earlier[1:], "notes": notes, "note_max": NOTE_MAX, "url": status["url"],
+            "unavailable": status["unavailable"], "last_error": status["last_error"], "last_ok": status["last_ok"]}
 
 
 def claims() -> list[dict]:

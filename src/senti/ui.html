@@ -308,6 +308,14 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 .fix-queue { margin: 0 0 16px; font-size: 14px; }
 .peers { margin: 0 0 16px; font-size: 14px; }
 .peers ul { margin: 4px 0 0; padding-left: 20px; }
+.peer-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 8px; }
+.peer-card { display: flex; gap: 12px; align-items: flex-start; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.peer-card svg { flex: none; }
+.peer-card.quiet svg { opacity: .4; }
+.peer-card h3 { font-size: 15px; margin: 0; }
+.peer-card p { margin: 2px 0; overflow-wrap: break-word; }
+.peer-card .sub { color: var(--muted); font-size: 13px; }
 .peer-claim { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 8px 0; font-size: 14px; }
 .fix-queue[hidden] { display: none; }
 .fix-queue p { margin: 0 0 4px; }
@@ -942,7 +950,19 @@ function renderPeerClaim(f) {
   if (c) $('d-peer').textContent = `${c.peer}'s Senti is working on this (${c.state}): ${c.title}. Fix this still works here: check with ${c.peer} first.`;
 }
 
-// What other Sentis are working on (Signal channels, when set up in senti.toml)
+// A Senti's image, in a colour of its own (from its user ID), so each peer is told apart at a glance
+function sentiImage(seed, size = 40) {
+  let hue = 0;
+  for (const ch of seed) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', size); svg.setAttribute('height', Math.round(size * 110 / 96));
+  svg.setAttribute('viewBox', '0 0 96 110'); svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = '<g fill="hsl(' + hue + ' 55% 50%)"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g>';
+  return svg;
+}
+
+// The other Sentis (Signal channels, when set up in senti.toml): a card each, with a link to its page
 async function loadPeers() {
   let s;
   try { s = await api('/api/signal'); } catch (e) { return; }
@@ -952,14 +972,26 @@ async function loadPeers() {
   const said = [];
   if (s.unavailable) said.push(el('p', { textContent: `Other Sentis via Signal Channels: ${s.unavailable}.` }));
   else if (s.last_error) said.push(el('p', { textContent: `Other Sentis via Signal Channels: cannot reach ${s.url} (${s.last_error.text}). Senti carries on; it tries again every two minutes.` }));
-  for (const peer of s.peers) {
+  const cards = s.peers.map((peer) => {
     const latest = peer.latest;
-    if (!latest) { said.push(el('p', { textContent: `${peer.name}'s Senti: not heard from yet.` })); continue; }
-    const when = `heard ${fmtDate(peer.heard_at)}` + (peer.current ? '' : ', a while ago');
-    said.push(el('p', {}, [el('b', { textContent: `${peer.name}'s Senti` }), ` (${when}): ${latest.text}`]));
-    if (peer.current && latest.working_on.length)
-      said.push(el('ul', {}, latest.working_on.map((w) => el('li', { textContent: `${w.state}: ${w.title} (${w.service}${w.files.length ? ', ' + w.files.join(', ') : ''})` }))));
-  }
+    const name = latest?.agent_name || peer.name;
+    const lines = [el('h3', { textContent: name })];
+    if (!latest) lines.push(el('p', { className: 'sub', textContent: 'Not heard from yet' }));
+    else {
+      lines.push(el('p', { className: 'sub', textContent: `Heard ${fmtDate(peer.heard_at)}` + (peer.current ? '' : ', a while ago') }));
+      lines.push(el('p', { textContent: latest.text }));
+      const counts = [peer.current && latest.working_on.length && `${latest.working_on.length} being worked on`,
+        latest.committed.length && `${latest.committed.length} committed in the last day`].filter(Boolean);
+      if (counts.length) lines.push(el('p', { className: 'sub', textContent: counts.join(' · ') }));
+    }
+    if (peer.last_note) lines.push(el('p', { className: 'sub', textContent:
+      `${peer.last_note.direction === 'in' ? 'They wrote' : 'You wrote'}: ${peer.last_note.text.slice(0, 80)}${peer.last_note.text.length > 80 ? '…' : ''}` }));
+    lines.push(el('p', {}, [el('a', { href: '/peer?user_id=' + encodeURIComponent(peer.user_id), textContent: 'See what it is doing, or write to it' })]));
+    const card = el('div', { className: 'peer-card' + (peer.current ? '' : ' quiet') }, [sentiImage(peer.user_id), el('div', {}, lines)]);
+    card.dataset.testid = 'peer-card';
+    return card;
+  });
+  if (cards.length) said.push(el('div', { className: 'peer-cards' }, cards));
   box.replaceChildren(...said);
 }
 
