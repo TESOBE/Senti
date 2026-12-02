@@ -8,13 +8,14 @@ SENTINEL_DIGEST_DIR are only taken prefixed, so instances never share them. With
 there is one instance, "default", using sentinel.db and digests/ as before.
 
 Each OBP-API instance can have apps that serve their own log cache and Telemetry in OBP-API's shape: API
-Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC and the Sandbox Populator. They are found in the instance's public app directory
+Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC, the Sandbox Populator, Conformator, Opey II and OBP-MCP. They are found in the instance's public app directory
 (GET /obp/v6.0.0/app-directory), read at startup and kept in the instance's database for when OBP-API cannot be
 reached. Each becomes an instance of its own, named <instance>-<app> (local-explorer), with its own database and
 digests. It uses its OBP-API instance's settings, OIDC client included, except SENTINEL_TELEMETRY_PREFIXES and
 SENTINEL_IGNORE_REGEX, which are written for OBP-API: an app takes those only prefixed with its own name
 (LOCAL_EXPLORER_SENTINEL_IGNORE_REGEX). Its source is EXPLORER_SOURCE (API Explorer II), FRONTEND_SOURCE
-(OBP-Frontend, for the API Manager, the Portal, Cohort and the Sandbox Populator) or OIDC_SOURCE (OBP-OIDC),
+(OBP-Frontend, for the API Manager, the Portal, Cohort, the Sandbox Populator and Conformator), OIDC_SOURCE (OBP-OIDC),
+OPEY_SOURCE (Opey II) or MCP_SOURCE (OBP-MCP),
 shared by all instances.
 
 With a senti.toml (see model.py), the OBP-API instances, their URLs, OIDC clients and checkouts come from that file

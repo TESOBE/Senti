@@ -1,5 +1,5 @@
 """The `obp-app` source: an OBP app (API Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC, the Sandbox
-Populator) serving its own log cache and Telemetry at its monitoring path, in OBP-API's shape. The app checks Senti's
+Populator, Conformator, Opey II, OBP-MCP) serving its own log cache and Telemetry at its monitoring path, in OBP-API's shape. The app checks Senti's
 token and Roles with OBP-API, so Senti uses its OBP-API instance's token. The Telemetry says which commit the app
 runs. There are no aggregate metrics, root endpoint or resource docs, and the Scopes are declared by watching OBP-API.
 """

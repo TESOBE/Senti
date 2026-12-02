@@ -34,11 +34,13 @@ def test_each_instance_has_the_apps_its_app_directory_lists_using_its_settings(c
         "public_obp_oidc_url": "http://localhost:9000",
         "public_obp_sandbox_populator_url": "http://localhost:5178/",
         "public_obp_conformator_url": "http://localhost:5185",
+        "public_obp_opey_url": "http://localhost:5000", "public_obp_mcp_url": "http://localhost:9101",
+        "public_obp_mcp_internal_url": "http://localhost:9100",
         "public_obp_hola_url": "http://localhost:8087"}  # not an app Senti watches
     app_directories["https://obp.ogcr"] = {"public_obp_api_explorer_url": "https://explorer.ogcr"}
     configs = {c.name: c for c in Config.all_from_env()}
-    assert list(configs) == ["local", "local-explorer", "local-portal", "local-oidc", "local-populator", "local-conformator", "ogcr",
-                             "ogcr-explorer"]
+    assert list(configs) == ["local", "local-explorer", "local-portal", "local-oidc", "local-populator", "local-conformator",
+                             "local-opey", "local-mcp-oauth", "local-mcp-consent", "ogcr", "ogcr-explorer"]
     assert not configs["local"].is_app and configs["local"].telemetry_prefixes == ["obp.api."]
     explorer, portal, ogcr_explorer = configs["local-explorer"], configs["local-portal"], configs["ogcr-explorer"]
     assert (explorer.parent, explorer.obp_base_url, explorer.monitoring_path) == ("local", "http://localhost:5173", "/api/monitoring")
@@ -54,6 +56,14 @@ def test_each_instance_has_the_apps_its_app_directory_lists_using_its_settings(c
     conformator = configs["local-conformator"]
     assert (conformator.service, conformator.obp_base_url, conformator.folder) == (
         "conformator", "http://localhost:5185", "apps/conformator")
+    opey = configs["local-opey"]
+    assert (opey.service, opey.kind, opey.obp_base_url, opey.monitoring_path) == (
+        "opey-ii", "python", "http://localhost:5000", "/monitoring")
+    # OBP-MCP's OAuth and consent mode instances: one service, two instances, each with its own database
+    oauth, consent = configs["local-mcp-oauth"], configs["local-mcp-consent"]
+    assert (oauth.service, oauth.kind, oauth.obp_base_url) == ("obp-mcp", "python", "http://localhost:9101")
+    assert (consent.service, consent.kind, consent.obp_base_url) == ("obp-mcp", "python", "http://localhost:9100")
+    assert oauth.db_path != consent.db_path
 
 
 def test_apps_found_before_are_kept_when_obp_api_cannot_be_reached(config, monkeypatch, app_directories):
