@@ -127,7 +127,7 @@ const api = (action) => `/api/commits/${action}?service=${encodeURIComponent(ser
 let data = null;        // the state, as Senti last sent it
 let saveTimer = null;   // a pending save of the person's edits
 let polling = null;
-let shownPath = null;   // the file whose changes are in the panel
+let shownPath = new URLSearchParams(location.search).get('path');   // the file whose changes are in the panel: at first, the one a link named (a fix's file)
 
 // The editor link set in SENTINEL_EDITOR_URL ({path} is the full path), named by its scheme. The browser opens it, so the editor opens on the person's screen whoever Senti runs as.
 const EDITORS = { zed: 'Zed', vscode: 'VS Code', vscodium: 'VSCodium', cursor: 'Cursor', idea: 'IntelliJ IDEA', subl: 'Sublime Text' };

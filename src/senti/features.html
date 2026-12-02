@@ -174,8 +174,11 @@ function partItem(part) {
   }
   if (part.fix && part.fix_status !== 'queued') li.append(el('p', { className: 'report', textContent: part.fix }));
   if (part.fix_status === 'staged') {
-    const files = part.fix_files.join(', ');
-    li.append(el('p', { className: 'meta', textContent: `Files: ${files}` + (part.index === 'unstaged' ? ' (unstaged: press Stage before Commit)' : part.index === 'partly' ? ' (partly staged)' : '') }));
+    // Each file opens the Changes page of the service's checkout with that file's changes shown
+    const files = part.fix_files.flatMap((name, n) => [...(n ? [', '] : []), el('a', { textContent: name, title: `See the changes of ${name}`,
+      href: `/changes?service=${encodeURIComponent($('service').value)}&path=${encodeURIComponent(name)}` })]);
+    li.append(el('p', { className: 'meta' }, ['Files: ', ...files,
+      part.index === 'unstaged' ? ' (unstaged: press Stage before Commit)' : part.index === 'partly' ? ' (partly staged)' : '']));
     const message = el('input', { type: 'text', value: part.fix_message || part.title, 'aria-label': 'Commit message' });
     li.append(el('label', { textContent: 'Commit message' }), message,
       el('div', { className: 'actions' }, [

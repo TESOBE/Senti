@@ -1030,7 +1030,10 @@ function renderFix(f) {
   const staged = f.fix_status === 'staged';
   $('d-staged').hidden = !staged;
   if (staged) {
-    $('d-staged-files').replaceChildren(...(f.fix_files || []).map((name) => el('li', { textContent: name })));
+    // Each file opens the Changes page of the service's checkout with that file's changes shown
+    const service = state.instances.find((i) => i.name === state.instance)?.service || '';
+    $('d-staged-files').replaceChildren(...(f.fix_files || []).map((name) => el('li', {}, [el('a', { textContent: name,
+      href: `/changes?service=${encodeURIComponent(service)}&path=${encodeURIComponent(name)}`, title: `See the changes of ${name}` })])));
     // Your edit is kept per finding until you commit, also when the page refreshes itself
     if (document.activeElement !== $('d-commit-msg') || $('d-commit-msg').dataset.for !== String(f.id)) {
       $('d-commit-msg').value = commitMessage(f);
