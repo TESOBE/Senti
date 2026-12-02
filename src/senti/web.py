@@ -365,6 +365,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             logger.debug("%s %s", self.address_string(), fmt % args)
 
         def _send(self, status: int, body: bytes, content_type: str) -> None:
+            try:
+                self._write(status, body, content_type)
+            except (BrokenPipeError, ConnectionResetError):
+                # The browser went away first (a reload, or the page closed): nobody is left to answer
+                logger.debug("%s closed the connection before the answer to %s", self.address_string(), self.path)
+
+        def _write(self, status: int, body: bytes, content_type: str) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -425,6 +432,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._send(HTTPStatus.OK, page("make-observation.html"), "text/html; charset=utf-8")
             if path == "/features":
                 return self._send(HTTPStatus.OK, page("features.html"), "text/html; charset=utf-8")
+            if path == "/peer":  # one other Senti: what it is doing, and messages to and from it
+                return self._send(HTTPStatus.OK, page("peer.html"), "text/html; charset=utf-8")
             if path == WANTED_PATH:  # the instance's feature requests, their plans and parts
                 if config := self._instance():
                     self._json(HTTPStatus.OK, {"requests": wanted.requests(config),
@@ -463,6 +472,12 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._json(HTTPStatus.OK, setup_page.status(configs, self._with_store))
             if path == "/api/signal":  # other Sentis: this one's user ID there, and what each peer is working on
                 return self._json(HTTPStatus.OK, signal_channels.page_status())
+            if path == "/api/signal/peer":  # one peer's Senti, for its page
+                user_ids = parse_qs(urlsplit(self.path).query).get("user_id")
+                found = signal_channels.peer_page(user_ids[0]) if user_ids else None
+                if found is None:
+                    return self._json(HTTPStatus.NOT_FOUND, {"error": "No such peer in senti.toml"})
+                return self._json(HTTPStatus.OK, found)
             if path == "/api/help":
                 return self._json(HTTPStatus.OK, help_text(configs))
             if path == "/api/instances":
@@ -532,6 +547,14 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 try:
                     return self._json(HTTPStatus.OK, {"me": signal_channels.register(signal)})
                 except (signal_channels.SignalError, httpx.HTTPError, OSError, KeyError, ValueError) as e:
+                    return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
+            if path == "/api/signal/message":  # a person's message to one peer's Senti
+                body = self._body()
+                if body is None:
+                    return
+                try:
+                    return self._json(HTTPStatus.OK, signal_channels.send_note(str(body.get("user_id", "")), str(body.get("text", ""))))
+                except (signal_channels.SignalError, httpx.HTTPError) as e:
                     return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
             if path == "/api/signal/check":  # read and send now, rather than at the next round
                 result = signal_channels.check(configs, force=True)

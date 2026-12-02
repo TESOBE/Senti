@@ -386,3 +386,19 @@ def test_status_is_503_when_a_database_cannot_be_read(config, tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+
+def test_a_browser_that_went_away_before_the_answer_is_not_an_error(config):
+    class Gone:
+        def write(self, data):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            pass
+
+    handler_class = make_handler([config], set())
+    handler = handler_class.__new__(handler_class)
+    handler.request_version, handler.requestline, handler.command, handler.path = "HTTP/1.1", "GET /api/source HTTP/1.1", "GET", "/api/source"
+    handler.client_address, handler.wfile = ("127.0.0.1", 1), Gone()
+    handler._json(200, {"answer": "nobody reads it"})  # no BrokenPipeError: the browser left, nothing more to do
