@@ -43,6 +43,8 @@ APPS = {
     "conformator": App("public_obp_conformator_url", "/monitoring", "FRONTEND_SOURCE", "OpenBankProject/OBP-Frontend",
                        "conformator", "sveltekit", "apps/conformator"),
     "opey": App("public_obp_opey_url", "/monitoring", "OPEY_SOURCE", "OpenBankProject/OBP-Opey-II", "opey-ii", "python"),
+    "stripe": App("public_obp_stripe_url", "/monitoring", "STRIPE_SOURCE", "OpenBankProject/OBP-Stripe", "obp-stripe", "go",
+                  "server"),
     # Two instances of OBP-MCP run side by side: the one the app directory advertises to outside clients, in OAuth mode,
     # and the internal one Opey uses, in consent mode
     "mcp-oauth": App("public_obp_mcp_url", "/monitoring", "MCP_SOURCE", "OpenBankProject/OBP-MCP", "obp-mcp", "python"),

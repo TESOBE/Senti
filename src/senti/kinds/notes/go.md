@@ -1,0 +1,4 @@
+- The code is a Go module: `go.mod` names it, the code and its tests (`*_test.go`) sit side by side in the module's folder, and `go test ./...` runs the tests.
+- A log line is `date time LEVEL: message`, written with the standard log package (`log.Printf("WARNING: ...")`). There is no logger name, so find where a line comes from by searching the code for the fixed part of its message.
+- Errors are values, not exceptions: a warning usually means a function returned an error that the caller logged and went on from. Read the caller to see what it does next, and whether the error is wrapped with `%w` so the cause is kept.
+- A panic stops the goroutine it happens in, and the whole process unless it is recovered. Its trace lists the goroutine's frames from the innermost call outwards: look at the first frame in the module's own code.

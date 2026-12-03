@@ -29,6 +29,8 @@ NOT_CALLS = {
         "an app's own monitoring endpoint (see about in contract.json), not an OBP-API call",
     ("src/senti/packs/obp/kind.py", 'path=re.compile(r"/obp/v'):
         "a pattern that finds OBP-API paths in log lines",
+    ("src/senti/kinds/go.py", 'PATH = re.compile(r"/obp/v'):
+        "a pattern that finds OBP-API paths in a Go service's log lines",
     ("src/senti/health.py", "expects a different answer from OBP-API's GET /obp/v7.0.0/banks/SYS/my/roles/ROLE"):
         "advice shown on the health page; the call itself is listed in obp_client.py",
 }
