@@ -303,8 +303,8 @@ def test_queueing_works_through_the_queue_in_the_background(cfg, monkeypatch):
     started = []
     monkeypatch.setattr(fixer.threading, "Thread",
                         lambda target, args, **kw: type("T", (), {"start": lambda self: started.append(args)})())
-    assert fixer.queue(cfg, fid) == {"fix_status": "queued"}
-    assert fixer.queue(cfg, fid) == {"fix_status": "queued"}  # once is enough
+    assert fixer.queue(cfg, fid) == {"fix_status": "queued", "already": False}
+    assert fixer.queue(cfg, fid) == {"fix_status": "queued", "already": True}  # once is enough, and the page says so
     assert len(started) == 1
     fixer._workers.clear()
 

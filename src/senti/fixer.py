@@ -258,7 +258,8 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
         row = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             raise ValueError(f"No finding {finding_id}")
-        if row["fix_status"] not in ("queued", "running", "staged", "committed"):
+        already = row["fix_status"] in ("queued", "running", "staged", "committed")  # pressed again: nothing to add
+        if not already:
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_tests = ? "
                              "WHERE id = ?", (0 if first else now(), int(tests), finding_id))
             store.commit()
@@ -269,7 +270,7 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
     finally:
         store.close()
     start(config)
-    return {"fix_status": status}
+    return {"fix_status": status, "already": already}
 
 
 # The latest rating a person gave a finding, as a number: Urgent 3, Important 2, Relevant 1, else 0 (also after a

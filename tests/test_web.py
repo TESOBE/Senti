@@ -266,7 +266,7 @@ def test_urgent_puts_the_finding_at_the_head_of_the_fix_queue(server, config, mo
     monkeypatch.setattr(fixer, "start", lambda config: None)
     json_headers = {"Content-Type": "application/json"}
     status, data = request(server, "POST", "/api/findings/1/feedback", {"verdict": "urgent"}, json_headers)
-    assert status == 200 and json.loads(data) == {"ok": True, "fix_status": "queued"}
+    assert status == 200 and json.loads(data) == {"ok": True, "fix_status": "queued", "already": False}
     store = Store(config.db_path)
     f = store.findings()[0]
     assert (f["status"], f["fix_status"], f["fix_at"]) == ("open", "queued", 0)
