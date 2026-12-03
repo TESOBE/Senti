@@ -1,6 +1,8 @@
 .env
 .env.bak.*
 senti.toml
+# Backups of senti.toml, such as senti.toml.bak.20261128-195120
+senti.toml.bak*
 *.db
 *.db-shm
 *.db-wal
