@@ -306,18 +306,30 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 #d-fixing { white-space: pre-line; }
 #d-fix-now { font-weight: 600; margin: 0 0 6px; }
 .fix-queue { margin: 0 0 16px; font-size: 14px; }
-.peers { margin: 0 0 16px; font-size: 14px; }
-.peers ul { margin: 4px 0 0; padding-left: 20px; }
-.peer-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 8px; }
-.peer-card { display: flex; gap: 12px; align-items: flex-start; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 10px; padding: 12px 14px; min-width: 0; }
+/* Linked Sentis: a small panel under the top menu, on the right */
+.peers-row { max-width: 1280px; margin: -6px auto 0; padding: 0 16px 12px; display: flex; justify-content: flex-end; }
+.peers-row[hidden] { display: none; }
+.peers { font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; max-width: 460px; min-width: 0; }
+.peers h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+.peers p { margin: 2px 0; color: var(--muted); }
+.peer-card { display: flex; gap: 8px; align-items: center; padding: 2px 0; min-width: 0; }
 .peer-card svg { flex: none; }
 .peer-card.quiet svg { opacity: .4; }
-.peer-card h3 { font-size: 15px; margin: 0; }
-.peer-card p { margin: 2px 0; overflow-wrap: break-word; }
-.peer-card .sub { color: var(--muted); font-size: 13px; }
+.peer-card a { font-weight: 600; text-decoration: none; white-space: nowrap; }
+.peer-card .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .peer-claim { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 8px 0; font-size: 14px; }
 .fix-queue[hidden] { display: none; }
+/* Pause queue: the paused queue stands out, whatever else the Fix this line says */
+.fix-queue.held { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 6px; padding: 8px 12px; }
+.fix-queue .held-note { color: var(--warn); font-weight: 600; }
+.fix-queue button.pause-queue { margin-left: 8px; }
+.fix-queue button.pause-queue { display: inline-flex; align-items: center; gap: 6px; }
+.fix-queue button.pause-queue[aria-pressed="true"] { border-color: var(--good); font-weight: 600; }
+/* Tape-machine icons: an amber pause (two bars) and a green play (a triangle) */
+.q-icon { width: 12px; height: 12px; flex: none; vertical-align: -1px; }
+.q-icon.pause { fill: #E69B00; }
+.q-icon.play { fill: var(--good); }
+.fix-queue .held-note { display: flex; align-items: center; gap: 6px; }
 .fix-queue p { margin: 0 0 4px; }
 .fix-queue ol { margin: 0 0 4px; padding-left: 24px; }
 .fix-queue li { overflow-wrap: anywhere; }
@@ -351,13 +363,13 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 footer.from { margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; text-align: center; }
 footer.from a { color: inherit; }
 </style>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='24' role='img' aria-label='Senti' viewBox='20 22 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cpath fill='none' stroke='%2349B5D2' stroke-width='5' stroke-linejoin='round' d='M50 26A51.96 51.96 0 0 1 75.98 71A51.96 51.96 0 0 1 24.02 71A51.96 51.96 0 0 1 50 26Z'/%3E%3Cpath fill-rule='evenodd' d='M37 56a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Zm8.5 -2a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0Z'/%3E%3Ccircle cx='52.5' cy='52' r='2'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
 </head>
 <body>
 <header>
   <div class="bar">
     <a class="brand" href="/" title="Senti: the suggestions">
-      <svg width="24" height="24" role="img" aria-label="Senti" viewBox="20 22 60 60" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><path fill="none" stroke="#49B5D2" stroke-width="5" stroke-linejoin="round" d="M50 26A51.96 51.96 0 0 1 75.98 71A51.96 51.96 0 0 1 24.02 71A51.96 51.96 0 0 1 50 26Z"/><path fill-rule="evenodd" d="M37 56a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Zm8.5 -2a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0Z"/><circle cx="52.5" cy="52" r="2"/></g></svg>
+      <svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg>
       <strong>Senti</strong>
     </a>
     <a class="help-link add-observation" id="observe-link" href="/make-observation" title="Tell Senti something you noticed on a service, such as a log file">Add observation</a>
@@ -368,6 +380,7 @@ footer.from a { color: inherit; }
     <a class="help-link" href="/help">Help</a>
     <button type="button" id="theme"></button>
   </div>
+  <div class="peers-row" id="peers-row" hidden><aside class="peers" id="peers" data-testid="peers" aria-labelledby="peers-title"></aside></div>
   <div class="fleet" id="fleet" role="navigation" aria-label="Services and environments" hidden></div>
   <div class="host">
     <div>
@@ -395,7 +408,6 @@ footer.from a { color: inherit; }
   <p class="peer-claim" id="setup-notice" data-testid="setup-notice" hidden></p>
   <p class="sub" id="learned" data-testid="learned" hidden></p>
   <div class="fix-queue" id="fix-queue" hidden></div>
-  <div class="peers" id="peers" data-testid="peers" hidden></div>
   <nav aria-label="Filter suggestions" id="tabs"></nav>
   <p class="sub" id="bug-classes" hidden></p>
   <div class="sweep" id="sweep" hidden>
@@ -956,42 +968,50 @@ function sentiImage(seed, size = 40) {
   for (const ch of seed) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('width', size); svg.setAttribute('height', size);
-  svg.setAttribute('viewBox', '20 22 60 60'); svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML = '<g fill="hsl(' + hue + ' 55% 50%)"><path fill="none" stroke="hsl(' + hue + ' 55% 50%)" stroke-width="5" stroke-linejoin="round" d="M50 26A51.96 51.96 0 0 1 75.98 71A51.96 51.96 0 0 1 24.02 71A51.96 51.96 0 0 1 50 26Z"/><path fill-rule="evenodd" d="M37 56a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Zm8.5 -2a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0Z"/><circle cx="52.5" cy="52" r="2"/></g>';
+  svg.setAttribute('width', size); svg.setAttribute('height', Math.round(size * 118 / 110));
+  svg.setAttribute('viewBox', '-16 0 110 118'); svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = '<g fill="hsl(' + hue + ' 55% 50%)"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g>';
   return svg;
 }
 
-// The other Sentis (Signal channels, when set up in senti.toml): a card each, with a link to its page
+// How long ago a Senti was heard, in words: 5 min ago, 3 h ago, 2 days ago
+function heardAgo(ts) {
+  const minutes = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)} h ago`;
+  const days = Math.round(minutes / 60 / 24);
+  return days === 1 ? '1 day ago' : `${days} days ago`;
+}
+
+// The other Sentis (Signal channels, when set up in senti.toml): a small panel under the top menu, one line each, with a link to its page
 async function loadPeers() {
   let s;
   try { s = await api('/api/signal'); } catch (e) { return; }
   const box = $('peers');
-  box.hidden = !s.on;
+  $('peers-row').hidden = !s.on;
   if (!s.on) return;
-  const said = [];
-  if (s.unavailable) said.push(el('p', { textContent: `Other Sentis via Signal Channels: ${s.unavailable}.` }));
-  else if (s.last_error) said.push(el('p', { textContent: `Other Sentis via Signal Channels: cannot reach ${s.url} (${s.last_error.text}). Senti carries on; it tries again every two minutes.` }));
-  const cards = s.peers.map((peer) => {
+  const said = [el('h2', { id: 'peers-title', textContent: 'Linked Sentis' })];
+  if (s.unavailable) said.push(el('p', { textContent: `Signal Channels: ${s.unavailable}.` }));
+  else if (s.last_error) said.push(el('p', { textContent: `Cannot reach ${s.url} (${s.last_error.text}); trying again every two minutes.` }));
+  for (const peer of s.peers) {
     const latest = peer.latest;
     const name = latest?.agent_name || peer.name;
-    const lines = [el('h3', { textContent: name })];
-    if (!latest) lines.push(el('p', { className: 'sub', textContent: 'Not heard from yet' }));
-    else {
-      lines.push(el('p', { className: 'sub', textContent: `Heard ${fmtDate(peer.heard_at)}` + (peer.current ? '' : ', a while ago') }));
-      lines.push(el('p', { textContent: latest.text }));
-      const counts = [peer.current && latest.working_on.length && `${latest.working_on.length} being worked on`,
-        latest.committed.length && `${latest.committed.length} committed in the last day`].filter(Boolean);
-      if (counts.length) lines.push(el('p', { className: 'sub', textContent: counts.join(' · ') }));
-    }
-    if (peer.last_note) lines.push(el('p', { className: 'sub', textContent:
-      `${peer.last_note.direction === 'in' ? 'They wrote' : 'You wrote'}: ${peer.last_note.text.slice(0, 80)}${peer.last_note.text.length > 80 ? '…' : ''}` }));
-    lines.push(el('p', {}, [el('a', { href: '/peer?user_id=' + encodeURIComponent(peer.user_id), textContent: 'See what it is doing, or write to it' })]));
-    const card = el('div', { className: 'peer-card' + (peer.current ? '' : ' quiet') }, [sentiImage(peer.user_id), el('div', {}, lines)]);
+    const about = !latest ? 'not heard from yet' : [
+      `heard ${heardAgo(peer.heard_at)}`,
+      peer.current && latest.working_on.length && `${latest.working_on.length} being worked on`,
+      latest.committed.length && `${latest.committed.length} committed today`,
+      peer.last_note?.direction === 'in' && 'wrote to you',
+    ].filter(Boolean).join(' · ');
+    const card = el('div', { className: 'peer-card' + (peer.current ? '' : ' quiet'), title: latest?.text || '' }, [
+      sentiImage(peer.user_id, 22),
+      el('a', { href: '/peer?user_id=' + encodeURIComponent(peer.user_id), textContent: name,
+        title: 'See what it is doing, or write to it' }),
+      el('span', { className: 'sub', textContent: about }),
+    ]);
     card.dataset.testid = 'peer-card';
-    return card;
-  });
-  if (cards.length) said.push(el('div', { className: 'peer-cards' }, cards));
+    said.push(card);
+  }
   box.replaceChildren(...said);
 }
 
@@ -1180,9 +1200,12 @@ function renderFixQueue() {
   const staged = of('staged')[0];
   const queued = of('queued').sort(fixOrder);  // as fixed
   const waiting = !running && !staged && queued.length && state.overview && state.overview.fix_waiting;
+  const held = Boolean(state.overview && state.overview.fix_paused);  // Pause queue was pressed
   const named = (f) => withFindingLinks(`#${f.id}`);
-  const now = running ? ['Being fixed: ', ...named(running), running.fix_tests === 0 ? ', without tests' : ', with tests']
+  const now = running ? ['Being fixed: ', ...named(running), running.fix_tests === 0 ? ', without tests' : ', with tests',
+                         ...(held ? ['; the queue pauses after it'] : [])]
     : staged ? ['Staged in your working tree, Commit or Discard it to go on: ', ...named(staged)]
+    : held ? ['nothing being fixed']  // the paused banner above says why
     : paused ? [`Paused at Claude's usage limit; next: `, ...named(paused)]
     : waiting ? [`Waiting: ${waiting}`] : null;
   const ended = [
@@ -1192,14 +1215,50 @@ function renderFixQueue() {
     of('discarded').length ? `${of('discarded').length} discarded` : null,
   ].filter(Boolean);
   $('fix-queue').hidden = !now && !queued.length && !ended.length;
+  $('fix-queue').classList.toggle('held', held);
   $('fix-queue').replaceChildren(
-    el('p', {}, [el('b', { textContent: 'Fix this: ' }), ...(now || ['nothing being fixed'])]),
+    ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused: no fix or feature part starts until you press Resume queue'])] : []),
+    el('p', {}, [el('b', { textContent: 'Fix this: ' }), ...(now || ['nothing being fixed']), pauseQueueButton(held)]),
     ...(queued.length ? [el('p', {}, [`Queued (${queued.length}, ${queuedTests(queued)}), in this order: `,
                                       ...withFindingLinks(queued.map((f) => `#${f.id}`).join(', '))]),
                          el('p', { className: 'queue-tests' }, [
                            queueTestsButton('Fix all queued with tests', true, queued.every((f) => f.fix_tests !== 0)),
                            queueTestsButton('Fix all queued without tests', false, queued.every((f) => f.fix_tests === 0))])] : []),
     ...(ended.length ? [el('p', { className: 'sub', textContent: `So far: ${ended.join(', ')}` })] : []));
+}
+
+// A tape-machine icon for the queue: 'pause' (two amber bars) or 'play' (a green triangle)
+function queueIcon(kind) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  svg.setAttribute('class', `q-icon ${kind}`);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = kind === 'play' ? '<path d="M2 1 L11 6 L2 11 Z"/>' : '<rect x="2" y="1" width="3" height="10" rx="0.5"/><rect x="7" y="1" width="3" height="10" rx="0.5"/>';
+  return svg;
+}
+
+// Pause queue: a fix already being worked on finishes, and no other fix or part of a feature request starts, in any instance, until Resume queue. So the person can commit without the next fix running.
+function pauseQueueButton(held) {
+  const btn = el('button', { type: 'button', className: 'pause-queue',
+                             title: held ? 'Let the next fix start' : 'Let the fix being worked on finish, then start no other until you resume' },
+                 [queueIcon(held ? 'play' : 'pause'), held ? 'Resume queue' : 'Pause queue']);
+  btn.setAttribute('aria-pressed', String(held));
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const answer = await api(`/api/fix-queue/${held ? 'resume' : 'pause'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      // Show the new state at once; the overview, which takes longer, follows
+      if (state.overview) state.overview.fix_paused = answer.paused;
+      renderFixQueue();
+      [state.overview, state.findings] = await Promise.all([api('/api/overview'), api('/api/findings')]);
+      render();
+      setStatus(held ? 'The queue goes on.' : 'The queue is paused: anything being fixed finishes, then nothing more starts until you press Resume queue.');
+    } catch (e) {
+      setStatus(`Could not ${held ? 'resume' : 'pause'} the queue: ${e.message}`, true);
+      btn.disabled = false;
+    }
+  });
+  return btn;
 }
 
 // Fix the build: a finding of what fails in the build, put at the head of the Fix this queue

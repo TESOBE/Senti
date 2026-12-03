@@ -38,6 +38,7 @@ TIMEOUT_MINUTES = 45
 COMPILE_TIMEOUT_SECONDS = 1200
 GIT_READ_COMMANDS = ("status", "diff", "log", "show", "grep")
 LOCK_FILE = "work/fixer.lock"  # one fix at a time across Senti processes: they share the worktree
+PAUSED_FILE = "work/fix-queue-paused"  # while it is there, no fix or part starts, in any instance or Senti process
 _lock = threading.Lock()  # and across this process's instances
 COMMENT_MAX = 80  # a code comment a fix adds: one plain line
 COMMIT_MAX = 72  # the commit message: one short line in plain English, starting "Fix: "
@@ -445,9 +446,31 @@ def settle(config: Config) -> None:
                 f"Fix this: committed {sha} on {branch}{how}: {subject}", message=subject, patch=None)
 
 
+def paused() -> bool:
+    """Whether the person paused the queue (Pause queue on the page), so that they can commit without a fix starting."""
+    return Path(in_home(PAUSED_FILE)).exists()
+
+
+def pause() -> dict:
+    """Pause the queue: a fix or part already being worked on finishes, and nothing after it starts until Resume."""
+    Path(in_home(PAUSED_FILE)).parent.mkdir(exist_ok=True)
+    Path(in_home(PAUSED_FILE)).write_text(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
+    return {"paused": True}
+
+
+def unpause(config: Config) -> dict:
+    """Resume the queue, and work through it now rather than at the worker's next look."""
+    Path(in_home(PAUSED_FILE)).unlink(missing_ok=True)
+    if not unavailable_reason(config):
+        start(config)
+    return {"paused": False}
+
+
 def waiting(config: Config) -> str | None:
     """Why the next fix or part of a feature request waits for a person, or None if it need not: one commit each."""
     from . import wanted  # its parts share this queue, and it uses this module
+    if paused():
+        return "the queue is paused: press Resume queue to go on"
     settle(config)
     wanted.settle(config)
     store = Store(config.db_path)
@@ -476,6 +499,8 @@ def _work(config: Config) -> None:
             Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
             with open(in_home(LOCK_FILE), "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another instance or process is fixing
+                if paused():  # paused while this waited for the other fix: it does not start
+                    continue
                 try:
                     status = fix(config, item_id) if what == "finding" else wanted.build(config, item_id)
                 except Exception as e:

@@ -50,6 +50,7 @@ SWEEP_PATH = "/api/findings/recheck-security"
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
 FIX_RATED_PATH = "/api/fix-queue/fix-all-rated"
+QUEUE_PAUSE_PATH = re.compile(r"^/api/fix-queue/(pause|resume)$")  # so the person can commit without a fix starting
 CLAUDE_CHECK_PATH = "/api/claude-check"
 COMMITS_POST_PATH = re.compile(r"^/api/commits/(suggest|groups|stage|commit|fetch|pull|pull-rebase|push|explain)$")
 COMMITS_BODY_BYTES = 200_000  # the groups of a large change: every path and message
@@ -166,6 +167,7 @@ def overview(store: Store, config: Config) -> dict:
         "sweep": recheck.sweep_progress(config.name),
         "fix_unavailable": fixer.unavailable_reason(config),
         "fix_waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
+        "fix_paused": fixer.paused(),  # Pause queue: what is running finishes, nothing more starts
         "setup_notice": env_setup_notice(),  # the .env-only setup is deprecated
         "obp_api_source": config.obp_api_source,  # for the git commands a staged fix is committed with
         "fix_budget_usd": config.fix_budget_usd,
@@ -438,7 +440,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 if config := self._instance():
                     self._json(HTTPStatus.OK, {"requests": wanted.requests(config),
                                                "unavailable": fixer.unavailable_reason(config) or unavailable_reason(config, scheduled=False),
-                                               "waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config)})
+                                               "waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
+                                               "paused": fixer.paused()})
                 return
             if log := PART_LOG_PATH.match(path):
                 if config := self._instance():
@@ -601,6 +604,10 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     if reason := fixer.unavailable_reason(config) or unavailable_reason(config, scheduled=False):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     return self._json(HTTPStatus.OK, fixer.queue_rated(config, rating, tests))
+                return
+            if pause := QUEUE_PAUSE_PATH.match(path):
+                if config := self._instance():
+                    return self._json(HTTPStatus.OK, fixer.pause() if pause.group(1) == "pause" else fixer.unpause(config))
                 return
             if path == QUEUE_TESTS_PATH:
                 if config := self._instance():

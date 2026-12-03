@@ -245,6 +245,59 @@ def test_the_queue_waits_while_the_person_has_staged_changes(cfg, trees):
     assert fixer.waiting(cfg).startswith("your working tree has staged changes")
 
 
+class Stop(Exception):
+    """Ends a worker loop in a test."""
+
+
+def test_a_paused_queue_waits_until_it_is_resumed(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    assert not fixer.paused() and fixer.waiting(cfg) is None
+    assert fixer.pause() == {"paused": True}
+    assert fixer.paused() and fixer.waiting(cfg).startswith("the queue is paused")
+    assert fixer.unpause(cfg) == {"paused": False}
+    assert not fixer.paused() and fixer.waiting(cfg) is None
+
+
+def test_no_fix_starts_while_the_queue_is_paused(cfg, monkeypatch):
+    fid = new_finding(cfg)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    fixer.queue(cfg, fid)
+    fixer.pause()
+    fixed = []
+    monkeypatch.setattr(fixer, "fix", lambda config, finding_id: fixed.append(finding_id))
+    monkeypatch.setattr(fixer.time, "sleep", lambda seconds: (_ for _ in ()).throw(Stop()))
+    with pytest.raises(Stop):
+        fixer._work(cfg)
+    assert fixed == [] and row(cfg, fid)["fix_status"] == "queued"
+
+
+def test_a_fix_that_waited_for_the_lock_does_not_start_if_the_queue_was_paused_meanwhile(cfg, monkeypatch):
+    fid = new_finding(cfg)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    fixer.queue(cfg, fid)
+    looks = []
+    def waiting(config):  # not paused when the worker first looks; paused while it waits for the lock
+        looks.append(1)
+        if len(looks) > 1:
+            raise Stop()
+        fixer.pause()
+        return None
+    monkeypatch.setattr(fixer, "waiting", waiting)
+    fixed = []
+    monkeypatch.setattr(fixer, "fix", lambda config, finding_id: fixed.append(finding_id))
+    with pytest.raises(Stop):
+        fixer._work(cfg)
+    assert fixed == []
+
+
+def test_resuming_the_queue_starts_working_through_it(cfg, monkeypatch):
+    started = []
+    monkeypatch.setattr(fixer, "start", lambda config: started.append(config.name))
+    fixer.pause()
+    fixer.unpause(cfg)
+    assert started == [cfg.name]
+
+
 def test_queueing_works_through_the_queue_in_the_background(cfg, monkeypatch):
     fid = new_finding(cfg)
     started = []

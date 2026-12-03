@@ -402,3 +402,15 @@ def test_a_browser_that_went_away_before_the_answer_is_not_an_error(config):
     handler.request_version, handler.requestline, handler.command, handler.path = "HTTP/1.1", "GET /api/source HTTP/1.1", "GET", "/api/source"
     handler.client_address, handler.wfile = ("127.0.0.1", 1), Gone()
     handler._json(200, {"answer": "nobody reads it"})  # no BrokenPipeError: the browser left, nothing more to do
+
+
+def test_the_queue_is_paused_and_resumed_from_the_page(server, config, monkeypatch):
+    from senti import fixer
+    json_headers = {"Content-Type": "application/json"}
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    paused = lambda: json.loads(request(server, "GET", "/api/overview")[1])["fix_paused"]
+    assert paused() is False
+    status, data = request(server, "POST", "/api/fix-queue/pause", {}, json_headers)
+    assert status == 200 and json.loads(data) == {"paused": True} and paused() is True
+    status, data = request(server, "POST", "/api/fix-queue/resume", {}, json_headers)
+    assert status == 200 and json.loads(data) == {"paused": False} and paused() is False
