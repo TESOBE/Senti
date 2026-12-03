@@ -255,6 +255,32 @@ CREATE TABLE IF NOT EXISTS wanted_steps (
     text    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS wanted_steps_part ON wanted_steps(part_id);
+
+-- The Resilience score (resilience.py): its latest measure at each commit of the service's checkout.
+CREATE TABLE IF NOT EXISTS resilience (
+    git_commit   TEXT PRIMARY KEY,
+    ts           INTEGER NOT NULL,         -- when it was measured
+    committed_at INTEGER,                  -- the commit's own date
+    score        INTEGER,                  -- 0..100; NULL when none of its inputs could be measured
+    parts        TEXT NOT NULL             -- JSON: each input's score and what it is made of, or why it is missing
+);
+
+-- Careless-edit probes (resilience.py): a plausible mistake Claude made in Senti's worktree, which Senti then threw
+-- away, and whether a test or check caught it.
+CREATE TABLE IF NOT EXISTS probes (
+    id         INTEGER PRIMARY KEY,
+    queued_at  INTEGER NOT NULL,
+    done_at    INTEGER,
+    git_commit TEXT,                       -- the commit it was made on
+    status     TEXT NOT NULL,              -- queued | running | caught | missed | invalid (did not compile) | failed
+    convention TEXT,                       -- the rule the mistake breaks
+    mistake    TEXT,
+    files      TEXT,                       -- JSON list
+    caught_by  TEXT,                       -- what caught it, or what ran and passed
+    answer     TEXT,                       -- Claude's answer, or why the probe failed
+    cost_usd   REAL,
+    wanted_id  INTEGER                     -- the feature request for a guard it led to, if any
+);
 """
 
 SAMPLES_PER_SIGNATURE = 5

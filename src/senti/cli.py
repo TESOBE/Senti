@@ -1,6 +1,7 @@
 """The `senti` command."""
 
 import argparse
+import fcntl
 import json
 import logging
 import os
@@ -8,14 +9,15 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
-from . import build, history, images, preferences, sonar
+from . import build, fixer, history, images, preferences, resilience, sonar
 from .packs.obp import signal_channels
 from .analyst import Analyst, decide, start_scheduler, unavailable_reason
 from .collector import Collector
 from .scanner import Scanner
 from .config import Config, ConfigError, instance_names, setup_from_env
-from .home import remember as remember_home
+from .home import in_home, remember as remember_home
 from .model import setup_path, to_toml
 from .digest import NotReady, write_digest
 from .logs import for_instance, setup as setup_logging
@@ -260,6 +262,32 @@ def cmd_image(args, config: Config, store: Store) -> None:
     print(images.describe(images.check(config, force=True)))
 
 
+def cmd_resilience(args, config: Config, store: Store) -> None:
+    """Measure the Resilience score now and print it with its parts; with --probe, run one careless-edit probe first."""
+    if not config.obp_api_source or not (Path(config.obp_api_source) / ".git").exists():
+        raise SystemExit(f"{config.name} has no git checkout of its code (its source in senti.toml).")
+    if args.probe:
+        if reason := resilience.probe_unavailable(config):
+            raise SystemExit(f"No probe: {reason}")
+        probe_id = store.db.execute("INSERT INTO probes (queued_at, status) VALUES (?, 'queued')",
+                                    (int(time.time()),)).lastrowid
+        store.commit()
+        Path(in_home(fixer.LOCK_FILE)).parent.mkdir(exist_ok=True)
+        with open(in_home(fixer.LOCK_FILE), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # waits while a fix, part or probe is being worked on
+            print(f"Probe {probe_id}: {resilience.probe(config, probe_id)}")
+    done = resilience.measure(config)
+    print(f"Resilience score of {config.service} at {done['git_commit'][:12]}: "
+          f"{done['score'] if done['score'] is not None else 'not measured'}")
+    for key, part in done["parts"].items():
+        score = part["score"] if part.get("score") is not None else f"not measured ({part.get('why', '')})"
+        print(f"- {resilience.NAMES[key]} (weight {resilience.WEIGHTS[key]}): {score}")
+        for item in part.get("items", []):
+            print(f"    {item['name']}: {item['value']}")
+            for place in item.get("places", []):
+                print(f"      {place}")
+
+
 def cmd_build(args, config: Config, store: Store) -> None:
     where = build.pushed_to(config.obp_api_source)
     if not where:
@@ -299,6 +327,7 @@ def cmd_run(args, configs: list[Config]) -> None:
     threading.Thread(target=sonar.check_forever, args=(configs, tracing), name="sonarcloud", daemon=True).start()
     threading.Thread(target=build.watch_forever, args=(configs, tracing), name="build", daemon=True).start()
     threading.Thread(target=images.check_forever, args=(configs, tracing), name="images", daemon=True).start()
+    threading.Thread(target=resilience.check_forever, args=(configs, tracing), name="resilience", daemon=True).start()
     # Talking to other Sentis, only when [signal] is set in senti.toml
     threading.Thread(target=signal_channels.watch_forever, args=(configs, tracing), name="signal", daemon=True).start()
     first = configs[0]
@@ -519,6 +548,10 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("build", help="check the GitHub Actions build now, and bring its findings up to date").set_defaults(
         func=cmd_build)
+
+    p = sub.add_parser("resilience", help="measure the Resilience score now: how well the code resists careless changes")
+    p.add_argument("--probe", action="store_true", help="first run one careless-edit probe (a Claude run, then thrown away)")
+    p.set_defaults(func=cmd_resilience)
 
     p = sub.add_parser("ignore", help="never show a signature again")
     p.add_argument("signature_id")

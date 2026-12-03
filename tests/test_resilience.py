@@ -1,0 +1,184 @@
+import json
+import os
+import subprocess
+
+from senti import fixer, resilience, wanted
+from senti.store import Store, now
+from test_fixer import cfg, trees  # noqa: F401 (fixtures)
+from test_history import git
+
+CAUGHT = ("Convention: Request headers are read through the shared helper\n"
+          "Mistake: Read the User-Agent header by hand in AbacCel.scala.\nFiles: obp-api/src/A.scala\n"
+          "Caught: yes: HeaderLookupConventionsTest failed, naming AbacCel.scala")
+MISSED = CAUGHT.replace("Caught: yes: HeaderLookupConventionsTest failed, naming AbacCel.scala",
+                        "Caught: no: HeaderLookupConventionsTest and AbacCelTest passed")
+
+
+def finding(store, key, files=(), created_at=None):
+    finding_id = store.upsert_finding({"key": key, "title": "t", "category": "bug", "signature_ids": [], "evidence": "e",
+                                       "hypothesis": "h", "files": list(files), "suggested_fix": "f", "impact": 1,
+                                       "confidence": 0.5, "effort": 1, "trend": "new"})
+    if created_at:
+        store.db.execute("UPDATE findings SET created_at = ? WHERE id = ?", (created_at, finding_id))
+    store.commit()
+    return finding_id
+
+
+def prober(worktree, monkeypatch, answer, planned=None):
+    """Claude, probing: it changes A.scala in the worktree and answers `answer`."""
+    def run(cmd, *args, **kwargs):
+        (worktree / "obp-api/src/A.scala").write_text("careless\n")
+        return None, 0.7, answer, None
+    monkeypatch.setattr(resilience, "run_claude", run)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    monkeypatch.setattr(wanted, "start_planning", lambda config, wanted_id: (planned if planned is not None else []).append(wanted_id))
+
+
+def probes(cfg):
+    store = Store(cfg.db_path)
+    try:
+        return [dict(r) for r in store.db.execute("SELECT * FROM probes ORDER BY id")]
+    finally:
+        store.close()
+
+
+def test_the_score_is_the_weighted_mean_of_the_inputs_measured():
+    assert resilience.combine({"probes": {"score": 50}, "sonar": {"score": 100}, "history": {"score": None},
+                               "cryptography": {"score": None}}) == round((40 * 50 + 25 * 100) / 65)
+    assert resilience.combine({"probes": {"score": None, "why": "too few"}}) is None
+
+
+def test_sonarcloud_ratings_duplication_and_coverage_are_scored():
+    part = resilience.sonar_part({"reliability_rating": 1.0, "security_rating": 5.0, "duplicated_lines_density": 4.0,
+                                  "coverage": 60.0})
+    assert part["score"] == round((100 + 0 + 80 + 60) / 4)
+    assert {"name": "Security rating", "value": "E"} in part["items"]
+    assert resilience.sonar_part({})["score"] is None
+
+
+def test_weak_cryptography_in_the_code_is_listed_but_not_in_its_tests(tmp_path):
+    repo = tmp_path / "svc"
+    (repo / "src/main").mkdir(parents=True)
+    (repo / "src/test").mkdir(parents=True)
+    git(repo, "init", "-q")
+    (repo / "src/main/Crypto.scala").write_text('val c = Cipher.getInstance("AES/ECB/PKCS5Padding")\n')
+    (repo / "src/test/CryptoTest.scala").write_text('MessageDigest.getInstance("MD5")\n')
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "first")
+    part = resilience.cryptography_part(str(repo), "")
+    names = [i["name"] for i in part["items"]]
+    assert "ECB mode, or a cipher that defaults to it" in names and "MD5 or SHA-1" not in names
+    assert part["items"][0]["places"] == ["src/main/Crypto.scala:1"]
+    assert part["score"] == 100 - 20 - resilience.POST_QUANTUM_MISSING  # and the post-quantum key exchange is not seen
+    (repo / "Cargo.toml").write_text('rustls = { features = ["prefer-post-quantum"] }\n')
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "post-quantum")
+    assert resilience.cryptography_part(str(repo), "")["score"] == 80
+
+
+def test_build_breaks_recurring_files_and_growing_allowlists_lower_the_history(config, tmp_path):
+    repo = tmp_path / "svc"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "parity_allowlist.json").write_text("[]\n")
+    git(repo, "add", ".")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-qm", "first"],
+                   check=True, env={**os.environ, "GIT_COMMITTER_DATE": "2020-01-01T00:00:00"})
+    (repo / "parity_allowlist.json").write_text("[\n" + "".join(f'"e{n}",\n' for n in range(10)) + "]\n")
+    (repo / "allowlist_helper.py").write_text("print('a script, not a list')\n")  # not counted
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "ten more")
+    store = Store(config.db_path)
+    try:
+        finding(store, "build:1")
+        for n in range(3):
+            finding(store, f"f{n}", files=["src/A.scala:10"])
+        part = resilience.history_part(store, str(repo), "", now())
+    finally:
+        store.close()
+    items = {i["name"]: i for i in part["items"]}
+    assert items["Build breaks"]["value"].startswith("1 in 90 days")
+    assert items["Files with 3 or more findings"]["places"] == ["src/A.scala (3 findings)"]
+    assert items["Allowlists"]["value"] == "11 lines added in 90 days"  # 1 line, then 12
+    assert part["score"] == round((90 + 90 + 98) / 3)  # 11 lines: 2 points
+    assert resilience.allowlists(str(repo), "", now() - 90 * 86400)[0]["grew"] == 11
+    (repo / "new_allowlist.txt").write_text("a\nb\nc\n")  # made inside the window: its first version is the baseline
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "a new list")
+    (repo / "new_allowlist.txt").write_text("a\nb\nc\nd\n")
+    git(repo, "commit", "-qam", "one more")
+    assert {a["path"]: a["grew"] for a in resilience.allowlists(str(repo), "", now() - 90 * 86400)} == {
+        "new_allowlist.txt": 1, "parity_allowlist.json": 11}
+
+
+def test_a_probe_that_gets_through_is_thrown_away_and_becomes_one_feature_request(cfg, trees, monkeypatch):
+    source, worktree = trees
+    planned = []
+    prober(worktree, monkeypatch, MISSED, planned)
+    probe_id = resilience.queue_probe(cfg)["queued"]
+    assert fixer._next_item(cfg) == ("probe", probe_id)  # after the findings and parts, of which there are none
+    assert resilience.probe(cfg, probe_id) == "missed"
+    assert (worktree / "obp-api/src/A.scala").read_text() == "broken\n"  # thrown away
+    assert fixer.git(str(source), "status", "--porcelain") == ""  # never in the person's checkout
+    done = probes(cfg)[0]
+    assert done["convention"] == "Request headers are read through the shared helper" and done["git_commit"]
+    assert json.loads(done["files"]) == ["obp-api/src/A.scala"] and done["wanted_id"] == planned[0]
+    request = next(r for r in wanted.requests(cfg) if r["id"] == planned[0])
+    assert "Read the User-Agent header by hand" in request["text"]
+    # the same day, another miss adds no second request
+    second = resilience.queue_probe(cfg)["queued"]
+    assert resilience.probe(cfg, second) == "missed" and len(planned) == 1
+
+
+def test_caught_probes_score_and_one_that_does_not_compile_is_not_counted(cfg, trees, monkeypatch):
+    source, worktree = trees
+    prober(worktree, monkeypatch, CAUGHT)
+    for _ in range(3):
+        assert resilience.probe(cfg, resilience.queue_probe(cfg)["queued"]) == "caught"
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: "error: not found")
+    assert resilience.probe(cfg, resilience.queue_probe(cfg)["queued"]) == "invalid"
+    store = Store(cfg.db_path)
+    try:
+        assert resilience.probes_part(store)["score"] == 100
+    finally:
+        store.close()
+    measured = resilience.measure(cfg)
+    assert measured["parts"]["probes"]["score"] == 100 and measured["parts"]["sonar"]["score"] is None
+    resilience.measure(cfg)  # the same commit again: still one row
+    view = resilience.view([cfg], cfg)
+    assert len(view["trend"]) == 1 and view["latest"]["score"] == measured["score"]
+    assert [p["status"] for p in view["probes"]] == ["invalid", "caught", "caught", "caught"]
+
+
+def test_an_answer_without_its_lines_fails_the_probe_and_leaves_the_worktree_clean(cfg, trees, monkeypatch):
+    source, worktree = trees
+    prober(worktree, monkeypatch, "I looked around.")
+    assert resilience.probe(cfg, resilience.queue_probe(cfg)["queued"]) == "failed"
+    assert (worktree / "obp-api/src/A.scala").read_text() == "broken\n"
+
+
+def test_probes_are_due_by_the_day_and_can_be_turned_off(cfg, monkeypatch):
+    from dataclasses import replace
+    monkeypatch.setattr(resilience, "claude_unavailable", lambda config, scheduled=False: None)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    assert resilience.probe_due(cfg)
+    resilience.queue_probe(cfg)
+    assert not resilience.probe_due(cfg)
+    assert resilience.queue_probe(cfg)["already"]
+    assert resilience.probe_unavailable(replace(cfg, probes_per_day=0)) == "Turned off (SENTINEL_PROBES_PER_DAY=0)"
+
+
+def test_a_kind_of_bug_fixed_three_times_is_suggested_once(cfg, monkeypatch):
+    planned = []
+    monkeypatch.setattr(wanted, "start_planning", lambda config, wanted_id: planned.append(wanted_id))
+    store = Store(cfg.db_path)
+    for n in range(3):
+        finding_id = finding(store, f"c{n}")
+        store.db.execute("UPDATE findings SET status = 'fixed', bug_class = 'Missing or wrong Role check' WHERE id = ?",
+                         (finding_id,))
+    store.commit()
+    store.close()
+    assert resilience.suggest_for_recurring(cfg) == planned[0]
+    assert resilience.suggest_for_recurring(cfg) is None
+    assert "Missing or wrong Role check" in next(r for r in wanted.requests(cfg) if r["id"] == planned[0])["text"]

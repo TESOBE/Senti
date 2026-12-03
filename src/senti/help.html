@@ -133,6 +133,16 @@ footer.from a { color: inherit; }
   request. Each links to the issue on SonarCloud. Static analysis can be wrong, so read the code before you press Fix
   this. When SonarCloud stops reporting it, the finding moves to Done.</p>
 </section>
+<h3>Resilience</h3>
+<p>The <a href="/resilience">Resilience</a> page shows how well a service's code resists careless changes: a score from 0 to 100 at each commit, with its parts and its trend. Its parts:</p>
+<ul>
+  <li><strong>careless-edit probes</strong>, in which Claude makes one plausible mistake in Senti's own copy of the code and runs the checks that should catch it. Senti then throws the change away;</li>
+  <li><strong>SonarCloud's ratings</strong>, duplicated lines and coverage;</li>
+  <li><strong>Senti's history</strong> of build breaks, files that keep producing findings and growing allowlists;</li>
+  <li><strong>cryptography</strong> that is weak or that a quantum computer breaks.</li>
+</ul>
+<p>A probe that gets through, or a kind of bug fixed three times, becomes a feature request for a guard, which Senti builds only when you press Start.</p>
+</section>
 <section id="about">
 <h2>About Senti</h2>
 <div id="help"><p class="lead">Loading the OBP-Sentinel glossary item from OBP-API…</p></div>

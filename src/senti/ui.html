@@ -383,6 +383,7 @@ footer.from a { color: inherit; }
     <a class="help-link add-observation" id="observe-link" href="/make-observation" title="Tell Senti something you noticed on a service, such as a log file">Add observation</a>
     <a class="help-link add-observation" id="features-link" href="/features" title="Ask Senti to build something a service does not do yet, one commit at a time">Feature requests</a>
     <a class="help-link" href="/fixed">Fixed</a>
+    <a class="help-link" id="resilience-link" href="/resilience" title="How well the code resists careless changes: its score, parts and trend">Resilience</a>
     <a class="help-link" href="/changes">Changes</a>
     <a class="help-link" href="/setup">Setup</a>
     <a class="help-link" href="/help">Help</a>
@@ -1860,6 +1861,7 @@ function openInstance(name) {
   state.instance = name;
   document.getElementById('observe-link').href = '/make-observation?instance=' + encodeURIComponent(name);
   document.getElementById('features-link').href = '/features?instance=' + encodeURIComponent(name);
+  document.getElementById('resilience-link').href = '/resilience?instance=' + encodeURIComponent(name);
   Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null });
   activityData = null;
   history.replaceState(null, '', '#' + encodeURIComponent(name));

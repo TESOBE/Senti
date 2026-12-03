@@ -363,7 +363,7 @@ def set_queued_tests(config: Config, tests: bool) -> dict:
 
 
 def resume(config: Config) -> None:
-    """When Senti starts: a fix or part it was in the middle of goes back in the queue, and the queue is worked through."""
+    """When Senti starts: a fix, part or probe it was in the middle of goes back in the queue, and the queue is worked through."""
     if unavailable_reason(config):
         return
     Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
@@ -376,6 +376,7 @@ def resume(config: Config) -> None:
         try:
             store.db.execute("UPDATE findings SET fix_status = 'queued' WHERE fix_status = 'running'")
             store.db.execute("UPDATE wanted_parts SET fix_status = 'queued' WHERE fix_status = 'running'")
+            store.db.execute("UPDATE probes SET status = 'queued' WHERE status = 'running'")
             store.commit()
         finally:
             store.close()
@@ -404,12 +405,15 @@ def _next(config: Config) -> int | None:
 
 
 def _next_item(config: Config) -> tuple[str, int] | None:
-    """The next thing to work on: ("finding", id) or, when no finding is queued, ("part", id) of a feature request."""
-    from . import wanted
+    """The next thing to work on: ("finding", id); when no finding is queued, ("part", id) of a feature request; when
+    neither is, ("probe", id), a careless-edit probe for the Resilience score."""
+    from . import resilience, wanted  # both use this module
     if (finding_id := _next(config)) is not None:
         return "finding", finding_id
-    part_id = wanted.next_part(config)
-    return ("part", part_id) if part_id else None
+    if part_id := wanted.next_part(config):
+        return "part", part_id
+    probe_id = resilience.next_probe(config)
+    return ("probe", probe_id) if probe_id else None
 
 
 def settled(source: str, patch: str, files: list[str]) -> tuple | None:
@@ -494,11 +498,12 @@ def waiting(config: Config) -> str | None:
 
 
 def _work(config: Config) -> None:
-    from . import wanted
+    from . import resilience, wanted
     try:
         while (item := _next_item(config)) is not None:
             what, item_id = item
-            if waiting(config):
+            # A probe stages nothing, so it need not wait for the person: only for Pause queue
+            if paused() if what == "probe" else waiting(config):
                 time.sleep(WAIT_SECONDS)
                 continue
             Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
@@ -507,11 +512,15 @@ def _work(config: Config) -> None:
                 if paused():  # paused while this waited for the other fix: it does not start
                     continue
                 try:
-                    status = fix(config, item_id) if what == "finding" else wanted.build(config, item_id)
+                    status = (fix(config, item_id) if what == "finding" else wanted.build(config, item_id) if what == "part"
+                              else resilience.probe(config, item_id))
                 except Exception as e:
                     logger.exception("Working on %s %s (%s) failed", what, item_id, config.name)
                     if what == "finding":
                         _record(config, item_id, "failed", f"Could not fix: {e}"[:600])
+                    elif what == "probe":
+                        discard(config.fix_worktree, toolchain_of(config))  # a probe's mistake never stays
+                        resilience.record_probe(config, item_id, "failed", answer=f"Could not probe: {e}"[:600])
                     else:
                         wanted.record(config, item_id, "failed", f"Could not build: {e}"[:600])
                     continue

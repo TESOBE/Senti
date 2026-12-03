@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Senti Resilience</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+// The theme chosen on the main page, if any
+try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
+<style>
+:root {
+  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --accent: #0B5F5B;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); }
+header { background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { max-width: 760px; margin: 0 auto; padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.bar strong { font-size: 18px; }
+a { color: var(--accent); }
+main { max-width: 760px; margin: 0 auto; padding: 8px 16px 64px; overflow-wrap: break-word; }
+h1 { font-size: 28px; line-height: 1.2; margin: 24px 0 8px; }
+h2 { font-size: 20px; margin: 40px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 16px; margin: 24px 0 4px; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 16px; }
+code { font: 14px var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+pre { font: 13px/1.4 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px; overflow-x: auto; }
+table { border-collapse: collapse; } th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+li { margin: 4px 0; }
+.source { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 40px; }
+.item { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+.item h2 { font-size: 17px; margin: 0 0 4px; padding: 0; border: 0; }
+.meta { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+.item p { margin: 4px 0; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+footer.from { margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; text-align: center; }
+footer.from a { color: inherit; }
+.score { display: flex; align-items: baseline; gap: 12px; margin: 8px 0 0; }
+.score .n { font-size: 48px; font-weight: 700; line-height: 1; }
+.score .of { color: var(--muted); }
+.part h2 { display: flex; justify-content: space-between; gap: 12px; }
+.part .n { font-variant-numeric: tabular-nums; }
+.part ul { margin: 4px 0 0; padding-left: 20px; }
+.places { color: var(--muted); font: 13px var(--mono); overflow-wrap: anywhere; }
+.trend { width: 100%; height: 80px; display: block; margin: 8px 0; }
+.trend polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.trend line { stroke: var(--line); vector-effect: non-scaling-stroke; }
+.status { font-weight: 600; }
+.status.caught { color: var(--accent); }
+.status.missed { color: #B3261E; }
+button { font: inherit; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--accent); cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: default; }
+select { font: inherit; padding: 4px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+</style>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/">Back to the suggestions</a>
+  </div>
+</header>
+<main>
+<h1>Resilience</h1>
+<p class="lead">How well the code resists careless changes, at each commit. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
+<div id="now"><p>Loading…</p></div>
+<h2>Trend</h2>
+<div id="trend"></div>
+<h2>Careless-edit probes</h2>
+<p>Claude makes one small, plausible mistake in Senti's own copy of the code, breaking one of the service's conventions, and runs the tests and checks that should catch it. Senti then throws the change away: it never reaches your working tree. A mistake that gets through becomes a feature request for a guard, on the Feature requests page, which Senti builds only when you press Go.</p>
+<p><button type="button" id="probe">Probe now</button> <span id="probe-said" class="meta"></span></p>
+<div id="probes"></div>
+<h2>How it is worked out</h2>
+<p>Each input is scored from 0 to 100, and the score is their weighted mean, of those that could be measured:</p>
+<ul id="how"></ul>
+</main>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<script>
+// Everything shown is set as text, never as HTML: probes' answers come from Claude, paths from the code.
+const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const svg = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleString() : '—';
+const params = new URLSearchParams(location.search);
+let instance = params.get('instance');
+const HOW = {
+  probes: 'Careless-edit probes: the share of the latest probes that a test or check caught. Scored once 3 have run.',
+  sonar: "SonarCloud: its reliability, security and maintainability ratings (A is 100, E is 0), duplicated lines (20 % or more is 0) and test coverage.",
+  history: "Senti's history: build breaks (10 off for each), files with 3 or more findings (10 off for each), and lines added to allowlists (1 off for each 5, about one entry).",
+  cryptography: 'Cryptography: weak or quantum-breakable cryptography found in the code (not its tests), and whether the post-quantum key exchange is configured. Found by pattern, so check each place.',
+};
+
+function partCard(p) {
+  return el('article', { className: 'item part' }, [
+    el('h2', {}, [el('span', { textContent: `${p.name} (weight ${p.weight})` }),
+                  el('span', { className: 'n', textContent: p.score ?? 'not measured' })]),
+    ...(p.why ? [el('p', { className: 'meta', textContent: p.why })] : []),
+    ...(p.items?.length ? [el('ul', {}, p.items.map((i) => el('li', {}, [
+      el('span', { textContent: `${i.name}: ${i.value}` }),
+      ...(i.places?.length ? [el('div', { className: 'places', textContent: i.places.join('\n') , style: 'white-space: pre-line' })] : []),
+    ])))] : []),
+  ]);
+}
+
+function trendChart(trend) {
+  const points = trend.filter((t) => t.score !== null);
+  if (points.length < 2) return el('p', { className: 'meta', textContent: points.length ? 'One commit measured so far.' : 'Nothing measured yet.' });
+  const w = 100, xs = (i) => (i / (points.length - 1)) * w, ys = (s) => 100 - s;
+  const chart = svg('svg', { class: 'trend', viewBox: `0 0 ${w} 100`, preserveAspectRatio: 'none', role: 'img',
+    'aria-label': `Score by commit, from ${points[0].score} to ${points[points.length - 1].score}` });
+  chart.append(svg('line', { x1: 0, x2: w, y1: 50, y2: 50 }));
+  chart.append(svg('polyline', { points: points.map((p, i) => `${xs(i)},${ys(p.score)}`).join(' ') }));
+  return el('div', {}, [chart, el('p', { className: 'meta', textContent:
+    `${points.length} commits, oldest first: ` + points.map((p) => `${p.git_commit.slice(0, 7)} ${p.score}`).join(' · ') })]);
+}
+
+function probeCard(p) {
+  const said = { queued: 'queued', running: 'running', caught: 'caught', missed: 'got through', invalid: 'did not compile, not counted', failed: 'could not run' }[p.status] || p.status;
+  return el('article', { className: 'item' }, [
+    el('h2', {}, [el('span', { className: `status ${p.status}`, textContent: said }),
+                  el('span', { textContent: p.convention ? ` · ${p.convention}` : '' })]),
+    el('p', { className: 'meta', textContent: [fmtDate(p.done_at || p.queued_at), p.git_commit && `at ${p.git_commit.slice(0, 12)}`,
+      p.cost_usd != null && `$${p.cost_usd.toFixed(2)}`, p.progress && p.progress.step].filter(Boolean).join(' · ') }),
+    ...(p.mistake ? [el('p', { textContent: `Mistake: ${p.mistake}` })] : []),
+    ...(p.files?.length ? [el('p', { className: 'places', textContent: p.files.join(', ') })] : []),
+    ...(p.caught_by ? [el('p', { textContent: (p.status === 'caught' ? 'Caught by: ' : 'Ran: ') + p.caught_by })] : []),
+    ...(p.wanted_id ? [el('p', {}, [el('a', { href: `/features?instance=${encodeURIComponent(instance)}`, textContent: `Feature request ${p.wanted_id}: a guard for it` })])] : []),
+    ...(p.status === 'failed' && p.answer ? [el('p', { className: 'meta', textContent: p.answer })] : []),
+  ]);
+}
+
+async function load() {
+  const r = await fetch('/api/resilience' + (instance ? '?instance=' + encodeURIComponent(instance) : ''));
+  const v = await r.json();
+  if (!r.ok) throw new Error(v.error || r.status);
+  instance = instance || v.instance;
+  const latest = v.latest;
+  document.getElementById('now').replaceChildren(...(latest ? [
+    el('div', { className: 'score' }, [el('span', { className: 'n', textContent: latest.score ?? '—' }), el('span', { className: 'of', textContent: 'out of 100' })]),
+    el('p', { className: 'meta', textContent: `${v.service} at ${latest.git_commit.slice(0, 12)}, measured ${fmtDate(latest.ts)}` }),
+    ...latest.parts.map(partCard),
+  ] : [el('p', { textContent: 'Not measured yet: Senti measures it soon after it starts, then every hour.' })]));
+  document.getElementById('trend').replaceChildren(trendChart(v.trend));
+  document.getElementById('probes').replaceChildren(...(v.probes.length ? v.probes.map(probeCard)
+    : [el('p', { className: 'meta', textContent: 'No probes yet.' })]));
+  const button = document.getElementById('probe');
+  button.disabled = !!v.probe_unavailable || v.probes.some((p) => ['queued', 'running'].includes(p.status));
+  document.getElementById('probe-said').textContent = v.probe_unavailable ? `Probes cannot run: ${v.probe_unavailable}.`
+    : `${v.probes_per_day} a day, by themselves, after the fixes and feature requests in the queue (SENTINEL_PROBES_PER_DAY).`;
+  document.getElementById('how').replaceChildren(...Object.entries(v.weights).map(([k, w]) =>
+    el('li', { textContent: `${HOW[k]} Weight ${w}.` })));
+}
+
+document.getElementById('probe').addEventListener('click', async () => {
+  const r = await fetch('/api/resilience/probe' + (instance ? '?instance=' + encodeURIComponent(instance) : ''),
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const v = await r.json();
+  document.getElementById('probe-said').textContent = r.ok ? (v.already ? 'A probe is queued already.' : 'Queued.') : v.error;
+  load();
+});
+
+(async () => {
+  try {
+    const instances = await fetch('/api/instances').then((r) => r.json());
+    if (instances.length > 1) {
+      const select = document.getElementById('instance');
+      select.replaceChildren(...instances.map((i) => el('option', { value: i.name, textContent: i.name, selected: i.name === instance })));
+      select.addEventListener('change', () => { instance = select.value; history.replaceState(null, '', '?instance=' + encodeURIComponent(instance)); load(); });
+      document.getElementById('pick').hidden = false;
+    }
+    await load();
+    setInterval(() => load().catch(() => {}), 30000);
+  } catch (e) {
+    document.getElementById('now').replaceChildren(el('p', { textContent: `Could not load the Resilience score: ${e.message}` }));
+  }
+})();
+</script>
+</body>
+</html>

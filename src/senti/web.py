@@ -22,7 +22,8 @@ from importlib.resources import files
 
 import httpx
 
-from . import build, classes, commits, fixer, focus, history, preferences, probes, recheck, replies, setup_page, sonar, wanted
+from . import (build, classes, commits, fixer, focus, history, preferences, probes, recheck, replies, resilience,
+               setup_page, sonar, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
 from .config import Config, current_setup, env_setup_notice
@@ -59,6 +60,8 @@ NOTICED_PATH = "/api/noticed"
 ATTACHMENT_MAX_CHARS = 1_000_000  # a log file the person adds to an observation
 NOTICED_BODY_BYTES = 6 * ATTACHMENT_MAX_CHARS + MAX_BODY_BYTES  # in JSON a character can take up to 6 bytes (\u0000)
 WANTED_PATH = "/api/wanted"  # feature requests
+RESILIENCE_PATH = "/api/resilience"  # the Resilience score, its parts, trend and probes
+PROBE_PATH = "/api/resilience/probe"  # queue a careless-edit probe now
 WANTED_ACTION_PATH = re.compile(r"^/api/wanted/(\d+)/(plan|parts|start|remove)$")
 PART_ACTION_PATH = re.compile(r"^/api/wanted/parts/(\d+)/(stage|unstage|commit|discard)$")
 PART_LOG_PATH = re.compile(r"^/api/wanted/parts/(\d+)/log$")
@@ -436,6 +439,12 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._send(HTTPStatus.OK, page("make-observation.html"), "text/html; charset=utf-8")
             if path == "/features":
                 return self._send(HTTPStatus.OK, page("features.html"), "text/html; charset=utf-8")
+            if path == "/resilience":
+                return self._send(HTTPStatus.OK, page("resilience.html"), "text/html; charset=utf-8")
+            if path == RESILIENCE_PATH:
+                if config := self._instance():
+                    self._json(HTTPStatus.OK, resilience.view(configs, config))
+                return
             if path == "/peer":  # one other Senti: what it is doing, and messages to and from it
                 return self._send(HTTPStatus.OK, page("peer.html"), "text/html; charset=utf-8")
             if path == WANTED_PATH:  # the instance's feature requests, their plans and parts
@@ -579,6 +588,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                         return self._json(HTTPStatus.OK, history.trace(config, int(trace.group(1))))
                     except ValueError as e:
                         return self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
+                return
+            if path == PROBE_PATH:
+                if config := self._instance():
+                    kept = resilience.owner(configs, config)
+                    if reason := resilience.probe_unavailable(kept):
+                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
+                    return self._json(HTTPStatus.OK, resilience.queue_probe(kept))
                 return
             if path == FIX_BUILD_PATH:
                 if config := self._instance():

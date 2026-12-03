@@ -155,7 +155,7 @@ Once Senti runs, its Setup page (`/setup`, linked at the top of the page) shows 
      `/home/you/.local/bin/claude`.
    - Set the service's `source` in `senti.toml` to its checkout: the runs read its source.
    - Each run is capped: `SENTINEL_ANALYSE_BUDGET_USD` (10) per analysis, `SENTINEL_SCAN_BUDGET_USD` (3)
-     per source scan, `SENTINEL_FIX_BUDGET_USD` (15) per fix. The caps are in dollars at API prices, as Claude Code
+     per source scan, `SENTINEL_FIX_BUDGET_USD` (15) per fix, 5 per Resilience probe. The caps are in dollars at API prices, as Claude Code
      counts them. On a Claude subscription such as Max nothing is charged: they only stop a run that goes on and on.
 
    While any of this is missing, the page lists "Senti cannot run Claude Code" under the things to fix,
@@ -197,18 +197,18 @@ Senti can watch itself: a service with `kind = "python"` and `sources = ["senti"
 
 A service that cannot check a token can serve its log cache and Telemetry with no sign-in, on a loopback address only, as OBP-Bank-Node does (`monitoring.bind` in its config): it runs on a bank's own network, far from any OBP-API or identity provider. Give its service `sources = ["monitoring"]` and each instance a `url` on localhost (`senti.example.toml` shows one). The `monitoring` source reads `<url>/monitoring/log-cache/{level}` and `<url>/monitoring/telemetry` in OBP-API's shape, with no credentials; Senti refuses a url that is not on this machine. The Telemetry says which commit runs.
 
-A service's kind says what its code is: `obp-api`, `sveltekit` (API Manager, Portal, Cohort, Sandbox Populator, Conformator), `vue-express` (API Explorer II), `scala-http4s` (OBP-OIDC) `spring-boot` (Java or Kotlin on Spring Boot, built with Maven: Fix this works for it too) `rust-tracing` (a Rust service that logs the tracing crate's JSON lines; its message is the template and its fields the values; Fix this is not set up for it yet) or `python` (a Python service managed with uv that logs with the logging module, such as Senti; Fix this compiles it and runs its pytest tests). What Senti learns from your responses is kept per kind: dismissing a kind of finding on the Portal does not push it down on OBP-API.
+A service's kind says what its code is: `obp-api`, `sveltekit` (API Manager, Portal, Cohort, Sandbox Populator, Conformator), `vue-express` (API Explorer II), `scala-http4s` (OBP-OIDC) `spring-boot` (Java or Kotlin on Spring Boot, built with Maven: Fix this works for it too) `rust-tracing` (a Rust service that logs the tracing crate's JSON lines; its message is the template and its fields the values; Fix this is not set up for it yet) `python` (a Python service managed with uv that logs with the logging module, such as Senti; Fix this compiles it and runs its pytest tests) or `go` (a Go service that logs with the standard log package, `2026/12/03 11:22:33 WARNING: ...`, such as OBP-Stripe; Fix this compiles it with its tests and runs the tests named). What Senti learns from your responses is kept per kind: dismissing a kind of finding on the Portal does not push it down on OBP-API.
 
-### Apps: API Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC, the Sandbox Populator, Conformator, Opey II, OBP-MCP
+### Apps: API Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC, the Sandbox Populator, Conformator, Opey II, OBP-MCP, OBP-Stripe
 
 These apps serve their own log cache and Telemetry, in OBP-API's shape, at `/api/monitoring/...` (API Explorer
-II) and `/monitoring/...` (API Manager, Portal, Cohort, OBP-OIDC, Sandbox Populator, Conformator, Opey II, OBP-MCP). Each is listed on the app's `/status` page. They check
+II) and `/monitoring/...` (API Manager, Portal, Cohort, OBP-OIDC, Sandbox Populator, Conformator, Opey II, OBP-MCP, OBP-Stripe). Each is listed on the app's `/status` page. They check
 Senti's token with OBP-API (`GET /obp/v7.0.0/banks/SYS/my/roles/ROLE`), so they need the same Roles as
 OBP-API's own endpoints: `CanGetSystemLogCache<Level>` (or `CanGetSystemLogCacheAll`) and `CanGetTelemetry`.
 
 Senti finds each OBP-API instance's apps in its public app directory (`GET /obp/v6.0.0/app-directory`:
 `public_obp_api_explorer_url`, `public_obp_api_manager_url`, `public_obp_portal_url`, `public_obp_cohort_url`,
-`public_obp_oidc_url`, `public_obp_sandbox_populator_url`, `public_obp_conformator_url`, `public_obp_opey_url`, `public_obp_mcp_url`, `public_obp_mcp_internal_url`), read at startup and kept in
+`public_obp_oidc_url`, `public_obp_sandbox_populator_url`, `public_obp_conformator_url`, `public_obp_opey_url`, `public_obp_mcp_url`, `public_obp_mcp_internal_url`, `public_obp_stripe_url`), read at startup and kept in
 the instance's database for when OBP-API cannot be reached. Each app becomes an instance of its own, named
 `<instance>-<app>` (`local-explorer`; OBP-MCP's two instances, OAuth and consent mode, are `local-mcp-oauth` and `local-mcp-consent`) and shown as a tab after its OBP-API instance. The only settings are the
 checkouts the analyst reads, shared by all instances:
@@ -305,6 +305,7 @@ the Sandbox Populator (in OBP-Frontend) against it.
 | `senti ui [--port 8765] [--no-analyst]` | Only the web page to read findings and respond to them |
 | `senti sonar` | Read SonarCloud's security and reliability issues into findings now |
 | `senti build` | Check the GitHub Actions build now, and bring its findings up to date |
+| `senti resilience [--probe]` | Measure the Resilience score now and print its parts; with `--probe`, run one careless-edit probe first |
 | `senti ignore <signature>` | Never show a signature again |
 | `senti source next [--n 3]` | The next endpoints to review, most reachable first, across all instances |
 | `senti source done <operation_id> <units> --commit <c>` | Record an endpoint as reviewed, with the files (or `path#function` in big files) read |
@@ -347,6 +348,17 @@ When you notice something Senti has not, such as an error on a page or a log fil
 To have Senti build something a service does not do yet, press **Feature requests** on the main page (`/features`). Choose the service and its instance, say what the feature should do and, if you like, attach a file such as a spec. Claude reads the service's code (it can only read) and answers with a plan: a short summary, any questions, and the parts, in order, each the size of one commit that leaves the service working. You can edit, add, remove and reorder the parts, or write a note (answers to its questions, or what to change) and press Plan again. Parts already committed stay as they are.
 
 Press Start, and Senti builds the first part the way Fix this makes a fix: Claude works in Senti's worktree, with the part's tests unless you chose to build without them, Senti compiles the change again and stages it in your checkout. You review it, then press Commit (with Claude's message, or your edit of it) or commit it with git yourself, and Senti goes on with the next part. When you press Discard, or a part could not be built, the request stops there until you press Carry on, with a note for Claude if you like. Parts share Fix this's queue and come after the findings queued there, and only one change is staged at a time. Pause queue (on the main page, and on the Feature requests page) lets what is being fixed or built finish, then starts nothing more, in any instance, until you press Resume queue, so you can commit your own work without the next fix running. While it is paused there is a file `work/fix-queue-paused` in Senti's folder. Feature requests are kept apart from findings: they are not scored, not put in the digest, and nothing is learnt from them. From the command line: `senti wanted add "what it should do" --file spec.md` (plans it now), `senti wanted list` and `senti wanted show <id>`.
+
+### Resilience
+
+The **Resilience** page (`/resilience`) shows how well a service's code resists careless changes: a score from 0 to 100 at each commit of its checkout, always with its parts and its trend. Senti measures it every hour. Each input is scored from 0 to 100, and the score is their weighted mean, of those that could be measured:
+
+- **Careless-edit probes** (weight 40). Claude makes one small, plausible mistake in Senti's worktree, breaking one of the service's own conventions (from its CLAUDE.md, its guard tests and the kinds of bug Senti has seen fixed), and runs the tests and checks that should catch it. Senti compiles the change itself, then always throws it away: a probe never reaches your checkout. The input is the share of the latest 20 probes that something caught, scored once 3 have run. Probes share Fix this's queue, after the fixes and feature requests, `SENTINEL_PROBES_PER_DAY` (2) a day; Probe now on the page queues one.
+- **SonarCloud** (weight 25): its reliability, security and maintainability ratings, duplicated lines and test coverage, read from SonarCloud.
+- **Senti's history** (weight 20), over 90 days: build breaks, files with 3 or more findings, and lines added to allowlists (files named `*allowlist*`). An allowlist made within the 90 days counts from its first version.
+- **Cryptography** (weight 15): weak or quantum-breakable cryptography in the code, not its tests (ECB, DES, RSA with PKCS#1 v1.5, data encrypted to an RSA key, AES-CBC, MD5 or SHA-1), and whether the post-quantum key exchange X25519MLKEM768 is configured. It is found by pattern, so each place is listed to check by hand. `src/senti/notes/cryptography.md` says why.
+
+Senti also suggests what would make the code harder to break. A probe that gets through, or a kind of bug fixed 3 times, becomes a feature request for a guard test or a shared helper, planned by Claude, which is built only when you press Start. At most one a day, and never twice for the same thing.
 
 ### Other Sentis via Signal Channels
 
