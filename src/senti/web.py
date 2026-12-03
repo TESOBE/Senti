@@ -22,7 +22,7 @@ from importlib.resources import files
 
 import httpx
 
-from . import (build, classes, commits, fixer, focus, history, preferences, probes, recheck, replies, resilience,
+from . import (build, classes, commits, fixer, focus, held, history, preferences, probes, recheck, replies, resilience,
                setup_page, sonar, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
@@ -283,6 +283,36 @@ def noticed_now(store: Store) -> dict:
 RATINGS = (*GRADES, "later", "dismissed")  # the buttons above the evidence
 
 
+def code_findings(configs: list[Config], config: Config) -> dict:
+    """The code findings of `config`'s service (held.py): which instance keeps them, the commit each instance of the service runs, and for each finding with a committed fix, whether each instance runs a commit that has it. Shown on every instance of the service."""
+    home = held.code_home(configs, config.service)
+    siblings = [c for c in configs if c.service == config.service]
+    running = {}
+    for c in siblings:
+        store = Store(c.db_path)
+        try:  # only the commit: running_commit may also ask GitHub about it, too slow for each instance
+            row = store.db.execute("SELECT git_commit FROM deployments WHERE git_commit IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+            running[c.name] = row["git_commit"] if row else None
+        finally:
+            store.close()
+    store = Store(home.db_path)
+    try:
+        rows = [dict(f) for f in store.findings() if f["origin"] == held.CODE]
+    finally:
+        store.close()
+    listed = []
+    for f in rows:
+        item = {k: f[k] for k in ("id", "key", "title", "category", "priority", "status", "fix_status")}
+        sha = COMMIT_HASH.search(f["fix"] or "") if f["fix_status"] == "committed" else None
+        # For each instance: True when the commit it runs has the fix, False when not, None when not known
+        item["fix_on"] = {name: fixer.where_committed(home.obp_api_source, sha.group(0), commit)["running"]
+                          for name, commit in running.items()} if sha and home.obp_api_source else {}
+        listed.append(item)
+    return {"service": config.service, "home": home.name, "here": home.name == config.name,
+            "instances": [{"name": c.name, "environment": c.environment, "commit": running[c.name]} for c in siblings],
+            "findings": listed}
+
+
 def findings(store: Store, config: Config) -> list[dict]:
     first_suggested = dict(store.db.execute("SELECT finding_id, MIN(ts) FROM suggestions GROUP BY finding_id"))
     latest_feedback = {
@@ -521,6 +551,10 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if log := FIX_LOG_PATH.match(path):
                 if config := self._instance():
                     self._json(HTTPStatus.OK, self._with_store(config, lambda s: fixer.log_of(s, int(log.group(1)))))
+                return
+            if path == "/api/code-findings":  # the service's code findings, shown on every instance of it
+                if config := self._instance():
+                    self._json(HTTPStatus.OK, code_findings(configs, config))
                 return
             views = {"/api/overview": overview, "/api/activity": activity, "/api/analysis": analysis,
                      "/api/findings": findings, "/api/health": health}

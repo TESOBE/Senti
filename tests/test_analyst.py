@@ -91,7 +91,9 @@ def test_describe_keeps_tool_calls_and_notes_never_results():
 def test_command_limits_tools(analyst_config):
     args = command(analyst_config)
     tools = args[args.index("--allowedTools") + 1 : args.index("--add-dir")]
-    assert "Edit(work/**)" in tools and "Bash(uv run senti *)" in tools
+    # It may write in its own work folder only (held.py): never in another instance's
+    assert "Edit(work/default/**)" in tools and "Bash(uv run senti *)" in tools
+    assert "Edit(work/**)" not in tools
     assert not any(t in ("Bash", "Edit", "Write") for t in tools)
     assert all(" push" not in t and " commit" not in t for t in tools)
     assert args[args.index("--max-budget-usd") + 1] == "2"

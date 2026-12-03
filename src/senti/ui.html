@@ -430,6 +430,7 @@ footer.from a { color: inherit; }
     <span class="sub" id="fix-rated-none" data-testid="fix-rated-none" hidden></span>
     <span class="sub" id="fix-rated-state"></span>
   </div>
+  <div class="peer-claim" id="code-elsewhere" data-testid="code-elsewhere" hidden></div>
   <div class="cols">
     <section class="list" aria-label="Suggestions" id="list"></section>
     <article id="detail" hidden>
@@ -459,6 +460,7 @@ footer.from a { color: inherit; }
         <div><small>Trend</small><b id="d-trend"></b></div>
       </div>
       <div id="d-noticed" hidden><h3>What a person noticed</h3><div id="d-noticed-list"></div></div>
+      <p class="peer-claim" id="d-code" data-testid="code-finding" hidden></p>
       <p class="peer-claim" id="d-peer" data-testid="peer-claim" hidden></p>
       <div class="peer-claim" id="d-peer-asks" data-testid="peer-asks" hidden></div>
       <h3>Evidence</h3><p id="d-evidence"></p>
@@ -902,6 +904,7 @@ function render() {
   renderNoticed(current);
   renderPeerClaim(current);
   renderPeerAsks(current);
+  renderCodeFinding(current);
   renderRecheck(current);
   renderFix(current);
   renderHistory(current);
@@ -978,6 +981,38 @@ function renderPeerClaim(f) {
   const c = f.peer_claim;
   $('d-peer').hidden = !c;
   if (c) $('d-peer').textContent = `${c.peer}'s Senti is working on this (${c.state}): ${c.title}. Fix this still works here: check with ${c.peer} first.`;
+}
+
+// A finding about the service's code (held.py) belongs to the service: it is kept with its first instance, shown on each, and says which instances run a commit with its fix
+function renderCodeFinding(f) {
+  const code = state.code;
+  const show = f.origin === 'code' && code;
+  $('d-code').hidden = !show;
+  if (!show) return;
+  const listed = code.findings.find((x) => x.id === f.id);
+  const fixOn = listed?.fix_on || {};
+  const runs = code.instances.map((i) => {
+    const has = fixOn[i.name];
+    const at = i.commit ? ` at ${i.commit.slice(0, 9)}` : ', commit not known';
+    return `${i.name}${at}${has === true ? ' (has the fix)' : has === false ? ' (not yet)' : ''}`;
+  });
+  $('d-code').textContent = `About the code of ${code.service}, so it belongs to the service and shows on each of its instances. `
+    + `The instances run: ${runs.join(' · ')}.`;
+}
+
+// On an instance that does not keep its service's code findings: the open ones, each a link to where it is kept
+function renderCodeElsewhere() {
+  const code = state.code;
+  const open = code && !code.here ? code.findings.filter((f) => ['open', 'suggested', 'later'].includes(f.status)) : [];
+  $('code-elsewhere').hidden = !open.length;
+  if (!open.length) return;
+  $('code-elsewhere').replaceChildren(
+    el('p', { textContent: `${open.length} finding${open.length === 1 ? '' : 's'} about the code of ${code.service}, which this instance runs too. They are kept with ${code.home}:` }),
+    ...open.sort((a, b) => b.priority - a.priority).map((f) => {
+      const a = el('a', { href: '#' + encodeURIComponent(code.home), textContent: `#${f.id} ${f.title}` });
+      a.addEventListener('click', (e) => { e.preventDefault(); state.pendingFinding = f.id; openInstance(code.home); });
+      return el('p', {}, [a, el('span', { className: 'sub', textContent: ` · ${f.category}` })]);
+    }));
 }
 
 // Messages with other Sentis about this finding (Ask Linked Sentis, matched by its key or a file in common): shown as text, nothing acts on them
@@ -1181,11 +1216,22 @@ function renderFix(f) {
   $('fix-row').hidden = $('fix-fast-row').hidden = Boolean(why);
   $('fix-off-row').hidden = !why;
   $('fix-off').textContent = why ? `No Fix this here: ${why}.` : '';
-  btn.disabled = $('fix-fast-btn').disabled = ['queued', 'running', 'staged', 'committed'].includes(f.fix_status);
-  $('fix-fast-btn').classList.remove('busy', 'done');
-  $('fix-fast-btn').textContent = 'Fix this without tests';
-  btn.textContent = ['skipped', 'failed', 'discarded'].includes(f.fix_status) ? 'Try fixing again' : 'Fix this';
+  const fast = $('fix-fast-btn');
+  btn.disabled = fast.disabled = Boolean(FIX_HELD[f.fix_status]);
+  fast.classList.remove('busy', 'done');
+  const again = ['skipped', 'failed', 'discarded'].includes(f.fix_status);
+  btn.textContent = again ? 'Try fixing again' : 'Fix this';
+  fast.textContent = 'Fix this without tests';
+  // Queued, being fixed or staged: the button that made the fix says so, instead of a Fix this that cannot be pressed
+  if (FIX_HELD[f.fix_status]) (f.fix_tests === 0 ? fast : btn).textContent = FIX_HELD[f.fix_status];
+  btn.title = fast.title = FIX_HELD[f.fix_status] ? `${FIX_STATUS[f.fix_status]}: Fix this has nothing to add` : '';
+  if (!FIX_HELD[f.fix_status]) {
+    btn.title = 'Claude fixes and tests it; Senti stages it in your working tree';
+    fast.title = 'The same without running tests; CI runs them once you push';
+  }
 }
+// What the Fix this button says while the finding's fix is under way or done, when it cannot be pressed
+const FIX_HELD = { queued: '✓ Queued', running: 'Being fixed…', staged: '✓ Fix staged', committed: '✓ Fix committed' };
 
 // Everything Claude did for the finding's latest fix: notes, tool calls and their results, and Senti's own
 // steps. Fetched again while it is being fixed (each refresh), else once.
@@ -1430,8 +1476,10 @@ async function queueFix(btn, tests) {
     // Green "Queued" on the button for a moment, then the finding moves to the Queued tab and the next one shows
     const ahead = state.findings.filter((x) => ['queued', 'running'].includes(x.fix_status) && x.id !== id).length;
     btn.classList.replace('busy', 'done');
-    btn.textContent = '✓ Queued';
-    setStatus(`#${id} queued for fixing${tests ? '' : ' without tests'}${ahead ? `, after ${ahead} more` : ', starting now'}. `
+    btn.textContent = FIX_HELD[queued.fix_status] || '✓ Queued';
+    // Pressed on a fix already queued or under way (the page had not caught up yet): say so, nothing was added
+    if (queued.already) setStatus(`#${id} was already ${FIX_STATUS[queued.fix_status].toLowerCase()}: nothing added to the queue.`);
+    else setStatus(`#${id} queued for fixing${tests ? '' : ' without tests'}${ahead ? `, after ${ahead} more` : ', starting now'}. `
       + 'It is on the Queued tab.');
     renderFixQueue();
     setTimeout(() => { if (state.selected === id) renderUnlessTyping(); }, 1500);
@@ -1725,9 +1773,16 @@ document.addEventListener('focusout', renderIfWaiting);
 
 async function load() {
   try {
-    [state.overview, state.findings] = await Promise.all([api('/api/overview'), api('/api/findings')]);
+    [state.overview, state.findings, state.code] = await Promise.all([api('/api/overview'), api('/api/findings'),
+                                                                     api('/api/code-findings').catch(() => null)]);
+    if (state.pendingFinding) {  // opened from another instance's list of the service's code findings
+      const f = state.findings.find((x) => x.id === state.pendingFinding);
+      if (f) Object.assign(state, { tab: tabOf(f), selected: f.id });
+      state.pendingFinding = null;
+    }
     renderHeader();
     render();
+    renderCodeElsewhere();
     loadLearned();
     if (state.overview.sweep && state.overview.sweep.running) pollSweep();
     // Refresh until the last finding queued for fixing is done
@@ -1862,7 +1917,7 @@ function openInstance(name) {
   document.getElementById('observe-link').href = '/make-observation?instance=' + encodeURIComponent(name);
   document.getElementById('features-link').href = '/features?instance=' + encodeURIComponent(name);
   document.getElementById('resilience-link').href = '/resilience?instance=' + encodeURIComponent(name);
-  Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null });
+  Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null, code: null });
   activityData = null;
   history.replaceState(null, '', '#' + encodeURIComponent(name));
   renderInstances();

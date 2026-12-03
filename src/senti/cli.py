@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import build, fixer, history, images, preferences, resilience, sonar
+from . import build, fixer, held, history, images, preferences, resilience, sonar
 from .packs.obp import signal_channels
 from .analyst import Analyst, decide, start_scheduler, unavailable_reason
 from .collector import Collector
@@ -135,15 +135,20 @@ def cmd_show(args, config: Config, store: Store) -> None:
 
 
 def cmd_findings(args, config: Config, store: Store) -> None:
+    """List or import findings: an instance's, or with --service that service's code findings (kept with its first instance, held.py)."""
     if args.action == "import":
-        with open(args.file) as fh:
-            items = json.load(fh)
-        for item in items if isinstance(items, list) else [items]:
-            finding_id = store.upsert_finding(item)
+        try:
+            items = held.findings_file(args.file, config, args.service)
+        except (held.HeldError, OSError, ValueError) as e:
+            sys.exit(f"Nothing imported: {e}")
+        for item in items:
+            finding_id = store.upsert_finding(item, held.CODE if args.service else None)
             print(f"#{finding_id} {item['key']}")
         store.commit()
     else:
         rows = store.findings() if args.all else store.findings(("open", "suggested", "later"))
+        if args.service:  # only the service's code findings
+            rows = [f for f in rows if f["origin"] == held.CODE]
         for f in rows:
             print(f"#{f['id']} [{f['status']}] {f['priority']:>6} {f['category']:<12} {f['key']}: {f['title']}")
             fb = store.db.execute(
@@ -510,6 +515,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("action", choices=("list", "import"))
     p.add_argument("file", nargs="?", help="JSON file (for import)")
     p.add_argument("--all", action="store_true", help="include accepted, acted on, dismissed and fixed")
+    p.add_argument("--service", help="the service's code findings, kept with its first instance, rather than an instance's")
     p.set_defaults(func=cmd_findings)
 
     p = sub.add_parser("image", help="scan the service's container image for known vulnerabilities now, with Trivy")
@@ -599,12 +605,28 @@ def main(argv: list[str] | None = None) -> None:
     except ConfigError as e:
         sys.exit(str(e))
     if getattr(args, "all_instances", False):
+        # A held run (held.py) may not start Senti or read every instance; the source scanner keeps `source`, for its own service
+        if held.is_held() and not (args.command == "source" and held.only_service()):
+            sys.exit(f"This run may not use senti {args.command}: it is held to one instance or service")
+        chosen = [pick_instance(configs, args.instance)] if args.instance else configs
+        if held.only_service():
+            chosen = [c for c in chosen if c.service == held.only_service()]
         try:
-            args.func(args, [pick_instance(configs, args.instance)] if args.instance else configs)
+            args.func(args, chosen)
         except KeyboardInterrupt:
             pass
         return
-    config = pick_instance(configs, args.instance)
+    try:
+        if args.command == "findings" and args.service:
+            held.check_service(args.service)
+            config = held.code_home(configs, args.service)
+            if config is None:
+                sys.exit(f"No instance of the service {args.service}")
+        else:
+            config = pick_instance(configs, args.instance)
+            held.check_instance(config)
+    except held.HeldError as e:
+        sys.exit(str(e))
     for_instance(threading.current_thread(), config.obp_base_url)
     store = Store(config.db_path)
     try:

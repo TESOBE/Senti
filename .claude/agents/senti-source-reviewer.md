@@ -84,7 +84,8 @@ finding nothing is the usual, good result.
      `uv run senti source done <operation_id> <units> --commit <commit>`. It refuses a big file given
      whole: name the functions read in it. An endpoint you could not finish is not recorded.
 3. Only if you found something you would defend to the developer who owns that code, write it to
-   `work/source-findings-<timestamp>.json`, a JSON list of
+   `source-findings-<timestamp>.json` in your work folder (the prompt names it, `work/code-<service>/`), as
+   `{"service": "<the service>", "origin": "code", "findings": [...]}`, the findings a list of
 
    ```json
    {
@@ -121,8 +122,10 @@ finding nothing is the usual, good result.
 
    `impact` 1–5 (5 = exposes data or breaks important functionality), `confidence` 0–1 (honest: below 0.5
    if you are not sure the path is reachable), `effort` 1–5 (1 = a few lines in one file). Check
-   `uv run senti --instance <name> findings list --all` first and reuse the `key` of a finding about the
-   same problem. Import it into the first instance the endpoint is served on:
-   `uv run senti --instance <name> findings import work/source-findings-<timestamp>.json`.
+   `uv run senti findings list --all --service <service>` first and reuse the `key` of a finding about the
+   same problem. A finding about the code belongs to the service, not to an instance: import it with
+   `uv run senti findings import --service <service> work/code-<service>/source-findings-<timestamp>.json`.
+   Senti keeps it with the service and shows it on each of its instances; it refuses a file from another
+   folder or one that does not name the service.
 4. If you found nothing, reply with exactly `Nothing to see here.` Otherwise reply in two or three lines:
    the endpoints you reviewed and what you found.

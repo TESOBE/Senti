@@ -55,7 +55,7 @@ perfectly good result.
    commit: if so, read the code as deployed with `git -C <source path> show <git_commit>:<path>`
    and say which commit your findings refer to, as "Whilst reading the source code at <commit> I noticed ...",
    the commit short (its first 9 characters, e.g. b6a258c16). Do what the notes add for this kind of code.
-5. Write what you can support with evidence to `work/findings-<timestamp>.json`: a JSON list of
+5. Write what you can support with evidence to `findings-<timestamp>.json` in your work folder (the prompt names it, `work/<instance>/`), as `{"instance": "<this instance>", "service": "<its service>", "findings": [...]}`, the findings a list of
 
    ```json
    {
@@ -98,6 +98,6 @@ perfectly good result.
      send bad IBANs"), do not raise a finding of that kind again unless it has clearly changed. Do not
      change `impact` or `confidence` to match what they act on: score each finding on its merits.
      Senti puts the kinds of finding they act on first by itself.
-6. `uv run senti findings import work/findings-<timestamp>.json`, then `uv run senti digest`.
+6. `uv run senti findings import work/<instance>/findings-<timestamp>.json`, then `uv run senti digest`. Import only the file you wrote in this run: Senti refuses a file from another folder, or one that names another instance or service. Every `uv run senti` command works on this instance only; never pass `--instance` for another.
    If the digest refuses because not enough hours were watched, report that and stop.
 7. Reply with the digest's path and a two-line summary. Do not repeat the digest.

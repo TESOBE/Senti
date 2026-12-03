@@ -20,6 +20,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import held
 from .config import Config
 from .context import service_context
 from .home import home
@@ -140,13 +141,18 @@ def claim_run(store: Store, trigger: str) -> int | None:
 
 def command(config: Config) -> list[str]:
     source = str(Path(config.obp_api_source).resolve())
-    tools = ["Read", "Grep", "Glob", "Edit(work/**)", "Bash(uv run senti *)"]
+    folder = held.instance_folder(config.name)  # this run's own: it writes and imports only there (held.py)
+    tools = ["Read", "Grep", "Glob", f"Edit(work/{config.name}/**)", "Bash(uv run senti *)"]
     tools += [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     prompt = (
         f"Run the Senti analysis of the instance `{config.name}`; every `uv run senti` command already reads its data. "
         f"Its source is at {source}; use that path literally (e.g. git -C {source} log ...), and never cd: read files "
         "by their full path with Read, Grep and Glob, so every command runs in Senti's folder. At least "
-        f"{config.analyse_min_watch_hours:g}h of coverage is enough to go ahead.\n\n{service_context(config)}"
+        f"{config.analyse_min_watch_hours:g}h of coverage is enough to go ahead.\n\n"
+        f"Your work folder is {folder}: write your findings file there, as "
+        f'{{"instance": "{config.name}", "service": "{config.service}", "findings": [...]}}. '
+        "Senti imports only a file from that folder that names this instance and service, and your `uv run senti` "
+        f"commands work on {config.name} only.\n\n{service_context(config)}"
     )
     return [
         config.claude_command, "-p", prompt, "--agent", AGENT,
@@ -337,7 +343,7 @@ class Analyst:
         status, error, cost, result = "failed", None, None, None
         try:
             error, cost, result, _ = run_claude(
-                command(self.config), {"SENTINEL_INSTANCE": self.config.name}, self.config.analyse_timeout_minutes,
+                command(self.config), held.instance_env(self.config), self.config.analyse_timeout_minutes,
                 add_step, self._stop, self._set_process)
             status = "failed" if error else "done"
         finally:

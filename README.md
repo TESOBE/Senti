@@ -265,10 +265,14 @@ but only when it is worth the tokens:
   response from a person; or the last run is a day old. Otherwise the check says "Nothing new" and waits.
 
 Each run is capped at `SENTINEL_ANALYSE_BUDGET_USD` (10) and `SENTINEL_ANALYSE_TIMEOUT_MINUTES` (30), and
-only one runs at a time, even with `collect` and `ui` in separate processes. It may only run
-`uv run senti ...`, read-only git in the service's checkout, read files and write under `work/`; your MCP
+only one runs at a time per instance, even with `collect` and `ui` in separate processes. It may only run
+`uv run senti ...`, read-only git in the service's checkout, read files and write in its own work folder; your MCP
 servers are not loaded. The web page shows its steps as it works: tool calls and its notes, never what
 the tools returned.
+
+Each AI run is held to what it is about (`held.py`), so that a finding can only land where it belongs. The analyst of an instance runs with `SENTINEL_ONLY_INSTANCE`: its `senti` commands work on that instance only, it writes in `work/<instance>/` only, and `senti findings import` takes a file only from there and only when the file names that instance and its service (`{"instance": ..., "service": ..., "findings": [...]}`). The source scanner runs with `SENTINEL_ONLY_SERVICE` and writes in `work/code-<service>/`. A held run may not start Senti or read every instance.
+
+A finding about a service's code, rather than about what one instance did, belongs to the service: there is one checkout per service, and every instance of it runs that code at one commit or another. The source scanner imports it with `senti findings import --service <service>` (a file saying `{"service": ..., "origin": "code"}`), and Senti keeps it with the service's first instance in `senti.toml`, marked as a code finding. Senti chooses that instance, never the run. The finding says which instances run a commit that has its fix, and every other instance of the service lists the service's open code findings, each a link to it. Findings from logs and Telemetry stay with the instance they came from.
 
 If OBP-API is not up yet, the collector keeps trying and records the failed polls, so start OBP-API
 and OBP-OIDC first if you want clean coverage figures.

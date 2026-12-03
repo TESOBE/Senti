@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import focus
+from . import focus, held
 from .analyst import GIT_READ_COMMANDS, run_claude, unavailable_reason
 from .context import CRYPTOGRAPHY, focus_text
 from .config import Config
@@ -50,10 +50,16 @@ CREATE TABLE IF NOT EXISTS scans (
 
 def command(config: Config) -> list[str]:
     source = str(Path(config.obp_api_source).resolve())
-    tools = ["Read", "Grep", "Glob", "Edit(work/**)", "Bash(uv run senti *)"]
+    folder = held.code_folder(config.service)  # this run's own: it writes and imports only there (held.py)
+    tools = ["Read", "Grep", "Glob", f"Edit(work/code-{config.service}/**)", "Bash(uv run senti *)"]
     tools += [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     prompt = (f"Review the next {config.scan_endpoints} endpoints of the OBP-API source review. The OBP-API "
-              f"source is at {source}; use that path literally (e.g. git -C {source} show ...).\n\n{CRYPTOGRAPHY}")
+              f"source is at {source}; use that path literally (e.g. git -C {source} show ...). What you find is "
+              f"about the code of the service {config.service}, so it belongs to the service, not to an instance. "
+              f"Your work folder is {folder}: write your findings file there, as "
+              f'{{"service": "{config.service}", "origin": "code", "findings": [...]}}, and list and import with '
+              f"--service {config.service}. Senti keeps the findings with the service and shows them on each of its "
+              f"instances.\n\n{CRYPTOGRAPHY}")
     if wanted := focus.get([config], config.service):
         prompt += "\n\n" + focus_text(config.service, wanted)
     return [
@@ -152,7 +158,8 @@ class Scanner:
                         reviews.db.commit()
 
                 logger.info("Source scan #%s started", scan_id)
-                error, cost, result, model = run_claude(command(self.config), {}, self.config.analyse_timeout_minutes,
+                error, cost, result, model = run_claude(command(self.config), held.service_env(self.config.service),
+                                                        self.config.analyse_timeout_minutes,
                                                  on_step, self._cancel, self._set_process)
                 if error and self._cancel.is_set():
                     error = "Stopped from the page"

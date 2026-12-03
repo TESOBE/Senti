@@ -346,7 +346,8 @@ class Store:
                  "introduced_commit": "TEXT", "introduced_when": "TEXT", "introduced_who": "TEXT",
                  "introduced_where": "TEXT", "bug_class": "TEXT",
                  "needs_id": "INTEGER", "fix_tests": "INTEGER", "in_focus": "INTEGER",
-                 "reply": "TEXT", "reply_to": "TEXT", "reply_status": "TEXT", "replied_at": "INTEGER"}  # after the first databases were made
+                 "reply": "TEXT", "reply_to": "TEXT", "reply_status": "TEXT", "replied_at": "INTEGER",
+                 "origin": "TEXT"}  # after the first databases were made
         for column, kind in added.items():
             if column not in have:
                 self.db.execute(f"ALTER TABLE findings ADD COLUMN {column} {kind}")
@@ -445,8 +446,8 @@ class Store:
 
     # --- findings, suggestions, feedback --------------------------------------------
 
-    def upsert_finding(self, f: dict) -> int:
-        """Insert or update a finding by its key. Dismissed and fixed findings keep their status."""
+    def upsert_finding(self, f: dict, origin: str | None = None) -> int:
+        """Insert or update a finding by its key. Dismissed and fixed findings keep their status. `origin` is "code" for a finding about the service's code (held.py), kept once set."""
         trend = f["trend"]
         if trend not in TREND_WEIGHTS:
             raise ValueError(f"trend must be one of {sorted(TREND_WEIGHTS)}, not {trend!r}")
@@ -470,15 +471,15 @@ class Store:
             self.db.execute(
                 """UPDATE findings SET updated_at = ?, title = ?, summary = ?, category = ?, signature_ids = ?, evidence = ?,
                    hypothesis = ?, files = ?, suggested_fix = ?, impact = ?, confidence = ?, effort = ?, trend = ?,
-                   needs_id = ?, in_focus = ?, priority = ? WHERE id = ?""",
-                (ts, *fields, existing["id"]),
+                   needs_id = ?, in_focus = ?, priority = ?, origin = COALESCE(?, origin) WHERE id = ?""",
+                (ts, *fields, origin, existing["id"]),
             )
             return existing["id"]
         cur = self.db.execute(
             """INSERT INTO findings (key, created_at, updated_at, title, summary, category, signature_ids, evidence,
-               hypothesis, files, suggested_fix, impact, confidence, effort, trend, needs_id, in_focus, priority)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (f["key"], ts, ts, *fields),
+               hypothesis, files, suggested_fix, impact, confidence, effort, trend, needs_id, in_focus, priority, origin)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (f["key"], ts, ts, *fields, origin),
         )
         return cur.lastrowid
 
