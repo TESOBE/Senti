@@ -333,6 +333,14 @@ def test_the_claude_command_may_only_edit_the_worktree_source(config, cfg, trees
     assert fixer.unavailable_reason(cfg) is None
 
 
+def test_a_checkout_git_refuses_is_unavailable_with_the_reason(config, tmp_path):
+    # A .git folder that git will not work in (as when it refuses a checkout owned by another user): the page
+    # says why, instead of the queue failing on its first git command.
+    (tmp_path / "broken" / ".git").mkdir(parents=True)
+    reason = fixer.unavailable_reason(replace(config, obp_api_source=str(tmp_path / "broken")))
+    assert reason is not None and "git" in reason
+
+
 def test_a_commit_message_is_one_short_line_without_a_number():
     title = {"title": "PUT /obp/v3.1.0/banks/BANK_ID/customers/CUSTOMER_ID/addresses/ID overwrites any address"}
     assert fixer.commit_message("Fixed: x.\nCommit: Fix: #61 balances  need a view.", title) == "Fix: 61 balances need a view"

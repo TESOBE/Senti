@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import focus
 from .analyst import GIT_READ_COMMANDS, run_claude, unavailable_reason
-from .context import focus_text
+from .context import CRYPTOGRAPHY, focus_text
 from .config import Config
 from .home import home
 from .source import Reviews, open_reviews
@@ -53,7 +53,7 @@ def command(config: Config) -> list[str]:
     tools = ["Read", "Grep", "Glob", "Edit(work/**)", "Bash(uv run senti *)"]
     tools += [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     prompt = (f"Review the next {config.scan_endpoints} endpoints of the OBP-API source review. The OBP-API "
-              f"source is at {source}; use that path literally (e.g. git -C {source} show ...).")
+              f"source is at {source}; use that path literally (e.g. git -C {source} show ...).\n\n{CRYPTOGRAPHY}")
     if wanted := focus.get([config], config.service):
         prompt += "\n\n" + focus_text(config.service, wanted)
     return [

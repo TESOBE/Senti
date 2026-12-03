@@ -44,3 +44,17 @@ def test_the_summary_names_the_service_and_leaves_out_metrics_it_does_not_have(c
     assert "The service `portal` (sveltekit), in the local environment. Its source offers no metrics" in app
     assert "## Calls and response times" not in app and "copied from portal's logs" in app
     assert "their responses on every sveltekit instance" in app
+
+
+def test_every_service_is_told_about_cryptography(config):
+    for text in (service_context(config), service_context(portal(config))):
+        assert "About cryptography, in any service:" in text and "X25519MLKEM768" in text
+
+
+def test_the_source_scanner_and_the_fixer_are_told_about_cryptography(config, tmp_path):
+    from senti import fixer, scanner
+    from senti.packs.obp.toolchain import TOOLCHAIN
+    assert "X25519MLKEM768" in scanner.command(replace(config, obp_api_source=str(tmp_path)))[2]
+    fix = fixer.prompt({"title": "t", "evidence": "e", "hypothesis": "h", "files": "[]", "suggested_fix": "f"}, "/w",
+                       TOOLCHAIN)
+    assert "When the change touches cryptography: About cryptography, in any service:" in fix

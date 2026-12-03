@@ -1,13 +1,16 @@
 """What every AI run is told about the service it works on: its name, kind, instance, environment and where its
 source is, then what Senti knows about that kind of code (the kind's notes) and about this service (its notes in
-senti.toml, or a pack's: every OBP app's), and last what the person wants Senti to focus on (focus.py). Generic agents
+senti.toml, or a pack's: every OBP app's), what holds for cryptography in any service, and last what the person wants Senti to focus on (focus.py). Generic agents
 and prompts say "the service"; this says which."""
 
 from pathlib import Path
 
 from . import focus
 from .config import Config
-from .kinds import kind_of
+from .kinds import kind_of, notes
+
+# What every run is told about cryptography, whatever the service: what quantum computers break, and what to do.
+CRYPTOGRAPHY = "About cryptography, in any service:\n" + notes(Path(__file__).parent / "notes" / "cryptography.md")
 
 
 def service_context(config: Config) -> str:
@@ -20,6 +23,7 @@ def service_context(config: Config) -> str:
         parts.append(f"About {kind.name} code:\n{kind.notes}")
     if config.service_notes:
         parts.append(f"About {config.service}:\n{config.service_notes}")
+    parts.append(CRYPTOGRAPHY)
     if wanted := focus.get([config], config.service):
         parts.append(focus_text(config.service, wanted))
     return "\n\n".join(parts)

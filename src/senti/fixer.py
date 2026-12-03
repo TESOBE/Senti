@@ -30,6 +30,7 @@ from .analyst import run_claude
 from .config import Config
 from .home import in_home
 from .kinds import Toolchain, kind_of
+from .context import CRYPTOGRAPHY
 from .store import Store, now
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,10 @@ def unavailable_reason(config: Config) -> str | None:
         return f"Fix this is not set up for {config.kind} services yet"
     if not config.obp_api_source or not (Path(config.obp_api_source) / ".git").exists():
         return f"No git checkout of {config.service} is set up for the fixes to be staged in (its source in senti.toml)"
-    return None
+    # A checkout git refuses to work in (most often one owned by another user and not trusted with safe.directory)
+    # would make every git command fail; say why, with what to do, instead.
+    from .commits import git_problem  # commits imports this module
+    return git_problem(config.obp_api_source)
 
 
 def make_worktree(config: Config) -> None:
@@ -200,6 +204,7 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
         "comment you wrote elsewhere. Use the comment style of the file. Say what the code does now, never that "
         "something was wrong before.\n"
         + (f"3. In this code:\n{rules}\n" if rules else "3. Nothing more for this kind of code.\n")
+        + f"   When the change touches cryptography: {CRYPTOGRAPHY}\n"
         + f"4. Compile: {compile_command}\n"
         "5. Add a test for each new check (the request it refuses, and the code and error message it returns), "
         "next to the tests of that code, "
