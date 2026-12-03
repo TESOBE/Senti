@@ -78,7 +78,7 @@ select { font: inherit; padding: 4px 8px; background: var(--surface); color: var
 </header>
 <main>
 <h1>Resilience</h1>
-<p class="lead">How well the code resists careless changes, at each commit. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
+<p class="lead">How well the code resists careless changes, at each commit, scored from 0 to 100. Higher is better: a high score means a careless change is likely to be caught before it does harm. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
 <div id="now"><p>Loading…</p></div>
 <h2>Trend</h2>
 <div id="trend"></div>
@@ -87,7 +87,7 @@ select { font: inherit; padding: 4px 8px; background: var(--surface); color: var
 <p><button type="button" id="probe">Probe now</button> <span id="probe-said" class="meta"></span></p>
 <div id="probes"></div>
 <h2>How it is worked out</h2>
-<p>Each input is scored from 0 to 100, and the score is their weighted mean, of those that could be measured:</p>
+<p>Each input is scored from 0 to 100, where 100 is best, and the score is their weighted mean, of those that could be measured:</p>
 <ul id="how"></ul>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
@@ -151,7 +151,7 @@ async function load() {
   instance = instance || v.instance;
   const latest = v.latest;
   document.getElementById('now').replaceChildren(...(latest ? [
-    el('div', { className: 'score' }, [el('span', { className: 'n', textContent: latest.score ?? '—' }), el('span', { className: 'of', textContent: 'out of 100' })]),
+    el('div', { className: 'score' }, [el('span', { className: 'n', textContent: latest.score ?? '—' }), el('span', { className: 'of', textContent: 'out of 100 (higher is better)' })]),
     el('p', { className: 'meta', textContent: `${v.service} at ${latest.git_commit.slice(0, 12)}, measured ${fmtDate(latest.ts)}` }),
     ...latest.parts.map(partCard),
   ] : [el('p', { textContent: 'Not measured yet: Senti measures it soon after it starts, then every hour.' })]));
