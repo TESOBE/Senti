@@ -224,7 +224,7 @@ def test_senti_toml_names_sources_servers_and_selectors(config, tmp_path, monkey
 @pytest.mark.parametrize("change, error", [
     (lambda t: t.replace('loki = \'{app="shop"}\'\n', ""), "its service reads loki"),
     (lambda t: t.replace('[loki]\nurl = "http://loki:3100"\n', ""), r"\[loki\] url is missing"),
-    (lambda t: t.replace('sources = ["prometheus", "loki"]', ""), "a sveltekit service is read from Prometheus or Loki"),
+    (lambda t: t.replace('sources = ["prometheus", "loki"]', ""), "a sveltekit service is read from Prometheus, Loki or its /monitoring endpoints"),
     (lambda t: t.replace('sources = ["prometheus", "loki"]', 'sources = ["obp-app"]'), "found in their OBP-API"),
 ])
 def test_mistakes_with_sources_are_explained(change, error):

@@ -65,7 +65,7 @@ def test_written_setup_reads_back_the_same():
     (lambda t: t.replace('credentials = "LOCAL_OIDC"', 'credentials = "local"'), "must be the prefix"),
     (lambda t: t.replace('id = "local"', 'id = "obp-api-production"'), "same name: obp-api-production"),
     (lambda t: t.replace('service = "obp-api"\nenvironment = "local"', 'service = "portal"\nenvironment = "local"'),
-     "a sveltekit service is read from Prometheus or Loki"),
+     "a sveltekit service is read from Prometheus, Loki or its /monitoring endpoints"),
     (lambda t: t + "\n[grafana]\nurl = 'x'\n", "Unknown section grafana"),
 ])
 def test_mistakes_in_the_setup_are_explained(change, error):

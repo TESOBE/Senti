@@ -87,6 +87,20 @@ discover = true
 # id = "senti-local"
 # service = "senti"
 # environment = "local"
+#
+# A service on this machine serving its own /monitoring log cache and Telemetry with no sign-in, such as OBP-Bank-Node (monitoring.bind in its config). The url must be on localhost.
+# [[service]]
+# name = "obp-bank-node"
+# kind = "rust-tracing"
+# repository = "https://github.com/tesobe/OBP-Bank-Node"
+# source = "/path/to/OBP-Bank-Node"
+# sources = ["monitoring"]
+#
+# [[instance]]
+# id = "bank-node-local"
+# service = "obp-bank-node"
+# environment = "local"
+# url = "http://127.0.0.1:18088"
 # #
 # Optional: telling the Sentis of the people you work with what this one is fixing and building, through the Signal channels of an OBP-API you all reach (README: Other Sentis via Signal Channels). Run senti signal register once, then give your user ID to your peers.
 # [signal]

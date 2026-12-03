@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .home import in_home
 from .kinds import KINDS
+from .sources.monitoring import on_this_machine
 
 SETUP_FILE = "senti.toml"
 LOKI_LEVELS_FROM = ("text", "detected_level")
@@ -211,12 +212,15 @@ def parse(data: dict, path: str = "") -> Setup:
         service = by_name[i.service]
         if not i.url and not reads_only_senti(service):
             raise SetupError(f"instance {i.id}: url is missing")
+        if "monitoring" in service.sources and not on_this_machine(i.url):
+            raise SetupError(f"instance {i.id}: its service reads monitoring, which has no sign-in, so its url must be on "
+                             f"this machine (localhost or 127.0.0.1), not {i.url}")
         if "obp-app" in service.sources:
             raise SetupError(f"instance {i.id}: OBP apps are found in their OBP-API instance's app directory "
                              "(discover = true), not listed")
         if service.kind != OBP_API and (not service.sources or "obp" in service.sources):
-            raise SetupError(f"instance {i.id}: a {service.kind} service is read from Prometheus or Loki: give "
-                             f"service {service.name} sources, e.g. [\"prometheus\", \"loki\"] (or [\"senti\"] for Senti itself)")
+            raise SetupError(f"instance {i.id}: a {service.kind} service is read from Prometheus, Loki or its /monitoring endpoints: give "
+                             f"service {service.name} sources, e.g. [\"prometheus\", \"loki\"] or [\"monitoring\"] (or [\"senti\"] for Senti itself)")
         for section in ("prometheus", "loki"):
             if section in service.sources and not getattr(i, section):
                 raise SetupError(f"instance {i.id}: its service reads {section}: say which of its data is this "
