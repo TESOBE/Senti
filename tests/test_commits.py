@@ -370,3 +370,27 @@ def test_the_prompt_shows_hints_below_the_rules(repo):
 def test_no_hints_folder_adds_nothing_to_the_prompt(repo):
     assert commits.hints(str(repo)) == []
     assert "Hints from the sessions" not in commits.prompt(str(repo), commits.changes(str(repo)))
+
+
+def test_discuss_with_agent_sends_all_of_the_groups_changes_and_checks_the_proposal(checkout, monkeypatch):
+    commits.save_groups(checkout.source, [
+        {"id": "g1", "subject": "Count to two", "body": "", "files": ["app.py", "old.py"]},
+        {"id": "g2", "subject": "Add a token", "body": "", "files": ["token.py", "test_token.py"]}])
+    asked = []
+    answer = {"answer": "It prints two now.", "proposal": {"subject": "  Print  two ", "body": "Because.", "files": ["app.py", "token.py", "nowhere.py"]}}
+    monkeypatch.setattr(commits, "ask", lambda config, text, budget, timeout_minutes: (asked.append(text), (None, json.dumps(answer)))[1])
+    said = commits.discuss(checkout, "g1", "Put token.py in here and shorten the subject")
+    # Every file of the group goes to Claude, the other groups are only named, and a file not changed is never proposed
+    assert "+print('two')" in asked[0] and "=== old.py (deleted)" in asked[0] and "=== token.py" not in asked[0]
+    assert "Group 2: Add a token: token.py, test_token.py" in asked[0] and "Put token.py in here" in asked[0]
+    assert said == {"id": "g1", "answer": "It prints two now.", "proposal": {"subject": "Print two", "body": "Because.", "files": ["app.py", "token.py"]}}
+    # What was said before goes with the next message; a plain answer, not JSON, is taken as it is, with no proposal
+    monkeypatch.setattr(commits, "ask", lambda config, text, budget, timeout_minutes: (asked.append(text), (None, "Just words."))[1])
+    earlier = [{"question": "Why two?", "answer": "The tests count to two."}]
+    assert commits.discuss(checkout, "g1", "Fine", earlier)["proposal"] is None
+    assert "Why two?" in asked[1] and "The tests count to two." in asked[1]
+    with pytest.raises(ValueError, match="Write your question"):
+        commits.discuss(checkout, "g1", " ")
+    with pytest.raises(ValueError, match="not on the page"):
+        commits.discuss(checkout, "g9", "Hello")
+    assert len(asked) == 2

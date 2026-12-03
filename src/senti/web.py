@@ -53,7 +53,7 @@ FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
 FIX_RATED_PATH = "/api/fix-queue/fix-all-rated"
 QUEUE_PAUSE_PATH = re.compile(r"^/api/fix-queue/(pause|resume)$")  # so the person can commit without a fix starting
 CLAUDE_CHECK_PATH = "/api/claude-check"
-COMMITS_POST_PATH = re.compile(r"^/api/commits/(suggest|groups|stage|commit|fetch|pull|pull-rebase|push|explain)$")
+COMMITS_POST_PATH = re.compile(r"^/api/commits/(suggest|groups|stage|commit|fetch|pull|pull-rebase|push|explain|discuss)$")
 COMMITS_BODY_BYTES = 200_000  # the groups of a large change: every path and message
 MAX_BODY_BYTES = 10_000
 NOTICED_PATH = "/api/noticed"
@@ -810,6 +810,10 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     if reason := unavailable_reason(checkout.config, scheduled=False):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     return self._json(HTTPStatus.OK, commits.explain(checkout, body.get("path"), body.get("question"), body.get("earlier", [])))
+                if action == "discuss":  # Discuss with agent: one group's changes, and what the person writes about them
+                    if reason := unavailable_reason(checkout.config, scheduled=False):
+                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
+                    return self._json(HTTPStatus.OK, commits.discuss(checkout, body.get("id"), body.get("message"), body.get("earlier", [])))
                 if action == "groups":
                     return self._json(HTTPStatus.OK, {"groups": commits.save_groups(checkout.source, body.get("groups"))})
                 if action in commits.SYNC_ACTIONS:

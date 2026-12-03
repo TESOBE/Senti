@@ -94,6 +94,16 @@ body.with-diff #layout { display: grid; grid-template-columns: minmax(0, 1fr) mi
 #diff .explain textarea { width: 100%; font: 14px var(--sans); color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; resize: vertical; min-height: 0; height: 4em; }
 #diff .explain .ask-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 #diff .explain .ask-row .note { padding: 0; }
+/* Discuss with agent: a conversation about one group's changes, under its buttons */
+.discuss { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 14px; }
+.discuss p { margin: 0 0 8px; white-space: pre-wrap; }
+.discuss .question { font-weight: 600; margin-top: 12px; }
+.discuss .waiting { color: var(--muted); }
+.discuss textarea { width: 100%; font: 14px var(--sans); color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; resize: vertical; height: 4em; }
+.discuss .proposal { border: 1px solid var(--accent); border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; }
+.discuss .proposal ul { margin: 4px 0; padding-left: 20px; font: 13px var(--mono); }
+.discuss .proposal .added { color: #1A7F37; }
+.discuss .proposal .removed { color: #B3261E; }
 button.file { border: 0; background: none; padding: 0; min-height: 0; font: 13px var(--mono); color: var(--accent);
   text-decoration: underline; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 a.open { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; text-decoration: none; white-space: nowrap; }
@@ -127,6 +137,7 @@ const api = (action) => `/api/commits/${action}?service=${encodeURIComponent(ser
 let data = null;        // the state, as Senti last sent it
 let saveTimer = null;   // a pending save of the person's edits
 let polling = null;
+const discussions = {};  // Discuss with agent, by group id: its box on the page, kept when the groups are drawn again
 let shownPath = new URLSearchParams(location.search).get('path');   // the file whose changes are in the panel: at first, the one a link named (a fix's file)
 
 // The editor link set in SENTINEL_EDITOR_URL ({path} is the full path), named by its scheme. The browser opens it, so the editor opens on the person's screen whoever Senti runs as.
@@ -345,6 +356,20 @@ function groupCard(g, number) {
   const commitButton = el('button', { type: 'button', className: 'primary', textContent: 'Commit', disabled: !g.staged,
     title: g.staged ? '' : 'Stage these files first' });
   const removeButton = el('button', { type: 'button', textContent: 'Remove group' });
+  const discussButton = el('button', { type: 'button', textContent: 'Discuss with agent', disabled: !g.files.length,
+    title: 'Ask Claude about all the changes in this group, or ask for something different: another commit message, or other files in the group' });
+  discussButton.dataset.testid = 'discuss-group';
+  discussButton.setAttribute('aria-expanded', String(Boolean(discussions[g.id] && !discussions[g.id].hidden)));
+  discussButton.addEventListener('click', () => {
+    let box = discussions[g.id];
+    if (!box) {  // the first press: the box goes under the buttons, and stays with the group when the page is drawn again
+      box = discussions[g.id] = Object.assign(discussBox(g), { hidden: true });
+      discussButton.parentElement.after(box);
+    }
+    box.hidden = !box.hidden;
+    discussButton.setAttribute('aria-expanded', String(!box.hidden));
+    if (!box.hidden) box.querySelector('textarea').focus();
+  });
   stageButton.addEventListener('click', () => act(`Staging group ${number}…`, async () => {
     await saveNow();
     const r = await post(api('stage'), { files: g.files });
@@ -363,8 +388,75 @@ function groupCard(g, number) {
     el('label', { className: 'field', textContent: g.files.length ? `Files (${g.files.length})` : 'No files left in this group' }),
     el('ul', { className: 'files' }, g.files.map((f) => el('li', {}, [
       fileButton(f), ...(files[f] ? fileTags(files[f]) : []), openLink(f, 'Open'), moveSelect(f, g.id)]))),
-    el('div', { className: 'row' }, [stageButton, commitButton, removeButton]),
+    el('div', { className: 'row' }, [stageButton, commitButton, removeButton, discussButton]),
+    ...(discussions[g.id] ? [discussions[g.id]] : []),
   ]);
+}
+
+// Discuss with agent: Claude reads all of the group's changes and answers what you write: a question, or a request
+// to do something different. A new commit message or other files come back as a proposal, used only when you press
+// Use this. Claude does not change the code; asked to, it says what to change and where.
+function discussBox(g) {
+  const earlier = [];
+  const said = el('div', {});
+  const message = el('textarea', { rows: 2, placeholder: 'Ask about these changes, or ask for something different, such as a shorter message or another file in this group',
+                                    'aria-label': 'Your question or request' });
+  message.dataset.testid = 'discuss-message';
+  const send = el('button', { type: 'button', textContent: 'Send' });
+  send.dataset.testid = 'discuss-send';
+  const status = el('span', { className: 'said' });
+  const box = el('div', { className: 'discuss' }, [
+    el('p', { className: 'said', textContent: `Claude reads every changed file in this group, with the other groups for context. It does not change the code.` }),
+    said, message, el('div', { className: 'row' }, [send, status])]);
+  const ask = async () => {
+    const text = message.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    status.textContent = 'Claude is reading the changes. This usually takes under a minute.';
+    try {
+      await saveNow();  // Claude sees the group as it is on the page
+      const answer = await post(api('discuss'), { id: g.id, message: text, earlier: earlier.slice(-EARLIER_MAX) });
+      earlier.push({ question: text, answer: answer.answer });
+      said.append(el('p', { className: 'question', textContent: text }), el('p', { textContent: answer.answer }),
+                  ...(answer.proposal ? [proposalBox(g, answer.proposal)] : []));
+      message.value = '';
+      status.textContent = '';
+    } catch (e) {
+      status.textContent = `Could not answer: ${e.message}`;
+    } finally {
+      send.disabled = false;
+    }
+  };
+  send.addEventListener('click', ask);
+  // Enter sends; Shift and Enter starts a new line
+  message.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } });
+  return box;
+}
+
+// Claude's proposed group: what would change, and Use this to put it in the group (your edits are kept until then)
+function proposalBox(g, proposal) {
+  const added = proposal.files.filter((f) => !g.files.includes(f));
+  const removed = g.files.filter((f) => !proposal.files.includes(f));
+  const use = el('button', { type: 'button', className: 'primary', textContent: 'Use this' });
+  use.dataset.testid = 'discuss-use';
+  const list = (files, className, sign) => files.map((f) => el('li', { className, textContent: `${sign} ${f}` }));
+  const box = el('div', { className: 'proposal' }, [
+    el('p', {}, [el('b', { textContent: 'Proposed subject: ' }), proposal.subject || '(none)']),
+    ...(proposal.body ? [el('p', {}, [el('b', { textContent: 'Proposed body:' }), el('br'), proposal.body])] : []),
+    ...(added.length || removed.length ? [el('b', { textContent: 'Files:' }), el('ul', {}, [
+      ...list(added, 'added', '+ into this group:'), ...list(removed, 'removed', '− out of this group:')])] : []),
+    el('div', { className: 'row' }, [use]),
+  ]);
+  use.addEventListener('click', () => {
+    // A file added leaves the group it was in; a file taken out goes to the files in no group
+    for (const other of data.groups) if (other !== g) other.files = other.files.filter((f) => !added.includes(f));
+    Object.assign(g, { subject: proposal.subject, body: proposal.body, files: [...proposal.files] });
+    use.disabled = true;
+    use.textContent = '✓ Used';
+    regroup(); render(); saveSoon();
+    say(`Group ${data.groups.indexOf(g) + 1} now has Claude's proposal.${g.staged ? ' Press Stage again before you commit.' : ''}`);
+  });
+  return box;
 }
 
 // Fetch, Pull, Pull (rebase) and Push: where the branch pulls from and pushes to, and how far apart they are
@@ -411,11 +503,14 @@ function render() {
     (h.branch ? ` · on ${h.branch}` : '') + (h.sha ? ` at ${h.sha} (${h.subject})` : ' · no commits yet');
   if (data.error) return $('content').replaceChildren(el('p', { textContent: data.error }));
   const files = byPath();
+  // A discussion goes with its group: a group committed or removed takes it away, so a new group with the same id starts afresh
+  for (const groupId of Object.keys(discussions)) if (!data.groups.some((g) => g.id === groupId)) delete discussions[groupId];
   const suggestButton = el('button', { type: 'button', className: data.groups.length ? '' : 'primary',
     textContent: data.suggesting ? 'Grouping…' : data.groups.length ? 'Group the changes again' : 'Group the changes',
     disabled: data.suggesting || !data.changes.length });
   suggestButton.addEventListener('click', () => {
     if (data.groups.length && !confirm('Group the changes again? The groups and your edits of them are replaced.')) return;
+    for (const groupId of Object.keys(discussions)) delete discussions[groupId];  // new groups: the old discussions were about others
     act('Asking Claude to group the changes…', async () => { await post(api('suggest'), {}); return ''; });
   });
   const intro = !data.changes.length ? 'Nothing to commit: the checkout has no changes.'
