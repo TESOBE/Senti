@@ -304,6 +304,7 @@ def findings(store: Store, config: Config) -> list[dict]:
                               "WHERE finding_id IS NOT NULL ORDER BY id"):
         noticed.setdefault(n["finding_id"], []).append({k: n[k] for k in ("id", "ts", "text", "attachment_name")})
     claimed = signal_channels.claims()  # what other Sentis are working on: a warning on the finding, nothing more
+    asked = signal_channels.asks()  # messages with other Sentis about a finding (Ask Linked Sentis), shown on it
     result = []
     for f in store.findings():
         item = dict(f)
@@ -340,6 +341,7 @@ def findings(store: Store, config: Config) -> list[dict]:
             if (info := commit_info(config.obp_api_source, sha))
         }
         item["peer_claim"] = signal_channels.claim_on(item, config.service, claimed) if claimed else None
+        item["peer_asks"] = signal_channels.asks_on(item, config.service, asked) if asked else []
         result.append(item)
     return result
 
@@ -556,7 +558,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 if body is None:
                     return
                 try:
-                    return self._json(HTTPStatus.OK, signal_channels.send_note(str(body.get("user_id", "")), str(body.get("text", ""))))
+                    return self._json(HTTPStatus.OK, signal_channels.send_note(str(body.get("user_id", "")), str(body.get("text", "")),
+                                                                               about=body.get("about")))
                 except (signal_channels.SignalError, httpx.HTTPError) as e:
                     return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
             if path == "/api/signal/check":  # read and send now, rather than at the next round

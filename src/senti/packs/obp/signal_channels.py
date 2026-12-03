@@ -148,7 +148,8 @@ CREATE TABLE IF NOT EXISTS notes (
     direction   TEXT NOT NULL,             -- in or out
     sequence    INTEGER,                   -- the channel's sequence of a message received
     at          INTEGER NOT NULL,
-    text        TEXT NOT NULL
+    text        TEXT NOT NULL,
+    about       TEXT                       -- JSON: the finding it asks about (service, key, files), when it says
 );
 CREATE INDEX IF NOT EXISTS notes_peer ON notes(peer, id);
 """
@@ -160,6 +161,8 @@ class Kept:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        if "about" not in {row[1] for row in self.db.execute("PRAGMA table_info(notes)")}:  # kept before messages said
+            self.db.execute("ALTER TABLE notes ADD COLUMN about TEXT")
 
     def get(self, key: str, default=None):
         row = self.db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
@@ -284,11 +287,22 @@ def clean_note(received) -> str | None:
     return text or None
 
 
-def keep_note(kept: Kept, peer: str, direction: str, text: str, sequence: int | None = None) -> dict:
+def clean_about(received) -> dict | None:
+    """The finding a message asks about (Ask Linked Sentis): its service, key and files, bounded, or None if it names none. Data from elsewhere: only matched against findings, never acted on."""
+    if not isinstance(received, dict) or not isinstance(received.get("service"), str) or not received["service"].strip():
+        return None
+    key = _text(received.get("key")) if isinstance(received.get("key"), str) else ""
+    files = _files(json.dumps(received["files"])) if isinstance(received.get("files"), list) else []
+    if not key and not files:
+        return None
+    return {"service": _text(received["service"]), "key": key, "files": files}
+
+
+def keep_note(kept: Kept, peer: str, direction: str, text: str, sequence: int | None = None, about: dict | None = None) -> dict:
     """Keep one message with a peer, and only the latest KEPT_NOTES_PER_PEER of them."""
     at = now()
-    kept.db.execute("INSERT INTO notes (peer, direction, sequence, at, text) VALUES (?, ?, ?, ?, ?)",
-                    (peer, direction, sequence, at, text))
+    kept.db.execute("INSERT INTO notes (peer, direction, sequence, at, text, about) VALUES (?, ?, ?, ?, ?, ?)",
+                    (peer, direction, sequence, at, text, json.dumps(about) if about else None))
     kept.db.execute("DELETE FROM notes WHERE peer = ? AND id NOT IN (SELECT id FROM notes WHERE peer = ? "
                     "ORDER BY id DESC LIMIT ?)", (peer, peer, KEPT_NOTES_PER_PEER))
     kept.db.commit()
@@ -307,7 +321,8 @@ def receive(client: Client, signal: Signal, kept: Kept, me: str) -> int:
             sender, cleaned = message.get("sender_user_id"), None
             if sender in peers and message.get("to_user_id") == me and message.get("message_type") == "message":
                 if text := clean_note(message.get("payload")):
-                    keep_note(kept, sender, "in", text, int(message.get("sequence") or 0))
+                    keep_note(kept, sender, "in", text, int(message.get("sequence") or 0),
+                              clean_about(message["payload"].get("about")))
                     count += 1
                 continue
             if sender in peers and message.get("to_user_id") == me:
@@ -371,8 +386,8 @@ def check(configs: list[Config], client: Client | None = None, force: bool = Fal
         kept.close()
 
 
-def send_note(user_id: str, text: str, client: Client | None = None) -> dict:
-    """Send a person's message to one peer's Senti, privately, and keep it. Raises SignalError when it cannot be sent."""
+def send_note(user_id: str, text: str, client: Client | None = None, about=None) -> dict:
+    """Send a person's message to one peer's Senti, privately, and keep it. `about` names the finding it asks about (service, key, files), so the peer's Senti can show the message on its own finding. Raises SignalError when it cannot be sent."""
     signal = settings()
     if reason := unavailable_reason(signal):
         raise SignalError(reason)
@@ -392,9 +407,11 @@ def send_note(user_id: str, text: str, client: Client | None = None) -> dict:
             me = client.me()
             kept.set("me", me)
             kept.set("me_for", [signal.url, credentials(signal)[1]])
-        client.publish({"agent_name": signal.name, "from_user_id": me, "text": text}, user_id, "message")
+        about = clean_about(about)
+        message = {"agent_name": signal.name, "from_user_id": me, "text": text, **({"about": about} if about else {})}
+        client.publish(message, user_id, "message")
         logger.info("Signal: sent a message to %s", peer.name)
-        return keep_note(kept, user_id, "out", text)
+        return keep_note(kept, user_id, "out", text, about=about)
     finally:
         kept.close()
 
@@ -469,6 +486,28 @@ def claims() -> list[dict]:
     status = page_status()
     return [{**item, "peer": peer["name"]} for peer in status.get("peers", []) if peer["current"] and peer["latest"]
             for item in peer["latest"]["working_on"]]
+
+
+def asks() -> list[dict]:
+    """The messages, both ways, that name a finding (Ask Linked Sentis), newest first, each with the peer's name."""
+    signal = settings()
+    if signal is None:
+        return []
+    names = {p.user_id: p.name for p in signal.peers}
+    kept = Kept()
+    try:
+        rows = kept.db.execute("SELECT peer, direction, at, text, about FROM notes WHERE about IS NOT NULL ORDER BY id DESC").fetchall()
+    finally:
+        kept.close()
+    return [{"peer": names[r["peer"]], "user_id": r["peer"], "direction": r["direction"], "at": r["at"], "text": r["text"],
+             **json.loads(r["about"])} for r in rows if r["peer"] in names]
+
+
+def asks_on(item: dict, service: str, asked: list[dict]) -> list[dict]:
+    """The messages about a finding of `service`: the same key, or a file in common, as with claim_on. Shown on the finding; nothing acts on them."""
+    files = set(_files(json.dumps(item.get("files") or [])))
+    return [{k: a[k] for k in ("peer", "user_id", "direction", "at", "text")} for a in asked
+            if a["service"] == service and ((a["key"] and a["key"] == item.get("key")) or files & set(a["files"]))][:5]
 
 
 def claim_on(item: dict, service: str, claimed: list[dict]) -> dict | None:

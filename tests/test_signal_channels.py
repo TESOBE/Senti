@@ -243,3 +243,43 @@ def test_the_peer_page_and_sending_a_message_through_the_web(config, senti_home,
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_a_question_about_a_finding_carries_what_the_other_senti_knows_it_by(config, signal_on):
+    about = {"service": "obp-api", "key": "accounts-bank", "files": ["obp-api/src/A.scala:12"], "extra": "dropped"}
+    asked = note_message(5, PEER, ME, text="Have you seen this?")
+    asked["payload"]["about"] = {"service": "obp-api", "key": "", "files": ["obp-api/src/B.scala:3", 7]}
+    fake = FakeOBP([asked])
+    c = client(signal_on, fake)
+    sc.check([config], c)
+    sc.send_note(PEER, "About obp-api issue accounts-bank. Are you working on it?", c, about=about)
+    assert fake.published[-1]["payload"]["about"] == {"service": "obp-api", "key": "accounts-bank", "files": ["obp-api/src/A.scala"]}
+    asked_both_ways = sc.asks()
+    assert [(a["direction"], a["key"], a["files"]) for a in asked_both_ways] == [
+        ("out", "accounts-bank", ["obp-api/src/A.scala"]), ("in", "", ["7", "obp-api/src/B.scala"])]
+    # Matched by the same key, or by a file in common, and only for the same service
+    by_key = sc.asks_on({"key": "accounts-bank", "files": []}, "obp-api", asked_both_ways)
+    assert [(a["direction"], a["peer"]) for a in by_key] == [("out", "Hongwei")]
+    by_file = sc.asks_on({"key": "other", "files": ["obp-api/src/B.scala:40"]}, "obp-api", asked_both_ways)
+    assert [(a["direction"], a["text"]) for a in by_file] == [("in", "Have you seen this?")]
+    assert sc.asks_on({"key": "accounts-bank", "files": []}, "api-explorer", asked_both_ways) == []
+
+
+def test_an_about_that_names_no_finding_is_left_out():
+    assert sc.clean_about(None) is None
+    assert sc.clean_about({"service": "obp-api"}) is None  # neither a key nor files
+    assert sc.clean_about({"key": "x", "files": ["a"]}) is None  # no service
+    assert sc.clean_about({"service": " obp-api ", "key": "k" * 400}) == {"service": "obp-api", "key": "k" * sc.TEXT_MAX, "files": []}
+
+
+def test_a_signal_database_kept_before_messages_named_a_finding_gets_the_new_column(senti_home):
+    import sqlite3
+    old = sqlite3.connect(senti_home / sc.DB)
+    old.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, peer TEXT NOT NULL, direction TEXT NOT NULL, sequence INTEGER, at INTEGER NOT NULL, text TEXT NOT NULL)")
+    old.commit()
+    old.close()
+    kept = sc.Kept()
+    try:
+        assert "about" in {row[1] for row in kept.db.execute("PRAGMA table_info(notes)")}
+    finally:
+        kept.close()
