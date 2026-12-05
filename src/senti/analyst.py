@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import held
 from .config import Config
-from .context import service_context
+from .context import WRITING, service_context
 from .home import home
 from .logs import about, for_instance
 from .store import Store, now
@@ -219,6 +219,7 @@ def run_claude(cmd: list[str], env: dict, timeout_minutes: int, on_step, stopped
     standard input, for a prompt too long for the command line; the result text is cut at `result_max`."""
     error, cost, result, model = None, None, None, None
     timed_out = threading.Event()
+    cmd = [cmd[0], "--append-system-prompt", WRITING, *cmd[1:]]  # every run writes what a person reads in plain English
     try:
         with tempfile.TemporaryFile("w+") as stderr:
             process = subprocess.Popen(

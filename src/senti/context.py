@@ -12,6 +12,8 @@ from .store import Store
 
 # What every run is told about cryptography, whatever the service: what quantum computers break, and what to do.
 CRYPTOGRAPHY = "About cryptography, in any service:\n" + notes(Path(__file__).parent / "notes" / "cryptography.md")
+# How every AI run writes what a person reads (analyst.run_claude appends it to each run's system prompt)
+WRITING = notes(Path(__file__).parent / "notes" / "writing.md")
 
 
 def service_context(config: Config) -> str:

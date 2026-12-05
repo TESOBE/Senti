@@ -204,3 +204,9 @@ def test_an_instance_read_only_from_its_code_is_analysed_without_waiting_for_dat
     store.close()
     prompt = command(code_only)[command(code_only).index("-p") + 1]
     assert "read only from its code" in prompt and "read only from its code" not in command(analyst_config)[2]
+
+
+def test_every_claude_run_is_told_to_write_in_plain_english(analyst_config, tmp_path):
+    check_claude(analyst_config)
+    args = (tmp_path / "args").read_text()
+    assert "--append-system-prompt" in args and "UK plain English" in args
