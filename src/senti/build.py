@@ -102,10 +102,18 @@ def _failed(latest: dict) -> list[dict]:
     return [r for r in latest.values() if r["status"] == "completed" and r["conclusion"] not in PASSED]
 
 
-def latest_runs(repo: str, branch: str | None, workflows: tuple[str, ...] = ()) -> dict:
-    runs = _get(f"https://api.github.com/repos/{repo}/actions/runs?per_page=30"
+def _runs(repo: str, branch: str | None) -> list[dict]:
+    return _get(f"https://api.github.com/repos/{repo}/actions/runs?per_page=30"
                 + (f"&branch={branch}" if branch else ""))["workflow_runs"]
-    return _latest(runs, workflows)
+
+
+def latest_runs(repo: str, branch: str | None, workflows: tuple[str, ...] = ()) -> dict:
+    return _latest(_runs(repo, branch), workflows)
+
+
+def latest_finished(runs: list[dict], workflows: tuple[str, ...] = ()) -> dict:
+    """The latest finished run of each workflow counted: what a run still going would otherwise hide."""
+    return _latest([r for r in runs if r["status"] == "completed"], workflows)
 
 
 def status(config: Config) -> dict | None:
@@ -128,7 +136,8 @@ def check(repo: str, branch: str | None, workflows: tuple[str, ...] = ()) -> dic
     url = actions_page(repo)
     on = f" on {branch}" if branch else ""
     try:
-        latest = latest_runs(repo, branch, workflows)
+        runs = _runs(repo, branch)
+        latest = _latest(runs, workflows)
         if not latest:
             named = f" of {', '.join(workflows)}" if workflows else ""
             return {"state": "unknown", "text": f"No GitHub Actions runs{named} in {repo}{on} yet", "url": url}
@@ -145,6 +154,12 @@ def check(repo: str, branch: str | None, workflows: tuple[str, ...] = ()) -> dic
                             + (f": {'; '.join(why)}" if why else "")}
         newest = max(latest.values(), key=lambda r: r["created_at"])
         if going:
+            # A run going after one that failed: Fix the build still fixes that failure, which the new run may or may not
+            before = _failed(latest_finished(runs, tuple(r["name"] for r in going)))
+            if before:
+                return {"state": "running", "url": going[0]["html_url"], "fixable": True,
+                        "text": f"{going[0]['name']} is running at {going[0]['head_sha'][:9]} in {repo}{on}; its run before, "
+                                f"at {before[0]['head_sha'][:9]}, {before[0]['conclusion'].replace('_', ' ')}"}
             return {"state": "running", "url": going[0]["html_url"],
                     "text": f"{going[0]['name']} is running at {going[0]['head_sha'][:9]} in {repo}{on}; the others passed"}
         return {"state": "ok", "url": newest["html_url"],
@@ -239,7 +254,9 @@ def failure(config: Config) -> dict | None:
     if not where:
         return None
     repo, branch = where
-    failed = _failed(latest_runs(repo, branch, config.build_workflows))
+    # The latest finished run of each workflow: a run still going (a newer commit's) does not hide that the one
+    # before it failed, so the build can be fixed without waiting for it
+    failed = _failed(latest_finished(_runs(repo, branch), config.build_workflows))
     if not failed:
         return None
     return _failure(repo, branch, failed[0])

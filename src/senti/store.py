@@ -122,7 +122,8 @@ CREATE TABLE IF NOT EXISTS findings (
     recheck       TEXT,                    -- whether it is still an issue, as judged by Look again
     recheck_status TEXT,                   -- running | done | failed
     rechecked_at  INTEGER,
-    fix_status    TEXT,                    -- queued | running | committed | skipped | failed (Fix this)
+    fix_status    TEXT,                    -- queued | running | ready (prepared in the background) | staged | committed
+                                           -- | skipped | failed | discarded (Fix this)
     fix           TEXT,                    -- Fix this: the commit, or why not, and Claude's one line
     fix_at        INTEGER,
     fix_message   TEXT,                    -- the commit message Claude suggests, for a person to edit
@@ -228,13 +229,27 @@ CREATE TABLE IF NOT EXISTS wanted (
     planned_at      INTEGER
 );
 
+-- Goals (goals.py): a medium to long term aim for the service. Senti tells every AI run about the open ones, and
+-- suggests a feature request towards one at most once a day. One from a Resilience issue is met when the issue is gone.
+CREATE TABLE IF NOT EXISTS goals (
+    id        INTEGER PRIMARY KEY,
+    ts        INTEGER NOT NULL,
+    text      TEXT NOT NULL,               -- the aim, in the person's words
+    measure   TEXT,                        -- JSON {"part", "item"}: the Resilience item that shows whether it is met
+    progress  TEXT,                        -- that item's latest value, such as "72 %"
+    status    TEXT NOT NULL DEFAULT 'open',  -- open | met (by its measure) | closed (by the person)
+    done_at   INTEGER,
+    step_at   INTEGER                      -- when Senti last suggested a step towards it
+);
+
 -- The parts of a feature request's plan, in order: each is built, staged and committed on its own, one commit each.
 CREATE TABLE IF NOT EXISTS wanted_parts (
     id          INTEGER PRIMARY KEY,
     wanted_id   INTEGER NOT NULL REFERENCES wanted(id) ON DELETE CASCADE,
     position    INTEGER NOT NULL,          -- 1, 2, 3, ...
     title       TEXT NOT NULL,
-    detail      TEXT NOT NULL,
+    summary     TEXT,                      -- one or two plain sentences for the person: what the part does and why
+    detail      TEXT NOT NULL,             -- the builder's instructions: what changes, where, and how it is tested
     comment     TEXT,                      -- the person's note for building it, or building it again
     fix_status  TEXT,                      -- NULL (not built yet) | queued | running | staged | committed | discarded
                                            -- | failed | skipped
@@ -347,7 +362,8 @@ class Store:
                  "introduced_where": "TEXT", "bug_class": "TEXT",
                  "needs_id": "INTEGER", "fix_tests": "INTEGER", "in_focus": "INTEGER",
                  "reply": "TEXT", "reply_to": "TEXT", "reply_status": "TEXT", "replied_at": "INTEGER",
-                 "origin": "TEXT"}  # after the first databases were made
+                 "origin": "TEXT",
+                 "fix_base": "TEXT"}  # after the first databases were made; fix_base: the commit a fix was made against
         for column, kind in added.items():
             if column not in have:
                 self.db.execute(f"ALTER TABLE findings ADD COLUMN {column} {kind}")
@@ -356,6 +372,15 @@ class Store:
                 self.db.execute("UPDATE findings SET introduced_commit = ?, introduced_when = ?, introduced_who = ?, "
                                 "introduced_where = ? WHERE id = ?", (*introduced_parts(r["introduced"]), r["id"]))
             self.db.commit()
+
+        if "goal_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}:
+            self.db.execute("ALTER TABLE wanted ADD COLUMN goal_id INTEGER")  # the goal it is a step towards, if any
+        if "summary" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
+            self.db.execute("ALTER TABLE wanted_parts ADD COLUMN summary TEXT")  # parts planned before it have none
+
+    def open_goals(self) -> list[str]:
+        """The open goals' texts, oldest first: what every AI run on the service is told (context.py)."""
+        return [r[0] for r in self.db.execute("SELECT text FROM goals WHERE status = 'open' ORDER BY id")]
 
     def close(self) -> None:
         self.db.close()

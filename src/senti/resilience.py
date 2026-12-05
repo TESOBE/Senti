@@ -25,6 +25,7 @@ same thing.
 Measured every CHECK_SECONDS while `senti run` runs, in the first instance of each checkout and folder.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -34,7 +35,7 @@ from pathlib import Path
 
 import httpx
 
-from . import classes, fixer, sonar, wanted
+from . import classes, fixer, goals, sonar, wanted
 from .analyst import run_claude
 from .analyst import unavailable_reason as claude_unavailable
 from .config import Config
@@ -90,6 +91,11 @@ SONAR_NAMES = {"reliability_rating": "Reliability rating", "security_rating": "S
                "sqale_rating": "Maintainability rating", "duplicated_lines_density": "Duplicated lines",
                "coverage": "Test coverage"}
 RATING_LETTERS = "ABCDE"
+# SonarCloud's default quality gate: worse than these is an issue to address
+SONAR_GATE_DUPLICATED = 3  # % of lines
+SONAR_GATE_COVERAGE = 80  # %
+ADDRESS_KINDS = ("wanted", "noticed", "goal")  # Address this: a feature request, an observation, or a goal
+ADDRESS_TEXT_CHARS = 20_000
 
 _progress: dict[tuple[str, int], dict] = {}  # (instance, probe id) being run → its progress
 _lock = threading.Lock()
@@ -138,17 +144,30 @@ def sonar_part(measures: dict[str, float]) -> dict:
     for metric in SONAR_METRICS:
         if metric not in measures:
             continue
-        value = measures[metric]
+        value, name = measures[metric], SONAR_NAMES[metric]
         if metric.endswith("_rating"):
             scores.append((5 - value) / 4 * 100)
             shown = RATING_LETTERS[min(4, max(0, round(value) - 1))]
+            worse = shown != "A"
+            want = f"Raise SonarCloud's {name.lower()} of the service from {shown} to A"
         elif metric == "duplicated_lines_density":
             scores.append(max(0.0, 100 - 5 * value))  # 20 % duplicated lines scores 0
             shown = f"{value:g} %"
+            worse = value > SONAR_GATE_DUPLICATED
+            want = (f"Bring the duplicated lines SonarCloud reports from {shown} to {SONAR_GATE_DUPLICATED} % or less, "
+                    "by moving the repeated code into shared helpers")
         else:
             scores.append(value)
             shown = f"{value:g} %"
-        items.append({"name": SONAR_NAMES[metric], "value": shown})
+            worse = value < SONAR_GATE_COVERAGE
+            want = (f"Raise the test coverage SonarCloud reports from {shown} to {SONAR_GATE_COVERAGE} % or more, "
+                    "starting with the code that changes most and has no tests")
+        item = {"name": name, "value": shown}
+        if worse:
+            item["issue"] = issue(f"sonar:{metric}:{shown}", "goal",
+                                  f"{want}. Look at the issues SonarCloud lists for the project and fix them in "
+                                  "commit-sized parts.")
+        items.append(item)
     if not scores:
         return {"score": None, "why": "SonarCloud has no measures for the project"}
     return {"score": round(sum(scores) / len(scores)), "items": items}
@@ -192,12 +211,33 @@ def history_part(store: Store, source: str, folder: str, at: int) -> dict:
     lists = allowlists(source, folder, since)
     grew = sum(a["grew"] for a in lists)
     scores = [max(0, 100 - 10 * len(breaks)), max(0, 100 - 10 * len(recurring)), max(0, 100 - grew // LINES_PER_POINT)]
+    recurring_places = [f"{p} ({n} findings)" for p, n in recurring[:PLACES_SHOWN]]
+    grown = [f"{a['path']}: {a['then']} lines then, {a['now']} now" for a in lists if a["grew"]]
     items = [{"name": "Build breaks", "value": f"{len(breaks)} in {WINDOW_DAYS} days"
               + (f", red for {sum(hours) / len(hours):.0f} hours on average" if hours else "")},
              {"name": f"Files with {RECURRING} or more findings", "value": str(len(recurring)),
-              "places": [f"{p} ({n} findings)" for p, n in recurring[:PLACES_SHOWN]]},
+              "places": recurring_places},
              {"name": "Allowlists", "value": f"{grew} lines added in {WINDOW_DAYS} days" if lists else "none",
-              "places": [f"{a['path']}: {a['then']} lines then, {a['now']} now" for a in lists if a["grew"]]}]
+              "places": grown}]
+    if breaks:
+        items[0]["issue"] = issue(
+            f"history:build-breaks:{len(breaks)}:{max(r['created_at'] for r in breaks)}", "noticed",
+            f"The build broke {len(breaks)} time{'s' if len(breaks) != 1 else ''} in the last {WINDOW_DAYS} days. Look "
+            "at what broke it each time and say what would have caught it before the push, such as a check to run "
+            "first or a test that is missing.")
+    if recurring:
+        items[1]["issue"] = issue(
+            "history:recurring:" + ",".join(p for p, _ in recurring), "goal",
+            f"These files kept producing findings ({RECURRING} or more each in {WINDOW_DAYS} days): "
+            + "; ".join(recurring_places) + ". Look at what the findings in them had in common, then add a guard test "
+            "or a shared helper so that the same kind of finding cannot come back, or split the code where one file "
+            "does too much.")
+    if grown:
+        items[2]["issue"] = issue(
+            f"history:allowlists:{grew}", "goal",
+            f"Allowlists grew by {grew} lines in {WINDOW_DAYS} days: " + "; ".join(grown) + ". Each entry is a rule "
+            "being worked around. Fix the code each new entry excuses so the entry can go, and keep any entry that "
+            "must stay with a note saying why it is allowed.")
     return {"score": round(sum(scores) / len(scores)), "items": items}
 
 
@@ -213,12 +253,20 @@ def cryptography_part(source: str, folder: str) -> dict:
         if places:
             score -= cost
             items.append({"name": name, "value": f"{len(places)} place{'s' if len(places) != 1 else ''}. {advice}",
-                          "places": places[:PLACES_SHOWN]})
+                          "places": places[:PLACES_SHOWN],
+                          "issue": issue(f"cryptography:{name}:" + ",".join(places), "wanted",
+                                         f"{name} is used in the code: {advice} The places, found by pattern so "
+                                         f"check each one: {', '.join(places)}. Leave any place where it is not "
+                                         "used for security, and say why.")})
     if not _seen(source, folder):
         score -= POST_QUANTUM_MISSING
         items.append({"name": "Post-quantum key exchange",
                       "value": "not seen in the code. It may be set where TLS ends, such as a load balancer: if not, "
-                               "offer X25519MLKEM768."})
+                               "offer X25519MLKEM768.",
+                      "issue": issue("cryptography:post-quantum", "wanted",
+                                     "Offer the post-quantum key exchange X25519MLKEM768 wherever the service ends "
+                                     "TLS itself, preferring it over the classical key exchanges. If TLS ends "
+                                     "elsewhere, such as at a load balancer, say where, and add nothing.")})
     else:
         items.append({"name": "Post-quantum key exchange", "value": "configured"})
     return {"score": max(0, score), "items": items}
@@ -414,7 +462,7 @@ def probe(config: Config, probe_id: int) -> str:
         command[command.index("--max-budget-usd") + 1] = f"{PROBE_BUDGET_USD:g}"
         error, cost, result, _ = run_claude(command, {}, PROBE_TIMEOUT_MINUTES, log, threading.Event(), full=True)
         logger.info("Probe %s (%s) cost $%.2f", probe_id, config.name, cost or 0)
-        if error and fixer.LIMIT.search(f"{error} {result or ''}"):
+        if fixer.at_usage_limit(error, result):
             fixer.discard(worktree, toolchain)
             record_probe(config, probe_id, "queued", answer="Paused at Claude's usage limit.")
             return "paused"
@@ -506,6 +554,69 @@ def suggest_for_recurring(config: Config) -> int | None:
     return None
 
 
+# --- Address this: each issue on the page, as a feature request or an observation ----------------------------------
+
+ADDRESSED = "resilience-addressed:"  # state key prefix: the issue's key → the feature request or observation made for it
+
+
+def issue(key: str, kind: str, text: str) -> dict:
+    """An issue the page offers to address: the request Senti suggests, which the person can edit, and whether it goes
+    in as a feature request ("wanted"), an observation ("noticed") or a goal ("goal"), by default: a goal where reaching
+    it takes many steps (a rating, coverage), a feature request where it is a fixed list of places. The key names the issue as it stands now, so that
+    an issue that changes (a worse rating, more places) can be addressed again."""
+    if len(key) > 120:  # lists of places: kept short, still different when the list changes
+        key = key[:80] + ":" + hashlib.sha256(key.encode()).hexdigest()[:16]
+    return {"key": key, "kind": kind, "text": text}
+
+
+def measure_of(store: Store, key: str) -> dict | None:
+    """The Resilience item that notes the issue `key` in the latest measure, as a goal's measure: {"part", "item"}."""
+    row = store.db.execute("SELECT parts FROM resilience ORDER BY ts DESC, rowid DESC LIMIT 1").fetchone()
+    for part_key, part in (json.loads(row["parts"]).items() if row else []):
+        for item in part.get("items", []):
+            if (item.get("issue") or {}).get("key") == key:
+                return {"part": part_key, "item": item["name"]}
+    return None
+
+
+def address(config: Config, key: str, kind: str, text: str) -> dict:
+    """Address an issue: add the feature request (and start planning it), the observation, or the goal (measured by
+    the issue's item, so that it is met when the issue is gone), once per issue key.
+    Returns {"kind", "id"}, with "already" when the issue was addressed before. An observation's analysis is started
+    by the caller, which holds the analyst."""
+    if kind not in ADDRESS_KINDS:
+        raise ValueError("kind must be wanted, noticed or goal")
+    if not isinstance(key, str) or not key or len(key) > 200:
+        raise ValueError("Send the issue's key")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Say what should be done")
+    if len(text) > ADDRESS_TEXT_CHARS:
+        raise ValueError(f"Say it in at most {ADDRESS_TEXT_CHARS:,} characters")
+    store = Store(config.db_path)
+    try:
+        if done := store.get_state(ADDRESSED + key):
+            return {**done, "already": True}
+        if kind == "goal":
+            made_id = goals.add(config, text, measure_of(store, key))
+        elif kind == "wanted":
+            made_id = wanted.add(config, text)
+        else:
+            made_id = store.add_noticed(text)
+        store.set_state(ADDRESSED + key, {"kind": kind, "id": made_id})
+        if kind == "wanted" and (probe := re.fullmatch(r"probe:(\d+)", key)):  # the probe then links to it
+            store.db.execute("UPDATE probes SET wanted_id = ? WHERE id = ? AND wanted_id IS NULL",
+                             (made_id, int(probe.group(1))))
+        store.commit()
+    finally:
+        store.close()
+    if kind == "wanted":
+        try:
+            wanted.start_planning(config, made_id)
+        except ValueError as e:
+            logger.warning("Could not plan feature request %s: %s", made_id, e)
+    return {"kind": kind, "id": made_id}
+
+
 # --- the page -----------------------------------------------------------------------------------------------------
 
 def view(configs: list[Config], config: Config) -> dict:
@@ -518,15 +629,21 @@ def view(configs: list[Config], config: Config) -> dict:
         probes = [dict(r) for r in store.db.execute(
             "SELECT id, queued_at, done_at, git_commit, status, convention, mistake, files, caught_by, answer, cost_usd, "
             "wanted_id FROM probes ORDER BY id DESC LIMIT ?", (PROBES_COUNTED,))]
+        latest = rows[0] if rows else None
+        if latest:
+            latest["parts"] = [{"key": k, "name": NAMES[k], "weight": WEIGHTS[k], **v}
+                               for k, v in json.loads(latest["parts"]).items()]
+            for item in (i for part in latest["parts"] for i in part.get("items", [])):
+                if found := item.get("issue"):
+                    found["addressed"] = store.get_state(ADDRESSED + found["key"])
+        for p in probes:
+            p["files"] = json.loads(p["files"] or "[]")
+            p["progress"] = progress(kept.name, p["id"]) if p["status"] == "running" else None
+            if p["status"] == "missed" and not p["wanted_id"]:  # one with a feature request links to it instead
+                p["issue"] = issue(f"probe:{p['id']}", "wanted", guard_request(p))
+                p["issue"]["addressed"] = store.get_state(ADDRESSED + p["issue"]["key"])
     finally:
         store.close()
-    for p in probes:
-        p["files"] = json.loads(p["files"] or "[]")
-        p["progress"] = progress(kept.name, p["id"]) if p["status"] == "running" else None
-    latest = rows[0] if rows else None
-    if latest:
-        latest["parts"] = [{"key": k, "name": NAMES[k], "weight": WEIGHTS[k], **v}
-                           for k, v in json.loads(latest["parts"]).items()]
     return {"instance": kept.name, "service": kept.service, "latest": latest,
             "trend": [{k: r[k] for k in ("git_commit", "ts", "committed_at", "score")} for r in reversed(rows)],
             "probes": probes, "probes_per_day": kept.probes_per_day, "probe_unavailable": probe_unavailable(kept),
@@ -556,3 +673,8 @@ def check_forever(configs: list[Config], stopped: threading.Event) -> None:
                             done["git_commit"][:12], done["score"])
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
                 logger.warning("Could not measure the Resilience score of %s: %s", config.service, e)
+        for config in configs:  # goals are kept on every instance, as feature requests are
+            try:
+                goals.check(config)
+            except (OSError, ValueError, RuntimeError) as e:
+                logger.warning("Could not check the goals of %s: %s", config.name, e)

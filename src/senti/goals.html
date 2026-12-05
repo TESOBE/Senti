@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Senti: goals</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+// The theme chosen on the main page, if any
+try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
+<style>
+:root {
+  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --accent: #0B5F5B;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); }
+header { background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { max-width: 760px; margin: 0 auto; padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.bar strong { font-size: 18px; }
+a { color: var(--accent); }
+main { max-width: 760px; margin: 0 auto; padding: 8px 16px 64px; overflow-wrap: break-word; }
+h1 { font-size: 28px; line-height: 1.2; margin: 24px 0 8px; }
+h2 { font-size: 20px; margin: 40px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 16px; margin: 24px 0 4px; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 16px; }
+code { font: 14px var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+pre { font: 13px/1.4 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px; overflow-x: auto; }
+table { border-collapse: collapse; } th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+li { margin: 4px 0; }
+.source { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 40px; }
+.item { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+.item.target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.item h2 { font-size: 17px; margin: 0 0 4px; padding: 0; border: 0; }
+.meta { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+.item p { margin: 4px 0; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+footer.from { margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; text-align: center; }
+footer.from a { color: inherit; }
+
+label { display: block; font-weight: 600; margin: 20px 0 4px; }
+.hint { color: var(--muted); font-size: 14px; margin: 0 0 6px; font-weight: 400; }
+select, textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; }
+select { width: auto; min-width: 280px; }
+textarea { min-height: 120px; resize: vertical; }
+button.primary { font: inherit; font-weight: 600; margin-top: 20px; padding: 8px 18px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button.primary:disabled { opacity: .6; cursor: default; }
+button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: inherit; cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+.status { margin: 12px 0 0; }
+.status.error, .said { color: #9A3A0A; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
+.goal-text { white-space: pre-wrap; margin: 4px 0; }
+.state { font-weight: 600; }
+.state.open { color: var(--accent); }
+.item.done { opacity: .75; }
+.steps { padding-left: 20px; margin: 4px 0; }
+.steps li { margin: 4px 0; }
+</style>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/">Back to the suggestions</a>
+  </div>
+</header>
+<main>
+<h1>Goals</h1>
+<p class="lead">Medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals and ranks first what stands in their way. Senti suggests the next step towards one, as a feature request, at most once a day, and builds it only when you press Start on the Feature requests page.</p>
+<form id="form">
+  <label for="service">Service</label>
+  <select id="service" required></select>
+  <label for="instance">Instance <span class="hint">its checkout is where the steps are staged</span></label>
+  <select id="instance" required></select>
+  <label for="text">The goal</label>
+  <p class="hint">What you want to be true, and why. For example: test coverage of 80 % or more, so that changes to the payment code are caught by tests.</p>
+  <textarea id="text" required></textarea>
+  <button type="submit" class="primary" id="send">Add the goal</button>
+  <p class="status" id="status" role="status"></p>
+</form>
+<h2 id="list-head">Goals</h2>
+<p class="status" id="note" role="status" hidden></p>
+<div id="list"><p class="meta">Choose an instance.</p></div>
+</main>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<script>
+// What is shown comes from Senti's databases and from people: set as text, never as HTML.
+const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const $ = (id) => document.getElementById(id);
+const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString() : '';
+const STATES = { open: 'Open', met: 'Met', closed: 'Closed' };
+const STEP_STATES = { planning: 'being planned', failed: 'could not be planned', planned: 'planned: press Start', building: 'being built',
+  waiting: 'waiting for you: a part is staged', stopped: 'stopped: press Carry on', done: 'done' };
+let instances = [], timer = null;
+
+const instance = () => $('instance').value;
+const api = async (path, body) => {
+  const r = await fetch(path + '?instance=' + encodeURIComponent(instance()),
+    body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = await r.json();
+  if (!r.ok) throw new Error(answer.error || r.statusText);
+  return answer;
+};
+
+// An item's own address is its page with #<number>, such as /features?instance=local#12: opened at it, the page marks
+// that item and scrolls to it once. The number stays in the address only for the instance it was opened on.
+const openedOn = new URLSearchParams(location.search).get('instance');
+let scrolledToTarget = false;
+const targetId = () => (location.hash.match(/^#(\d+)$/) || [])[1];
+const keepHash = (name) => (name === openedOn ? location.hash : '');
+function markTarget(node, id) {
+  node.dataset.itemId = id;
+  if (String(id) === targetId()) node.classList.add('target');
+}
+function scrollToTarget(kindName, instanceName, say) {
+  const id = targetId();
+  if (!id || scrolledToTarget || instanceName !== openedOn) return;
+  scrolledToTarget = true;
+  const node = document.querySelector(`[data-item-id="${id}"]`);
+  if (node) node.scrollIntoView({ block: 'center' });
+  else say(`There is no ${kindName} ${id} on ${instanceName}.`);
+}
+window.addEventListener('hashchange', () => { scrolledToTarget = false; location.reload(); });
+
+// Delete, or Move to one of the other two kinds (observations, feature requests, goals). A moved item opens on its
+// new page; what was made of the old one (an answer, a plan, a measure) is said before and not kept.
+const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/goals' };
+const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
+const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
+const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Its plan is not kept; commits made for it stay.',
+  goal: 'Its steps stay as feature requests; its measure is not kept.' };
+function itemActions(kind, item, instanceName, afterDelete) {
+  const said = el('span', { className: 'said' });
+  const act = (label, title, ask, action, body, then) => {
+    const b = el('button', { type: 'button', textContent: label, title });
+    b.addEventListener('click', async () => {
+      if (!confirm(ask)) return;
+      b.disabled = true;
+      try {
+        const r = await fetch(`/api/items/${kind}/${item.id}/${action}?instance=` + encodeURIComponent(instanceName),
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const v = await r.json();
+        if (!r.ok) throw new Error(v.error || r.statusText);
+        said.textContent = '';
+        then(v);
+      } catch (e) { said.textContent = e.message; b.disabled = false; }
+    });
+    return b;
+  };
+  const moves = Object.keys(ITEM_PAGES).filter((to) => to !== kind).map((to) => act(`Move to ${ITEM_LISTS[to]}`,
+    `Make it a ${ITEM_NAMES[to]} instead, with the same text`,
+    `Make this ${ITEM_NAMES[kind]} a ${ITEM_NAMES[to]}? ${ITEM_LOST[kind]}`
+      + (to === 'goal' && item.attachment_chars ? ' The attached file is not kept: a goal has none.' : ''),
+    'move', { to }, (v) => { location.href = ITEM_PAGES[to] + '?instance=' + encodeURIComponent(instanceName) + '#' + v.id; }));
+  return [...moves, act('Delete', `Delete this ${ITEM_NAMES[kind]}`, `Delete this ${ITEM_NAMES[kind]}? ${ITEM_LOST[kind]}`,
+    'delete', {}, afterDelete), said];
+}
+
+// A button that runs `act`, shows its error next to it, and reads the list again
+function button(label, act, title) {
+  const b = el('button', { type: 'button', textContent: label, title: title || '' });
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    const said = b.parentElement.querySelector('.said');
+    try { await act(); if (said) said.textContent = ''; show(); } catch (e) { if (said) said.textContent = e.message; b.disabled = false; }
+  });
+  return b;
+}
+
+function goalItem(goal, answer) {
+  const features = '/features?instance=' + encodeURIComponent(instance());
+  const pending = goal.steps.find((s) => s.state !== 'done');
+  const item = el('article', { className: 'item' + (goal.status === 'open' ? '' : ' done') }, [
+    el('p', { className: 'meta' }, [`Goal ${goal.id} · `, el('span', { className: `state ${goal.status}`, textContent: STATES[goal.status] }),
+      ` · added ${fmt(goal.ts)}` + (goal.done_at ? ` · ${goal.status} ${fmt(goal.done_at)}` : '')]),
+    el('p', { className: 'goal-text', textContent: goal.text }),
+  ]);
+  markTarget(item, goal.id);
+  if (goal.measure)
+    item.append(el('p', { className: 'meta', textContent: `Measured by the Resilience score's ${goal.measure.item}`
+      + (goal.progress ? `: ${goal.progress} now` : '') + '. Senti marks it met when the issue is gone.' }));
+  if (goal.steps.length)
+    item.append(el('h3', { textContent: 'Steps' }), el('ol', { className: 'steps' }, goal.steps.map((s) => el('li', {}, [
+      el('a', { href: features + '#' + s.id, textContent: `Feature request ${s.id}` }),
+      ` · ${STEP_STATES[s.state] || s.state} · ${s.text.split('\n')[0].slice(0, 200)}`]))));
+  const buttons = [];
+  if (goal.status === 'open') {
+    const step = button('Suggest the next step', () => api(`/api/goals/${goal.id}/step`, {}),
+      'Add the next step towards the goal as a feature request now, and plan it');
+    if (pending || answer.unavailable) {
+      step.disabled = true;
+      step.title = pending ? `Feature request ${pending.id}, the step before, is not done yet` : answer.unavailable;
+    }
+    buttons.push(step, button('Close', () => api(`/api/goals/${goal.id}/close`, {}), 'Senti stops working towards it'));
+  } else {
+    buttons.push(button('Open again', () => api(`/api/goals/${goal.id}/reopen`, {}), 'Senti works towards it again'));
+  }
+  item.append(el('div', { className: 'actions' }, [...buttons, el('span', { className: 'said' })]),
+    el('div', { className: 'actions' }, itemActions('goal', goal, instance(), show)));
+  return item;
+}
+
+async function show() {
+  const name = instance();
+  $('list-head').textContent = name ? `Goals on ${name}` : 'Goals';
+  if (!name) return $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Choose an instance.' }));
+  history.replaceState(null, '', '/goals?instance=' + encodeURIComponent(name) + keepHash(name));
+  clearTimeout(timer);
+  try {
+    const answer = await api('/api/goals');
+    if (name !== instance()) return;
+    $('note').hidden = !answer.unavailable;
+    $('note').textContent = answer.unavailable ? `Senti cannot suggest steps here: ${answer.unavailable}.` : '';
+    $('list').replaceChildren(...(answer.goals.length ? answer.goals.map((g) => goalItem(g, answer))
+      : [el('p', { className: 'meta', textContent: 'None yet.' })]));
+    scrollToTarget('goal', name, (text) => { $('status').className = 'status error'; $('status').textContent = text; });
+    if (answer.goals.some((g) => g.steps.some((s) => ['planning', 'building'].includes(s.state)))) timer = setTimeout(show, 10000);
+  } catch (e) {
+    $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Could not read the goals: ' + e.message }));
+  }
+}
+
+function fillInstances(wanted) {
+  const service = $('service').value;
+  const mine = instances.filter((i) => i.service === service)
+    .sort((a, b) => (a.environment_rank - b.environment_rank) || a.name.localeCompare(b.name));
+  $('instance').replaceChildren(...mine.map((i) => el('option', { value: i.name, textContent: `${i.name} (${i.environment})`, selected: i.name === wanted })));
+  show();
+}
+
+$('service').addEventListener('change', () => fillInstances());
+$('instance').addEventListener('change', show);
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const text = $('text').value.trim();
+  $('status').className = 'status';
+  if (!instance() || !text) { $('status').textContent = 'Choose the service and instance, and say what the goal is.'; return; }
+  $('send').disabled = true;
+  try {
+    await api('/api/goals', { text });
+    $('status').textContent = 'Added. Senti suggests a step towards it within a day.';
+    $('text').value = '';
+    show();
+  } catch (e) {
+    $('status').className = 'status error';
+    $('status').textContent = 'Could not add it: ' + e.message;
+  } finally {
+    $('send').disabled = false;
+  }
+});
+
+(async () => {
+  try {
+    instances = await fetch('/api/instances').then((r) => r.json());
+    const wanted = new URLSearchParams(location.search).get('instance');
+    const first = instances.find((i) => i.name === wanted) || instances[0];
+    const services = [...new Set(instances.map((i) => i.service))].sort();
+    $('service').replaceChildren(...services.map((s) => el('option', { value: s, textContent: s, selected: first && s === first.service })));
+    fillInstances(first?.name);
+  } catch (e) {
+    $('status').className = 'status error';
+    $('status').textContent = 'Could not read the services: ' + e.message;
+  }
+})();
+</script>
+</body>
+</html>

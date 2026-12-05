@@ -44,6 +44,7 @@ table { border-collapse: collapse; } th, td { border: 1px solid var(--line); pad
 li { margin: 4px 0; }
 .source { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 40px; }
 .item { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+.item.target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .item h2 { font-size: 17px; margin: 0 0 4px; padding: 0; border: 0; }
 .meta { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
 .item p { margin: 4px 0; }
@@ -59,7 +60,7 @@ textarea { min-height: 160px; resize: vertical; }
 button.primary { font: inherit; font-weight: 600; margin-top: 20px; padding: 8px 18px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
 button.primary:disabled { opacity: .6; cursor: default; }
 .status { margin: 12px 0 0; }
-.status.error { color: #9A3A0A; }
+.status.error, .actions .said { color: #9A3A0A; }
 /* Pause queue: the paused queue stands out */
 #queue.held { color: #8A5A00; font-weight: 600; border-left: 4px solid #8A5A00; padding-left: 10px; }
 #pause-queue { display: inline-flex; align-items: center; gap: 6px; }
@@ -78,6 +79,8 @@ button:disabled { opacity: .6; cursor: default; }
 .part-state { color: var(--muted); font-size: 14px; }
 .part-state.staged { color: var(--accent); font-weight: 600; }
 .detail { white-space: pre-wrap; margin: 2px 0; font-size: 15px; }
+.part-summary { margin: 2px 0; }
+.builder > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .report { white-space: pre-wrap; margin: 4px 0; font-size: 15px; }
 input[type=text] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; width: 100%; }
 .item textarea { min-height: 70px; background: var(--bg); }
@@ -131,6 +134,7 @@ const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); retur
 let instances = [], attachment = null, timer = null;
 let editing = null;  // the request whose parts are being edited: {id, parts}
 const openLogs = new Set();  // parts whose log is shown
+const openDetails = new Set();  // parts whose instructions for the builder are shown
 const STATES = { planning: 'Being planned', failed: 'Could not be planned', planned: 'Planned: not started', building: 'Being built',
   waiting: 'Waiting for you: a part is staged', stopped: 'Stopped: press Carry on to go on', done: 'Done' };
 const PART_STATES = { queued: 'Queued', running: 'Being built', staged: 'Staged in your working tree: review it, then Commit or Discard',
@@ -170,6 +174,8 @@ $('pause-queue').addEventListener('click', async () => {
   try {
     const answer = await api(`/api/fix-queue/${held ? 'resume' : 'pause'}`, {});
     showPauseButton({ paused: answer.paused });  // at once; the list follows
+    // The other label is now where this one was: a double click, or a second click soon after, must not undo the first
+    await new Promise((resolve) => setTimeout(resolve, 1500));
     await show();
   } catch (e) {
     $('queue').hidden = false;
@@ -185,6 +191,60 @@ function fillInstances(wanted) {
     .sort((a, b) => (a.environment_rank - b.environment_rank) || a.name.localeCompare(b.name));
   $('instance').replaceChildren(...mine.map((i) => el('option', { value: i.name, textContent: `${i.name} (${i.environment})`, selected: i.name === wanted })));
   show();
+}
+
+// An item's own address is its page with #<number>, such as /features?instance=local#12: opened at it, the page marks
+// that item and scrolls to it once. The number stays in the address only for the instance it was opened on.
+const openedOn = new URLSearchParams(location.search).get('instance');
+let scrolledToTarget = false;
+const targetId = () => (location.hash.match(/^#(\d+)$/) || [])[1];
+const keepHash = (name) => (name === openedOn ? location.hash : '');
+function markTarget(node, id) {
+  node.dataset.itemId = id;
+  if (String(id) === targetId()) node.classList.add('target');
+}
+function scrollToTarget(kindName, instanceName, say) {
+  const id = targetId();
+  if (!id || scrolledToTarget || instanceName !== openedOn) return;
+  scrolledToTarget = true;
+  const node = document.querySelector(`[data-item-id="${id}"]`);
+  if (node) node.scrollIntoView({ block: 'center' });
+  else say(`There is no ${kindName} ${id} on ${instanceName}.`);
+}
+window.addEventListener('hashchange', () => { scrolledToTarget = false; location.reload(); });
+
+// Delete, or Move to one of the other two kinds (observations, feature requests, goals). A moved item opens on its
+// new page; what was made of the old one (an answer, a plan, a measure) is said before and not kept.
+const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/goals' };
+const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
+const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
+const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Its plan is not kept; commits made for it stay.',
+  goal: 'Its steps stay as feature requests; its measure is not kept.' };
+function itemActions(kind, item, instanceName, afterDelete) {
+  const said = el('span', { className: 'said' });
+  const act = (label, title, ask, action, body, then) => {
+    const b = el('button', { type: 'button', textContent: label, title });
+    b.addEventListener('click', async () => {
+      if (!confirm(ask)) return;
+      b.disabled = true;
+      try {
+        const r = await fetch(`/api/items/${kind}/${item.id}/${action}?instance=` + encodeURIComponent(instanceName),
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const v = await r.json();
+        if (!r.ok) throw new Error(v.error || r.statusText);
+        said.textContent = '';
+        then(v);
+      } catch (e) { said.textContent = e.message; b.disabled = false; }
+    });
+    return b;
+  };
+  const moves = Object.keys(ITEM_PAGES).filter((to) => to !== kind).map((to) => act(`Move to ${ITEM_LISTS[to]}`,
+    `Make it a ${ITEM_NAMES[to]} instead, with the same text`,
+    `Make this ${ITEM_NAMES[kind]} a ${ITEM_NAMES[to]}? ${ITEM_LOST[kind]}`
+      + (to === 'goal' && item.attachment_chars ? ' The attached file is not kept: a goal has none.' : ''),
+    'move', { to }, (v) => { location.href = ITEM_PAGES[to] + '?instance=' + encodeURIComponent(instanceName) + '#' + v.id; }));
+  return [...moves, act('Delete', `Delete this ${ITEM_NAMES[kind]}`, `Delete this ${ITEM_NAMES[kind]}? ${ITEM_LOST[kind]}`,
+    'delete', {}, afterDelete), said];
 }
 
 // A button that runs `act`, shows its error next to it, and reads the list again
@@ -209,7 +269,17 @@ async function showLog(part, box) {
 
 function partItem(part) {
   const li = el('li', {}, [el('div', { className: 'part-title', textContent: part.title })]);
-  if (part.detail) li.append(el('p', { className: 'detail', textContent: part.detail }));
+  // The plain summary is for the person; the detail is Claude's brief for the builder, so it starts folded away.
+  // Parts planned before summaries existed have none, and show their detail as before.
+  if (part.summary) {
+    li.append(el('p', { className: 'part-summary', textContent: part.summary }));
+    if (part.detail) {
+      const builder = el('details', { className: 'builder', open: openDetails.has(part.id) },
+        [el('summary', { textContent: 'Instructions for the builder' }), el('p', { className: 'detail', textContent: part.detail })]);
+      builder.addEventListener('toggle', () => { if (builder.open) openDetails.add(part.id); else openDetails.delete(part.id); });
+      li.append(builder);
+    }
+  } else if (part.detail) li.append(el('p', { className: 'detail', textContent: part.detail }));
   if (part.fix_status) {
     let state = PART_STATES[part.fix_status] || part.fix_status;
     if (part.fix_status === 'running' && part.progress) state += `, started ${ago(part.progress.started)}. Now: ${part.progress.step}`;
@@ -250,16 +320,18 @@ function editor(request) {
   const draw = () => {
     box.replaceChildren(...editing.parts.map((part, i) => {
       const title = el('input', { type: 'text', value: part.title, 'aria-label': `Part ${i + 1} title` });
-      const detail = el('textarea', { value: part.detail, 'aria-label': `Part ${i + 1} detail` });
+      const summary = el('textarea', { value: part.summary || '', placeholder: 'Summary: what the part does and why, in plain words', 'aria-label': `Part ${i + 1} summary` });
+      const detail = el('textarea', { value: part.detail, placeholder: 'Instructions for the builder: what changes, where, and how it is tested', 'aria-label': `Part ${i + 1} instructions for the builder` });
       title.addEventListener('input', () => { part.title = title.value; });
+      summary.addEventListener('input', () => { part.summary = summary.value; });
       detail.addEventListener('input', () => { part.detail = detail.value; });
       const move = (by) => { const j = i + by; if (j < 0 || j >= editing.parts.length) return; [editing.parts[i], editing.parts[j]] = [editing.parts[j], editing.parts[i]]; draw(); };
       const up = el('button', { type: 'button', textContent: 'Up', disabled: i === 0 }); up.addEventListener('click', () => move(-1));
       const down = el('button', { type: 'button', textContent: 'Down', disabled: i === editing.parts.length - 1 }); down.addEventListener('click', () => move(1));
       const drop = el('button', { type: 'button', textContent: 'Remove' }); drop.addEventListener('click', () => { editing.parts.splice(i, 1); draw(); });
-      return el('div', { className: 'edit-part' }, [el('p', { className: 'meta', textContent: `Part ${request.parts.filter(done).length + i + 1}` }), title, detail, el('div', { className: 'actions' }, [up, down, drop])]);
+      return el('div', { className: 'edit-part' }, [el('p', { className: 'meta', textContent: `Part ${request.parts.filter(done).length + i + 1}` }), title, summary, detail, el('div', { className: 'actions' }, [up, down, drop])]);
     }));
-    const add = el('button', { type: 'button', textContent: 'Add a part' }); add.addEventListener('click', () => { editing.parts.push({ title: '', detail: '' }); draw(); });
+    const add = el('button', { type: 'button', textContent: 'Add a part' }); add.addEventListener('click', () => { editing.parts.push({ title: '', summary: '', detail: '' }); draw(); });
     const save = button('Save the parts', async () => { await api(`/api/wanted/${request.id}/parts`, { parts: editing.parts }); editing = null; });
     const cancel = el('button', { type: 'button', textContent: 'Cancel' }); cancel.addEventListener('click', () => { editing = null; show(); });
     box.append(el('div', { className: 'actions' }, [add, save, cancel, el('span', { className: 'said status error' })]));
@@ -272,10 +344,13 @@ const done = (part) => part.fix_status === 'committed' || part.fix_status === 's
 
 function requestItem(request) {
   const item = el('div', { className: 'item' }, [
-    el('p', { className: 'meta', textContent: `${fmt(request.ts)} · ${STATES[request.state] || request.state}` + (request.tests ? '' : ' · without tests')
+    el('p', { className: 'meta', textContent: `Feature request ${request.id} · ${fmt(request.ts)} · ${STATES[request.state] || request.state}` + (request.tests ? '' : ' · without tests')
       + (request.attachment_chars ? ` · attached ${request.attachment_name || 'a file'}` : '') }),
     el('p', { className: 'detail', textContent: request.text }),
   ]);
+  markTarget(item, request.id);
+  if (request.goal_id) item.append(el('p', { className: 'meta' }, ['A step towards ',
+    el('a', { href: '/goals?instance=' + encodeURIComponent(instance()) + '#' + request.goal_id, textContent: `goal ${request.goal_id}` })]));
   for (const note of request.notes) item.append(el('p', { className: 'detail meta', textContent: 'Added: ' + note }));
   if (request.planning) item.append(el('p', { className: 'status', textContent: `Claude is planning it, started ${ago(request.planning.started)}.` + (request.planning.step ? ` Now: ${request.planning.step}` : '') }));
   if (request.state === 'failed') item.append(el('p', { className: 'status error', textContent: request.plan_error }));
@@ -299,9 +374,9 @@ function requestItem(request) {
         'Build the next part; the note goes with it'));
     buttons.push(button('Plan again', () => api(`/api/wanted/${request.id}/plan`, { note: note.value }), 'Plan the parts not done yet again, with the note'));
     if (request.parts.some((p) => !done(p)))
-      buttons.push(button('Edit the parts', async () => { editing = { id: request.id, parts: request.parts.filter((p) => !done(p)).map((p) => ({ title: p.title, detail: p.detail })) }; }));
-    buttons.push(button('Remove', async () => { if (confirm('Remove this feature request? Commits made for it stay.')) await api(`/api/wanted/${request.id}/remove`, {}); }));
-    item.append(note, el('div', { className: 'actions' }, [...buttons, el('span', { className: 'said status error' })]));
+      buttons.push(button('Edit the parts', async () => { editing = { id: request.id, parts: request.parts.filter((p) => !done(p)).map((p) => ({ title: p.title, summary: p.summary || '', detail: p.detail })) }; }));
+    item.append(note, el('div', { className: 'actions' }, [...buttons, el('span', { className: 'said status error' })]),
+      el('div', { className: 'actions' }, itemActions('wanted', request, instance(), show)));
   }
   return item;
 }
@@ -310,7 +385,7 @@ async function show() {
   const name = instance();
   $('list-head').textContent = name ? `Feature requests on ${name}` : 'Feature requests';
   if (!name) return $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Choose an instance.' }));
-  history.replaceState(null, '', '/features?instance=' + encodeURIComponent(name));
+  history.replaceState(null, '', '/features?instance=' + encodeURIComponent(name) + keepHash(name));
   clearTimeout(timer);
   // While a note, a commit message or the parts are being written, the list is not drawn again under the person
   const writing = document.activeElement && document.activeElement.closest('#list') && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName);
@@ -318,12 +393,20 @@ async function show() {
     const answer = await api('/api/wanted');
     if (name !== instance()) return;
     $('queue').hidden = !(answer.unavailable || answer.waiting);
-    $('queue').textContent = answer.unavailable ? `Parts cannot be built here: ${answer.unavailable}.` : answer.waiting ? `The queue waits: ${answer.waiting}.` : '';
+    // A finding named in it (#57) links to it on the main page, and a feature request to it here
+    const linked = (text) => String(text).split(/(#\d+|\bfeature request \d+\b)/i).map((part) => {
+      const finding = part.match(/^#(\d+)$/), request = part.match(/^feature request (\d+)$/i);
+      return finding ? el('a', { href: '/#' + encodeURIComponent(name) + '/' + finding[1], textContent: part })
+        : request ? el('a', { href: '#' + request[1], textContent: part }) : part;
+    });
+    $('queue').replaceChildren(...(answer.unavailable ? [`Parts cannot be built here: ${answer.unavailable}.`]
+      : answer.waiting ? ['The queue waits: ', ...linked(answer.waiting), '.'] : []));
     showPauseButton(answer);
     const busy = answer.requests.some((r) => ['planning', 'building'].includes(r.state));
     if (busy) timer = setTimeout(show, FOLLOW_SECONDS * 1000);
     if (writing) { if (!busy) timer = setTimeout(show, FOLLOW_SECONDS * 1000); return; }
     $('list').replaceChildren(...(answer.requests.length ? answer.requests.map(requestItem) : [el('p', { className: 'meta', textContent: 'None yet.' })]));
+    scrollToTarget('feature request', name, (text) => { $('status').className = 'status error'; $('status').textContent = text; });
   } catch (e) {
     $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Could not read the feature requests: ' + e.message }));
   }

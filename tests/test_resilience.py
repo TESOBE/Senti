@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 
+import pytest
+
 from senti import fixer, resilience, wanted
 from senti.store import Store, now
 from test_fixer import cfg, trees  # noqa: F401 (fixtures)
@@ -53,8 +55,20 @@ def test_sonarcloud_ratings_duplication_and_coverage_are_scored():
     part = resilience.sonar_part({"reliability_rating": 1.0, "security_rating": 5.0, "duplicated_lines_density": 4.0,
                                   "coverage": 60.0})
     assert part["score"] == round((100 + 0 + 80 + 60) / 4)
-    assert {"name": "Security rating", "value": "E"} in part["items"]
+    items = {i["name"]: i for i in part["items"]}
+    assert items["Security rating"]["value"] == "E"
     assert resilience.sonar_part({})["score"] is None
+
+
+def test_each_issue_noted_offers_a_request_to_address_it():
+    part = resilience.sonar_part({"reliability_rating": 1.0, "security_rating": 3.0, "duplicated_lines_density": 2.0,
+                                  "coverage": 60.0})
+    issues = {i["name"]: i.get("issue") for i in part["items"]}
+    assert issues["Reliability rating"] is None and issues["Duplicated lines"] is None  # A, and within the gate
+    assert issues["Security rating"]["kind"] == "goal" and "from C to A" in issues["Security rating"]["text"]
+    assert "from 60 % to 80 %" in issues["Test coverage"]["text"]
+    long = resilience.issue("cryptography:x:" + ",".join(f"src/F{n}.scala:1" for n in range(50)), "wanted", "t")
+    assert len(long["key"]) <= 120 and long["key"] != resilience.issue(long["key"] + "1", "wanted", "t")["key"]
 
 
 def test_weak_cryptography_in_the_code_is_listed_but_not_in_its_tests(tmp_path):
@@ -182,3 +196,38 @@ def test_a_kind_of_bug_fixed_three_times_is_suggested_once(cfg, monkeypatch):
     assert resilience.suggest_for_recurring(cfg) == planned[0]
     assert resilience.suggest_for_recurring(cfg) is None
     assert "Missing or wrong Role check" in next(r for r in wanted.requests(cfg) if r["id"] == planned[0])["text"]
+
+
+def test_address_this_makes_a_feature_request_or_an_observation_once_per_issue(cfg, trees, monkeypatch):
+    source, worktree = trees
+    planned = []
+    prober(worktree, monkeypatch, MISSED, planned)
+    for _ in range(2):  # the second miss of the day gets no feature request by itself
+        assert resilience.probe(cfg, resilience.queue_probe(cfg)["queued"]) == "missed"
+    store = Store(cfg.db_path)
+    try:
+        store.db.execute("INSERT INTO resilience (git_commit, ts, committed_at, score, parts) VALUES ('abc', 1, 1, 50, ?)",
+                         (json.dumps({"sonar": resilience.sonar_part({"security_rating": 3.0})}),))
+        store.commit()
+    finally:
+        store.close()
+    shown = resilience.view([cfg], cfg)
+    first, second = sorted(shown["probes"], key=lambda p: p["id"])
+    assert first["wanted_id"] and "issue" not in first  # it links to its feature request instead
+    assert second["issue"]["kind"] == "wanted" and second["issue"]["addressed"] is None
+    made = resilience.address(cfg, second["issue"]["key"], "wanted", "Add a guard, as I wrote it")
+    assert made == {"kind": "wanted", "id": planned[-1]} and len(planned) == 2
+    assert next(r for r in wanted.requests(cfg) if r["id"] == made["id"])["text"] == "Add a guard, as I wrote it"
+    rating = shown["latest"]["parts"][0]["items"][0]["issue"]
+    noticed = resilience.address(cfg, rating["key"], "noticed", "Why is the security rating C?")
+    assert noticed["kind"] == "noticed" and resilience.address(cfg, rating["key"], "wanted", "again")["already"]
+    again = resilience.view([cfg], cfg)
+    assert "issue" not in max(again["probes"], key=lambda p: p["id"])  # now it links to the feature request
+    assert again["latest"]["parts"][0]["items"][0]["issue"]["addressed"] == {"kind": "noticed", "id": noticed["id"]}
+    store = Store(cfg.db_path)
+    try:
+        assert [n["text"] for n in store.noticed()] == ["Why is the security rating C?"]
+    finally:
+        store.close()
+    with pytest.raises(ValueError):
+        resilience.address(cfg, "probe:9", "email", "text")

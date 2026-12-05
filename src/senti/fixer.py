@@ -9,8 +9,11 @@ fixed yet. Claude may edit files in the worktree, run the build there and read g
 that passes, applies the change to the person's checkout and stages it (git apply --index, which refuses rather
 than touch a file with changes of their own), so it shows in their IDE. Once they have reviewed it, they press Stage
 (git add its files again, with any changes they made) and Commit on the page, or run the git commands it shows, or
-Discard it. Senti commits only when they press Commit. The next fix waits until they have committed or discarded
-it: one commit per fix. The parts of feature requests (wanted.py) share this queue, after the findings. Everything Claude did,
+Discard it. Senti commits only when they press Commit. The next fix is staged only once they have committed or discarded
+it: one commit per fix. Meanwhile Senti prepares the next findings in the queue in the background, up to AHEAD of
+them: each is fixed, tested and compiled in the worktree as usual, then kept as a patch (fix_status ready) instead of
+being staged. When the person's working tree is free, the oldest ready fix is staged; if their checkout has moved on
+since it was prepared, Senti first checks that it still applies and compiles there, and fixes it again if not. The parts of feature requests (wanted.py) share this queue, after the findings. Everything Claude did,
 tool results too, is kept with the finding (fix_steps) and shown on the page as it happens.
 """
 
@@ -18,6 +21,7 @@ import fcntl
 import getpass
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -44,11 +48,21 @@ _lock = threading.Lock()  # and across this process's instances
 COMMENT_MAX = 80  # a code comment a fix adds: one plain line
 COMMIT_MAX = 72  # the commit message: one short line in plain English, starting "Fix: "
 NOTICED_ATTACHMENT_MAX = 20_000  # of a file added to an observation, the end (the newest log lines) goes in the prompt
-LIMIT = re.compile(r"hit your .{0,30}limit|reached your .{0,30}limit|usage limit|rate.limit", re.I)  # Claude's plan
+LIMIT = re.compile(r"hit your .{0,30}limit|reached your .{0,30}limit|usage limit|rate_limit_error|\b429\b", re.I)  # Claude's plan
+LIMIT_SAID_MAX_CHARS = 500  # Claude Code says it is at the limit in a line; a longer result is Claude's own answer
+
+
+def at_usage_limit(error: str | None, result: str | None) -> bool:
+    """Whether a run that failed stopped at Claude's usage limit, from what Claude Code said: its error, and its result when that is short. Claude's own answer is never read for it, because an answer about the code (OBP-API's rate limits, for one) would otherwise pause the queue."""
+    if not error:
+        return False
+    said = result if result and len(result) <= LIMIT_SAID_MAX_CHARS else ""
+    return bool(LIMIT.search(f"{error} {said}"))
 OUTCOMES = ("Fixed:", "Already fixed:", "Not an issue:", "Could not fix:")  # how Claude's answer may start
 STILL_OPEN = ("open", "suggested", "accepted", "later")  # statuses Already fixed may change to fixed
 PAUSE_MINUTES = 30  # at the plan's usage limit the queue waits, rather than failing every finding left in it
 WAIT_SECONDS = 30  # how often a queue waiting for the person to commit or discard a fix looks again
+AHEAD = 3  # fixes Senti prepares in the background while the person reviews the one staged in their working tree
 _workers: set[str] = set()  # instances whose queue is being worked through
 _progress: dict[tuple[str, int], dict] = {}  # (instance, finding id) being fixed → its progress
 
@@ -92,14 +106,59 @@ def run_git(cwd: str, *args: str, data: str | None = None) -> subprocess.Complet
     return subprocess.run(["git", "-C", cwd, *args], input=data, capture_output=True, text=True, timeout=120)
 
 
+# What where_committed found, kept because the findings list asks it for every committed fix on each load, and each
+# git lookup takes a good part of a second in a large repository. Which remote branches have a commit changes only when
+# the remote branches do (a fetch or a push), and whether one commit includes another never changes.
+_git_dirs: dict[str, str] = {}  # checkout → its git folder (the common one, for a worktree)
+_pushed: dict[str, tuple[object, dict[str, list[str]]]] = {}  # checkout → (remote_refs then, by commit: branches)
+_includes: dict[tuple[str, str, str], bool] = {}  # (checkout, commit, running commit) → whether running includes it
+_cache_lock = threading.Lock()
+
+
+def remote_refs(source: str) -> object:
+    """Something that changes whenever the checkout's remote branches do (a fetch or a push): the times git last wrote
+    its remote refs, read from the files without running git; git's own list when they are not files (reftable)."""
+    with _cache_lock:
+        git_dir = _git_dirs.get(source)
+    if git_dir is None:
+        git_dir = str(Path(source, run_git(source, "rev-parse", "--git-common-dir").stdout.strip()).resolve())
+        with _cache_lock:
+            _git_dirs[source] = git_dir
+    remotes, packed = Path(git_dir, "refs", "remotes"), Path(git_dir, "packed-refs")
+    if not Path(git_dir, "refs").is_dir():
+        return run_git(source, "for-each-ref", "refs/remotes", "--format=%(refname) %(objectname)").stdout
+    stamps = [packed.stat().st_mtime_ns if packed.exists() else 0]
+    for folder, _, files in os.walk(remotes):  # a ref written anew is renamed into its folder, which changes too
+        stamps.append(os.stat(folder).st_mtime_ns)
+        stamps.extend(os.stat(os.path.join(folder, name)).st_mtime_ns for name in files)
+    return (len(stamps), max(stamps))
+
+
 def where_committed(source: str, sha: str, running: str | None) -> dict:
     """Where a committed fix is now: the remote branches that have it (as of the checkout's last fetch or push), and
     whether `running`, the commit the instance runs, includes it (None when unknown)."""
-    out = run_git(source, "branch", "-r", "--contains", sha, "--format=%(refname:short)")
-    pushed = [b for b in out.stdout.split() if not b.endswith("/HEAD")] if out.returncode == 0 else []
+    tips = remote_refs(source)
+    with _cache_lock:
+        kept_tips, by_sha = _pushed.get(source, (None, {}))
+        pushed = by_sha.get(sha) if kept_tips == tips else None
+    if pushed is None:
+        out = run_git(source, "branch", "-r", "--contains", sha, "--format=%(refname:short)")
+        pushed = [b for b in out.stdout.split() if not b.endswith("/HEAD")] if out.returncode == 0 else []
+        with _cache_lock:
+            kept_tips, by_sha = _pushed.get(source, (None, {}))
+            if kept_tips != tips:  # the remote branches moved: what was kept for the old ones goes
+                by_sha = {}
+            by_sha[sha] = pushed
+            _pushed[source] = (tips, by_sha)
     runs = None
-    if running and run_git(source, "cat-file", "-e", f"{running}^{{commit}}").returncode == 0:
-        runs = run_git(source, "merge-base", "--is-ancestor", sha, running).returncode == 0
+    if running:
+        key = (source, sha, running)
+        with _cache_lock:
+            runs = _includes.get(key)
+        if runs is None and run_git(source, "cat-file", "-e", f"{running}^{{commit}}").returncode == 0:
+            runs = run_git(source, "merge-base", "--is-ancestor", sha, running).returncode == 0
+            with _cache_lock:
+                _includes[key] = runs  # not kept while the checkout lacks the running commit: a fetch may bring it
     return {"sha": sha, "pushed_to": pushed, "running": runs}
 
 
@@ -258,7 +317,7 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
         row = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             raise ValueError(f"No finding {finding_id}")
-        already = row["fix_status"] in ("queued", "running", "staged", "committed")  # pressed again: nothing to add
+        already = row["fix_status"] in ("queued", "running", "ready", "staged", "committed")  # pressed again: nothing to add
         if not already:
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_tests = ? "
                              "WHERE id = ?", (0 if first else now(), int(tests), finding_id))
@@ -315,7 +374,7 @@ def fix_the_build(config: Config) -> dict:
     """Fix the build: a finding of what fails in the latest failing GitHub Actions run, queued ahead of the others."""
     failed = build.failure(config)
     if not failed:
-        raise ValueError("The build is not failing")
+        raise ValueError("The build is not failing: the latest finished run of each workflow passed")
     store = Store(config.db_path)
     try:
         finding_id = store.upsert_finding(build.as_finding(failed))
@@ -417,6 +476,36 @@ def _next_item(config: Config) -> tuple[str, int] | None:
     return ("probe", probe_id) if probe_id else None
 
 
+def _ready(config: Config) -> list[int]:
+    """The fixes prepared in the background, oldest first: the order they are staged in."""
+    store = Store(config.db_path)
+    try:
+        return [r[0] for r in store.db.execute("SELECT id FROM findings WHERE fix_status = 'ready' ORDER BY fix_at, id")]
+    finally:
+        store.close()
+
+
+def _first_queued(config: Config) -> bool:
+    """Whether a queued finding must go first (fix_at 0: Urgent, Fix the build, or paused at the usage limit): it is
+    fixed and staged before the fixes already prepared."""
+    store = Store(config.db_path)
+    try:
+        return store.db.execute("SELECT 1 FROM findings WHERE fix_status = 'queued' AND fix_at = 0 LIMIT 1").fetchone() is not None
+    finally:
+        store.close()
+
+
+def unprepare(config: Config, finding_id: int) -> None:
+    """Throw away a fix prepared in the background, so the finding can be queued again (with a new comment, say)."""
+    store = Store(config.db_path)
+    try:
+        store.db.execute("UPDATE findings SET fix_status = NULL, fix_patch = NULL, fix_base = NULL "
+                         "WHERE id = ? AND fix_status = 'ready'", (finding_id,))
+        store.commit()
+    finally:
+        store.close()
+
+
 def settled(source: str, patch: str, files: list[str]) -> tuple | None:
     """What became of a change Senti staged in the person's checkout, once nothing is staged there: ("committed", sha, branch, subject, with their changes), ("discarded",), or None while it is unstaged but still in the working tree (theirs or as Claude left it), where Stage brings it back."""
     if patch and run_git(source, "apply", "--cached", "-R", "--check", "-", data=patch).returncode == 0:
@@ -498,26 +587,48 @@ def waiting(config: Config) -> str | None:
     return None
 
 
+def _job(config: Config) -> tuple[str, int] | None | bool:
+    """What the worker does next: ("stage", id) a ready fix; ("finding", id) fix and stage one; ("prepare", id) fix one
+    in the background while the person's working tree is busy; ("part", id) or ("probe", id). True when there is
+    nothing to do yet (wait and look again), None when the queue is empty and nothing is ready."""
+    held = paused()  # read before waiting(), which settles what the person did
+    why = waiting(config)
+    ready = _ready(config)
+    if ready and not why and not _first_queued(config):
+        return "stage", ready[0]
+    item = _next_item(config)
+    if item is None:
+        return True if ready else None  # prepared fixes wait for the person's working tree
+    what, item_id = item
+    if held:
+        return True  # Pause queue: nothing starts, not even in the background
+    if what == "probe" or not why:
+        return item  # a probe stages nothing, so it need not wait for the person
+    if what == "finding" and len(ready) < AHEAD:
+        return "prepare", item_id
+    return True  # a feature request part waits its turn, as does a finding beyond AHEAD
+
+
 def _work(config: Config) -> None:
     from . import resilience, wanted
     try:
-        while (item := _next_item(config)) is not None:
-            what, item_id = item
-            # A probe stages nothing, so it need not wait for the person: only for Pause queue
-            if paused() if what == "probe" else waiting(config):
+        while (job := _job(config)) is not None:
+            if job is True:
                 time.sleep(WAIT_SECONDS)
                 continue
+            what, item_id = job
             Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
             with open(in_home(LOCK_FILE), "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another instance or process is fixing
                 if paused():  # paused while this waited for the other fix: it does not start
                     continue
                 try:
-                    status = (fix(config, item_id) if what == "finding" else wanted.build(config, item_id) if what == "part"
-                              else resilience.probe(config, item_id))
+                    status = (fix(config, item_id) if what == "finding" else fix(config, item_id, stage=False)
+                              if what == "prepare" else stage_ready(config, item_id) if what == "stage"
+                              else wanted.build(config, item_id) if what == "part" else resilience.probe(config, item_id))
                 except Exception as e:
                     logger.exception("Working on %s %s (%s) failed", what, item_id, config.name)
-                    if what == "finding":
+                    if what in ("finding", "prepare", "stage"):
                         _record(config, item_id, "failed", f"Could not fix: {e}"[:600])
                     elif what == "probe":
                         discard(config.fix_worktree, toolchain_of(config))  # a probe's mistake never stays
@@ -588,7 +699,13 @@ def ready_worktree(config: Config, log) -> str | None:
 
 def hand_over(config: Config, log, again: str) -> tuple[str | None, str, list[str]]:
     """Compile Claude's change in the worktree again and, if it compiles, stage it in the person's checkout; the worktree is clean after. Returns (why it was not staged or None, the patch, its files). `again` names the button that tries again (Try fixing again)."""
-    worktree, source, toolchain = config.fix_worktree, config.obp_api_source, toolchain_of(config)
+    problem, patch, files = checked_patch(config, log)
+    return (problem, patch, files) if problem else (stage_patch(config, log, patch, files, again), patch, files)
+
+
+def checked_patch(config: Config, log) -> tuple[str | None, str, list[str]]:
+    """Compile Claude's change in the worktree again and, if it compiles, take it as a patch; the worktree is clean after. Returns (why not or None, the patch, its files)."""
+    worktree, toolchain = config.fix_worktree, toolchain_of(config)
     log("sentinel", "Senti compiles the change again")
     if broken := compiles(worktree, toolchain):
         discard(worktree, toolchain)
@@ -598,16 +715,22 @@ def hand_over(config: Config, log, again: str) -> tuple[str | None, str, list[st
     patch = run_git(worktree, "diff", "--cached", "--binary").stdout
     files = git(worktree, "diff", "--cached", "--name-only").splitlines()
     discard(worktree, toolchain)
+    return None, patch, files
+
+
+def stage_patch(config: Config, log, patch: str, files: list[str], again: str) -> str | None:
+    """Stage a checked patch in the person's checkout. None when it is staged, else why not, in words."""
+    source = config.obp_api_source
     if why := waiting(config):
         log("sentinel", f"Not staged: {why}")
-        return f"Not staged: {why}.", patch, files
+        return f"Not staged: {why}."
     applied = run_git(source, "apply", "--index", "-", data=patch)
     if applied.returncode != 0:
         log("sentinel", f"Does not apply to your working tree:\n{applied.stderr.strip()[:1000]}")
         return (f"Not staged: it does not apply to your working tree, probably because you have changes of your own in "
-                f"{', '.join(files)}. Commit or undo them, then {again}."), patch, files
+                f"{', '.join(files)}. Commit or undo them, then {again}.")
     log("sentinel", f"Staged in your working tree: {', '.join(files)}")
-    return None, patch, files
+    return None
 
 
 def commit_staged(source: str, files: list[str], subject: str) -> tuple[str, str]:
@@ -640,8 +763,10 @@ def edited_message(message: str | None) -> str | None:
     return message
 
 
-def fix(config: Config, finding_id: int) -> str:
-    """Fix one finding, here and now, and record the outcome with it. Returns its fix_status."""
+def fix(config: Config, finding_id: int, stage: bool = True) -> str:
+    """Fix one finding, here and now, and record the outcome with it. Returns its fix_status. With `stage` False, or
+    when the person's working tree is busy by the time the fix is ready, it is kept as a ready patch instead of being
+    staged."""
     worktree, toolchain = config.fix_worktree, toolchain_of(config)
     store = Store(config.db_path)  # this thread's, for the log
     finding = dict(store.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone())
@@ -666,6 +791,7 @@ def fix(config: Config, finding_id: int) -> str:
         if problem := ready_worktree(config, log):
             _record(config, finding_id, "failed", f"Not fixed: {problem}"[:2000])
             return "failed"
+        base = git(worktree, "rev-parse", "HEAD")  # the commit the fix is made against
 
         comments, known_classes = comments_of(store, finding_id), classes.known(store)
         if comments:
@@ -676,7 +802,7 @@ def fix(config: Config, finding_id: int) -> str:
         error, cost, result, _ = run_claude(command(config, prompt(finding, worktree, toolchain, comments, known_classes, tests := finding["fix_tests"] != 0, noticed)), {}, TIMEOUT_MINUTES, log,
                                             threading.Event(), full=True)
         logger.info("Fixing finding %s (%s) cost $%.2f", finding_id, config.name, cost or 0)
-        if error and LIMIT.search(f"{error} {result or ''}"):
+        if at_usage_limit(error, result):
             discard(worktree, toolchain)
             again = time.strftime("%H:%M", time.localtime(now() + PAUSE_MINUTES * 60))
             log("sentinel", f"Claude's usage limit: paused until {again}")
@@ -702,19 +828,67 @@ def fix(config: Config, finding_id: int) -> str:
             log("sentinel", f"Nothing to stage: {answer or error or 'no answer'}")
             _record(config, finding_id, status, answer or error or "No answer")
             return status
-        problem, patch, files = hand_over(config, log, "Try fixing again")
+        problem, patch, files = checked_patch(config, log)
+        if not problem and stage and not waiting(config):
+            problem = stage_patch(config, log, patch, files, "Try fixing again")
+            status = "staged"
+        elif not problem:
+            log("sentinel", "Ready: Senti stages it in your working tree when nothing else is staged there")
+            status = "ready"
         if problem:
             _record(config, finding_id, "failed", f"{problem}\n{answer}"[:2000])
             return "failed"
         message = commit_message(result, finding)
-        _record(config, finding_id, "staged", answer, message=message, files=json.dumps(files), patch=patch)
+        _record(config, finding_id, status, answer, message=message, files=json.dumps(files), patch=patch, base=base)
         if bug_class := classes.parse(result):
             store.db.execute("UPDATE findings SET bug_class = ? WHERE id = ?", (bug_class, finding_id))
             store.commit()
-        return "staged"
+        return status
     finally:
         with _lock:
             _progress.pop(key, None)
+        store.close()
+
+
+def stage_ready(config: Config, finding_id: int) -> str:
+    """Stage a fix prepared in the background in the person's working tree. If their checkout moved on since it was
+    prepared, Senti first applies it there in its worktree and compiles it again; when it no longer applies or compiles,
+    the finding goes back to the head of the queue to be fixed again from the current code. Returns its fix_status."""
+    worktree, source, toolchain = config.fix_worktree, config.obp_api_source, toolchain_of(config)
+    store = Store(config.db_path)  # this thread's, for the log, which goes on from the preparation's
+
+    def log(kind: str, text: str) -> None:
+        store.db.execute("INSERT INTO fix_steps (finding_id, ts, kind, text) VALUES (?, ?, ?, ?)",
+                         (finding_id, now(), kind, text))
+        store.commit()
+
+    try:
+        row = dict(store.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone())
+        patch, files = row["fix_patch"] or "", json.loads(row["fix_files"] or "[]")
+        head = git(source, "rev-parse", "HEAD")
+        if head != row["fix_base"]:
+            log("sentinel", f"Your working tree moved on to {head[:12]} since Senti prepared this fix: Senti checks it "
+                            "still applies and compiles there")
+            if problem := ready_worktree(config, log):
+                _record(config, finding_id, "failed", f"Not staged: {problem}"[:2000], patch=None)
+                return "failed"
+            applied = run_git(worktree, "apply", "--index", "-", data=patch)
+            problem = None if applied.returncode == 0 else "it no longer applies"
+            if not problem:
+                problem, patch, files = checked_patch(config, log)
+            else:
+                discard(worktree, toolchain)
+            if problem:
+                log("sentinel", "Out of date: it goes back to the head of the queue to be fixed again")
+                _record(config, finding_id, "queued", "Senti prepared this fix against an older commit, and it no longer "
+                        "applies or compiles: it is being fixed again from your current code.", at=0, patch=None, base=None)
+                return "queued"
+        if problem := stage_patch(config, log, patch, files, "Try fixing again"):
+            _record(config, finding_id, "failed", f"{problem}\n{row['fix'] or ''}"[:2000], patch=None)
+            return "failed"
+        _record(config, finding_id, "staged", row["fix"], files=json.dumps(files), patch=patch, base=head)
+        return "staged"
+    finally:
         store.close()
 
 

@@ -152,6 +152,14 @@ def test_code_findings_go_to_the_services_first_instance_whatever_the_run_asks(s
         cli.main(["--instance", "cohort-local", "findings", "list"])
 
 
+def test_findings_import_refuses_a_second_file(setup, monkeypatch, capsys):
+    held_to(monkeypatch, held.service_env("node"))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["findings", "import", "a.json", "--service", "node", "b.json"])
+    assert e.value.code == 2
+    assert "unrecognized arguments: b.json" in capsys.readouterr().err
+
+
 def test_a_code_finding_keeps_its_origin_when_raised_again(setup):
     store = Store(setup["node-a"].db_path)
     try:

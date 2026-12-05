@@ -65,6 +65,13 @@ footer.from a { color: inherit; }
 .status.missed { color: #B3261E; }
 button { font: inherit; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--accent); cursor: pointer; }
 button:disabled { opacity: 0.6; cursor: default; }
+.address { margin: 6px 0 4px; }
+.address button { font-size: 14px; padding: 3px 10px; }
+.address form { display: grid; gap: 8px; margin-top: 4px; }
+.address textarea { font: 14px/1.5 var(--sans); width: 100%; min-height: 120px; padding: 8px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.address fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.address .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 select { font: inherit; padding: 4px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
 </style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
@@ -79,6 +86,7 @@ select { font: inherit; padding: 4px 8px; background: var(--surface); color: var
 <main>
 <h1>Resilience</h1>
 <p class="lead">How well the code resists careless changes, at each commit, scored from 0 to 100. Higher is better: a high score means a careless change is likely to be caught before it does harm. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
+<p>Each issue noted has an Address this button. It offers a request for you to edit, then send as a goal, which Senti works towards a step at a time and marks met when the issue is gone, as a feature request, which Claude plans and builds when you press Go, or as an observation, which the analyst looks into now.</p>
 <div id="now"><p>Loading…</p></div>
 <h2>Trend</h2>
 <div id="trend"></div>
@@ -105,6 +113,61 @@ const HOW = {
   cryptography: 'Cryptography: weak or quantum-breakable cryptography found in the code (not its tests), and whether the post-quantum key exchange is configured. Found by pattern, so check each place.',
 };
 
+const KINDS = { goal: 'Goal', wanted: 'Feature request', noticed: 'Observation' };
+const PAGES = { goal: '/goals', wanted: '/features', noticed: '/make-observation' };
+let kept = null;  // the instance that keeps the score, and what is made from its issues
+const addressedLink = (a) => el('a', {
+  href: PAGES[a.kind] + '?instance=' + encodeURIComponent(kept || instance) + '#' + a.id,
+  textContent: `${KINDS[a.kind]} ${a.id}` });
+
+// Address this: the issue's suggested request, to edit, sent as a goal (Senti works towards it a step a day), a feature
+// request (Claude plans it, and builds it when you press Go) or an observation (the analyst looks into it now). Each
+// issue is addressed once.
+function addressBox(found) {
+  const box = el('div', { className: 'address' });
+  if (found.addressed) {
+    box.append(el('span', { className: 'meta', textContent: 'Addressed: ' }), addressedLink(found.addressed));
+    return box;
+  }
+  const open = el('button', { type: 'button', textContent: 'Address this',
+    title: 'Make this a feature request or an observation in Senti, with the text below for you to edit' });
+  open.addEventListener('click', () => {
+    const text = el('textarea', { value: found.text, ariaLabel: 'What should be done' });
+    const choice = (kind) => el('label', {}, [el('input', { type: 'radio', name: `kind-${found.key}`, value: kind, checked: kind === found.kind }),
+      ` ${KINDS[kind]}`]);
+    const said = el('span', { className: 'meta' });
+    const send = el('button', { type: 'submit', textContent: 'Send' });
+    const cancel = el('button', { type: 'button', textContent: 'Cancel' });
+    const form = el('form', {}, [text,
+      el('fieldset', {}, [el('legend', { className: 'meta', textContent: 'Send it as' }), choice('goal'), choice('wanted'), choice('noticed')]),
+      el('div', { className: 'row' }, [send, cancel, said])]);
+    cancel.addEventListener('click', () => box.replaceChildren(open));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      send.disabled = true;
+      said.textContent = 'Sending…';
+      const kind = form.querySelector('input[type=radio]:checked').value;
+      try {
+        const r = await fetch('/api/resilience/address?instance=' + encodeURIComponent(instance), { method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: found.key, kind, text: text.value }) });
+        const v = await r.json();
+        if (!r.ok) throw new Error(v.error || r.status);
+        found.addressed = { kind: v.kind, id: v.id };
+        box.replaceChildren(el('span', { className: 'meta', textContent: v.already ? 'Addressed already: ' : 'Sent: ' }),
+          addressedLink(found.addressed),
+          ...(v.not_started ? [el('span', { className: 'meta', textContent: ` (not looked into yet: ${v.not_started})` })] : []));
+      } catch (err) {
+        said.textContent = `Could not send it: ${err.message}`;
+        send.disabled = false;
+      }
+    });
+    box.replaceChildren(form);
+    text.focus();
+  });
+  box.append(open);
+  return box;
+}
+
 function partCard(p) {
   return el('article', { className: 'item part' }, [
     el('h2', {}, [el('span', { textContent: `${p.name} (weight ${p.weight})` }),
@@ -113,6 +176,7 @@ function partCard(p) {
     ...(p.items?.length ? [el('ul', {}, p.items.map((i) => el('li', {}, [
       el('span', { textContent: `${i.name}: ${i.value}` }),
       ...(i.places?.length ? [el('div', { className: 'places', textContent: i.places.join('\n') , style: 'white-space: pre-line' })] : []),
+      ...(i.issue ? [addressBox(i.issue)] : []),
     ])))] : []),
   ]);
 }
@@ -139,7 +203,8 @@ function probeCard(p) {
     ...(p.mistake ? [el('p', { textContent: `Mistake: ${p.mistake}` })] : []),
     ...(p.files?.length ? [el('p', { className: 'places', textContent: p.files.join(', ') })] : []),
     ...(p.caught_by ? [el('p', { textContent: (p.status === 'caught' ? 'Caught by: ' : 'Ran: ') + p.caught_by })] : []),
-    ...(p.wanted_id ? [el('p', {}, [el('a', { href: `/features?instance=${encodeURIComponent(instance)}`, textContent: `Feature request ${p.wanted_id}: a guard for it` })])] : []),
+    ...(p.wanted_id ? [el('p', {}, [el('a', { href: `/features?instance=${encodeURIComponent(kept || instance)}#${p.wanted_id}`, textContent: `Feature request ${p.wanted_id}: a guard for it` })])] : []),
+    ...(p.issue ? [addressBox(p.issue)] : []),
     ...(p.status === 'failed' && p.answer ? [el('p', { className: 'meta', textContent: p.answer })] : []),
   ]);
 }
@@ -149,6 +214,7 @@ async function load() {
   const v = await r.json();
   if (!r.ok) throw new Error(v.error || r.status);
   instance = instance || v.instance;
+  kept = v.instance;
   const latest = v.latest;
   document.getElementById('now').replaceChildren(...(latest ? [
     el('div', { className: 'score' }, [el('span', { className: 'n', textContent: latest.score ?? '—' }), el('span', { className: 'of', textContent: 'out of 100 (higher is better)' })]),
@@ -184,7 +250,8 @@ document.getElementById('probe').addEventListener('click', async () => {
       document.getElementById('pick').hidden = false;
     }
     await load();
-    setInterval(() => load().catch(() => {}), 30000);
+    // Not while an Address this form is open: reloading would throw away what the person is writing
+    setInterval(() => { if (!document.querySelector('.address form')) load().catch(() => {}); }, 30000);
   } catch (e) {
     document.getElementById('now').replaceChildren(el('p', { textContent: `Could not load the Resilience score: ${e.message}` }));
   }

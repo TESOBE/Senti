@@ -520,6 +520,27 @@ def test_where_a_committed_fix_is_now_pushed_and_running(tmp_path):
     assert fixer.where_committed(source, fix, "abcdef1")["running"] is None  # a commit the checkout does not have
 
 
+def test_where_a_fix_is_is_looked_up_in_git_again_only_when_the_remote_branches_move(tmp_path, monkeypatch):
+    source, remote = str(tmp_path / "repo"), str(tmp_path / "remote.git")
+    def g(*args):
+        return fixer.git(source, *args)
+    subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "develop", source], check=True)
+    g("config", "user.email", "t@example.com"), g("config", "user.name", "T")
+    g("commit", "-q", "--allow-empty", "-m", "the fix")
+    fix = g("rev-parse", "HEAD")
+    g("remote", "add", "origin", remote)
+    asked = []
+    real = fixer.run_git
+    monkeypatch.setattr(fixer, "run_git", lambda cwd, *args, **kw: (asked.append(args[0]), real(cwd, *args, **kw))[1])
+    assert fixer.where_committed(source, fix, fix) == {"sha": fix, "pushed_to": [], "running": True}
+    asked.clear()
+    assert fixer.where_committed(source, fix, fix)["pushed_to"] == [] and asked == []  # kept: no git at all
+    real(source, "push", "-q", "origin", "develop")
+    assert fixer.where_committed(source, fix, fix)["pushed_to"] == ["origin/develop"]  # the push is seen at once
+    assert asked == ["branch"]  # and whether the running commit has it was kept
+
+
 def test_a_fix_is_asked_for_short_plain_comments():
     text = fixer.prompt({"title": "t", "evidence": "e", "hypothesis": "h", "files": "[]", "suggested_fix": "f"}, "/w",
                         TOOLCHAIN)
@@ -616,3 +637,119 @@ def test_an_apps_fixes_are_made_in_a_worktree_of_its_own_checkout(monkeypatch, t
     assert config_module.Config.from_env("local").fix_worktree == "/src/OBP-API-sentinel-fixes"
     portal = config_module.Config.from_env("local-portal")
     assert portal.fix_worktree == "/src/OBP-Frontend-sentinel-fixes" and portal.folder == "apps/portal"
+
+
+def test_only_claude_codes_own_words_mean_the_usage_limit():
+    # What Claude Code says at the limit pauses the queue
+    assert fixer.at_usage_limit("Claude Code stopped: success", "Claude AI usage limit reached|1764763200")
+    assert fixer.at_usage_limit("Claude Code stopped: success", "You've hit your limit · resets 5pm")
+    assert fixer.at_usage_limit('API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}', None)
+    # A run that worked, or failed for another reason, does not, even when Claude's answer is about rate limits
+    assert not fixer.at_usage_limit(None, "Claude AI usage limit reached")
+    assert not fixer.at_usage_limit("Claude Code stopped: error_max_budget_usd", "The rate limit in RateLimitingUtil is checked twice. " * 20)
+    assert not fixer.at_usage_limit("Timed out after 45 minutes", None)
+    assert not fixer.at_usage_limit("Claude Code stopped: error_during_execution", "Fixed: the rate-limit header")
+
+
+def findings(cfg, n):
+    """`n` different findings."""
+    store = Store(cfg.db_path)
+    try:
+        return [finding(store, key=f"k{i}") for i in range(n)]
+    finally:
+        store.close()
+
+
+def claude_editing(worktree, name, text="fixed\n"):
+    """Claude, fixing by writing `text` into obp-api/src/`name`."""
+    def run(*args, **kwargs):
+        (worktree / "obp-api/src" / name).write_text(text)
+        return None, 0.5, FIXED, None
+    return run
+
+
+def test_while_a_fix_is_staged_the_next_ones_are_prepared_in_the_background_up_to_three(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    first, *others = findings(cfg, 5)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala"))
+    assert fixer.fix(cfg, first) == "staged"
+    for fid in others:
+        fixer.queue(cfg, fid)
+    assert fixer._job(cfg) == ("prepare", others[0])  # the person's working tree is busy: prepare, do not stage
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    assert fixer.fix(cfg, others[0], stage=False) == "ready"
+    assert not (source / "obp-api/src/C.scala").exists()  # only kept as a patch: the working tree has the first fix only
+    assert row(cfg, others[0])["fix_base"] == fixer.git(str(source), "rev-parse", "HEAD")
+    for fid in others[1:3]:
+        fixer.fix(cfg, fid, stage=False)
+    assert fixer._ready(cfg) == others[:3]
+    assert fixer._job(cfg) is True  # three ahead: the fourth waits
+    assert fixer.queue(cfg, others[0])["already"]  # Fix this again on a prepared fix adds nothing
+
+
+def test_a_prepared_fix_is_staged_once_the_persons_working_tree_is_free(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    first, second = findings(cfg, 2)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala"))
+    fixer.fix(cfg, first)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    fixer.fix(cfg, second, stage=False)
+    assert fixer._job(cfg) is True  # nothing queued: the prepared fix waits for the staged one to be committed
+    fixer.git(str(source), "commit", "-qm", "The first fix")  # the working tree moved on: C.scala still applies
+    assert fixer._job(cfg) == ("stage", second)
+    assert fixer.stage_ready(cfg, second) == "staged"
+    assert (source / "obp-api/src/C.scala").read_text() == "fixed\n"
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/C.scala"
+    assert row(cfg, second)["fix_message"] == "Fix: Update Customer Address checks the bank"
+
+
+def test_a_prepared_fix_that_no_longer_applies_is_fixed_again_first(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    first, second = findings(cfg, 2)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala"))
+    fixer.fix(cfg, first)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala", "fixed another way\n"))
+    fixer.fix(cfg, second, stage=False)  # made against the code before the first fix: both change A.scala
+    fixer.git(str(source), "commit", "-qm", "The first fix")
+    assert fixer.stage_ready(cfg, second) == "queued"
+    f = row(cfg, second)
+    assert f["fix_at"] == 0 and f["fix_patch"] is None and "fixed again" in f["fix"]
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""  # nothing staged
+    assert fixer.git(str(worktree), "status", "--porcelain") == ""  # Senti's worktree is clean again
+
+
+def test_a_fix_finished_while_the_person_staged_something_is_kept_ready_not_failed(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    fid = new_finding(cfg)
+    (source / "obp-api/src/B.scala").write_text("mine, staged\n")
+    fixer.git(str(source), "add", "obp-api/src/B.scala")
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala"))
+    assert fixer.fix(cfg, fid) == "ready"
+    assert (source / "obp-api/src/A.scala").read_text() == "broken\n"
+
+
+def test_an_urgent_finding_is_fixed_and_staged_before_the_prepared_ones(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    prepared, urgent = findings(cfg, 2)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    fixer.fix(cfg, prepared, stage=False)
+    fixer.queue(cfg, urgent, first=True)
+    assert fixer._job(cfg) == ("finding", urgent)
+
+
+def test_a_prepared_fix_can_be_thrown_away_to_queue_it_again(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    fid = new_finding(cfg)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    fixer.fix(cfg, fid, stage=False)
+    fixer.unprepare(cfg, fid)
+    assert fixer.queue(cfg, fid) == {"fix_status": "queued", "already": False}

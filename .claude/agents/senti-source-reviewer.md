@@ -112,8 +112,9 @@ finding nothing is the usual, good result.
      elsewhere; false when it works without one, or the id is easy to come by (listed to them, in a response they
      can get, sequential). Such findings are fixed later: their priority is lowered.
 
-   - `in_focus`: when the prompt gives the person's focus for the service, true when the finding falls within
-     it, false when not; leave it out when there is no focus. Senti raises the priority of findings in focus by
+   - `in_focus`: when the prompt gives the person's focus or goals for the service, true when the finding falls
+     within the focus, stands in the way of a goal or would move towards one, false when not; leave it out when
+     there is neither. Senti raises the priority of findings in focus by
      itself: do not change `impact` or `confidence` for it.
 
    Start `evidence` with "Whilst reading the source code at <commit> I noticed", the commit short (its first 9

@@ -227,7 +227,8 @@ def cmd_wanted(args, config: Config, store: Store) -> None:
     for i, question in enumerate(request["questions"], start=1):
         print(f"  Question {i}: {question}")
     for part in request["parts"]:
-        print(f"\n{part['position']}. {part['title']} [{part['fix_status'] or 'not built yet'}]\n{part['detail']}")
+        print(f"\n{part['position']}. {part['title']} [{part['fix_status'] or 'not built yet'}]"
+              + (f"\n{part['summary']}" if part["summary"] else "") + f"\n{part['detail']}")
         if part["fix"]:
             print(f"  {part['fix']}")
 
@@ -587,7 +588,12 @@ def main(argv: list[str] | None = None) -> None:
     add_ui_arguments(p)
     p.set_defaults(func=cmd_ui, all_instances=True)
 
-    args = parser.parse_args(argv)
+    args, extra = parser.parse_known_args(argv)
+    # the findings file may come after --service as well as before it
+    if args.command == "findings" and not args.file and len(extra) == 1 and not extra[0].startswith("-"):
+        args.file, extra = extra[0], []
+    if extra:
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "findings" and args.action == "import" and not args.file:
         parser.error("findings import needs a file")
     if args.command == "source" and args.action in ("done", "seen"):

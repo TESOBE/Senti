@@ -141,6 +141,43 @@ def test_the_person_can_edit_reorder_and_remove_parts(cfg, monkeypatch):
         wanted.save_parts(cfg, wanted_id, [{"title": " "}])
 
 
+def test_each_part_keeps_a_plain_summary_for_the_person_apart_from_the_builders_detail(cfg, monkeypatch):
+    plan = {**PLAN, "parts": [{"title": "Add the export", "summary": "Lets you  download the findings\n as a CSV file.",
+                               "detail": "- In A.scala, add export().\n- Test it in ATest.scala."},
+                              {"title": "Add the button", "detail": "In B.scala."}]}  # an older plan's part has no summary
+    wanted_id = planned(cfg, monkeypatch, plan)
+    first, second = request(cfg, wanted_id)["parts"]
+    assert first["summary"] == "Lets you download the findings as a CSV file."
+    assert first["detail"] == "- In A.scala, add export().\n- Test it in ATest.scala."
+    assert second["summary"] is None and second["detail"] == "In B.scala."
+    wanted.save_parts(cfg, wanted_id, [{"title": "Add the button", "summary": "A button for it.", "detail": "In B.scala."}])
+    assert [(p["summary"], p["detail"]) for p in request(cfg, wanted_id)["parts"]] == [("A button for it.", "In B.scala.")]
+    with pytest.raises(ValueError):
+        wanted.save_parts(cfg, wanted_id, [{"title": "Add the button", "summary": ["not", "text"]}])
+
+
+def test_the_planner_is_asked_for_a_summary_for_the_person_and_a_detail_for_the_builder():
+    text = wanted.plan_prompt({"text": "Export the findings", "attachment": None, "attachment_name": None, "notes": None},
+                              [], "", "/src")
+    assert '"summary": "<one or two plain sentences for the person' in text and "for the builder" in text
+
+
+def test_a_database_made_before_part_summaries_gets_the_column(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE wanted_parts (id INTEGER PRIMARY KEY, wanted_id INTEGER NOT NULL, position INTEGER NOT NULL, "
+               "title TEXT NOT NULL, detail TEXT NOT NULL, comment TEXT, fix_status TEXT, fix TEXT, fix_at INTEGER, "
+               "fix_message TEXT, fix_files TEXT, fix_patch TEXT)")
+    db.commit()
+    db.close()
+    store = Store(path)
+    try:
+        assert "summary" in {r[1] for r in store.db.execute("PRAGMA table_info(wanted_parts)")}
+    finally:
+        store.close()
+
+
 def test_the_page_adds_plans_and_starts_a_request(cfg, trees, monkeypatch):
     import threading
     from http.server import ThreadingHTTPServer

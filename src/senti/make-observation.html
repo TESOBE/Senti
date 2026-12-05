@@ -44,6 +44,7 @@ table { border-collapse: collapse; } th, td { border: 1px solid var(--line); pad
 li { margin: 4px 0; }
 .source { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 40px; }
 .item { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+.item.target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .item h2 { font-size: 17px; margin: 0 0 4px; padding: 0; border: 0; }
 .meta { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
 .item p { margin: 4px 0; }
@@ -56,6 +57,10 @@ label { display: block; font-weight: 600; margin: 20px 0 4px; }
 select, textarea, input[type=file] { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; }
 select { width: auto; min-width: 280px; }
 textarea { min-height: 160px; resize: vertical; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
+.actions button { font: inherit; font-size: 14px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: inherit; cursor: pointer; }
+.actions button:disabled { opacity: .6; cursor: default; }
+.said { color: #9A3A0A; font-size: 14px; }
 button.primary { font: inherit; font-weight: 600; margin-top: 20px; padding: 8px 18px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
 button.primary:disabled { opacity: .6; cursor: default; }
 .status { margin: 12px 0 0; }
@@ -105,6 +110,60 @@ const FOLLOW_SECONDS = 5;  // how often the page looks again while the analyst i
 let followTimer = null, waitUntil = 0;  // after adding one, wait this long for its analysis to start
 const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? 'just now' : `${m} min ago`; };
 
+// An item's own address is its page with #<number>, such as /features?instance=local#12: opened at it, the page marks
+// that item and scrolls to it once. The number stays in the address only for the instance it was opened on.
+const openedOn = new URLSearchParams(location.search).get('instance');
+let scrolledToTarget = false;
+const targetId = () => (location.hash.match(/^#(\d+)$/) || [])[1];
+const keepHash = (name) => (name === openedOn ? location.hash : '');
+function markTarget(node, id) {
+  node.dataset.itemId = id;
+  if (String(id) === targetId()) node.classList.add('target');
+}
+function scrollToTarget(kindName, instanceName, say) {
+  const id = targetId();
+  if (!id || scrolledToTarget || instanceName !== openedOn) return;
+  scrolledToTarget = true;
+  const node = document.querySelector(`[data-item-id="${id}"]`);
+  if (node) node.scrollIntoView({ block: 'center' });
+  else say(`There is no ${kindName} ${id} on ${instanceName}.`);
+}
+window.addEventListener('hashchange', () => { scrolledToTarget = false; location.reload(); });
+
+// Delete, or Move to one of the other two kinds (observations, feature requests, goals). A moved item opens on its
+// new page; what was made of the old one (an answer, a plan, a measure) is said before and not kept.
+const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/goals' };
+const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
+const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
+const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Its plan is not kept; commits made for it stay.',
+  goal: 'Its steps stay as feature requests; its measure is not kept.' };
+function itemActions(kind, item, instanceName, afterDelete) {
+  const said = el('span', { className: 'said' });
+  const act = (label, title, ask, action, body, then) => {
+    const b = el('button', { type: 'button', textContent: label, title });
+    b.addEventListener('click', async () => {
+      if (!confirm(ask)) return;
+      b.disabled = true;
+      try {
+        const r = await fetch(`/api/items/${kind}/${item.id}/${action}?instance=` + encodeURIComponent(instanceName),
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const v = await r.json();
+        if (!r.ok) throw new Error(v.error || r.statusText);
+        said.textContent = '';
+        then(v);
+      } catch (e) { said.textContent = e.message; b.disabled = false; }
+    });
+    return b;
+  };
+  const moves = Object.keys(ITEM_PAGES).filter((to) => to !== kind).map((to) => act(`Move to ${ITEM_LISTS[to]}`,
+    `Make it a ${ITEM_NAMES[to]} instead, with the same text`,
+    `Make this ${ITEM_NAMES[kind]} a ${ITEM_NAMES[to]}? ${ITEM_LOST[kind]}`
+      + (to === 'goal' && item.attachment_chars ? ' The attached file is not kept: a goal has none.' : ''),
+    'move', { to }, (v) => { location.href = ITEM_PAGES[to] + '?instance=' + encodeURIComponent(instanceName) + '#' + v.id; }));
+  return [...moves, act('Delete', `Delete this ${ITEM_NAMES[kind]}`, `Delete this ${ITEM_NAMES[kind]}? ${ITEM_LOST[kind]}`,
+    'delete', {}, afterDelete), said];
+}
+
 function fillInstances(wanted) {
   const service = $('service').value;
   const mine = instances.filter((i) => i.service === service)
@@ -117,7 +176,7 @@ async function showEarlier() {
   const name = $('instance').value;
   $('earlier-head').textContent = name ? `Earlier observations on ${name}` : 'Earlier observations';
   if (!name) return $('earlier').replaceChildren(el('p', { className: 'meta', textContent: 'Choose an instance.' }));
-  history.replaceState(null, '', '/make-observation?instance=' + encodeURIComponent(name));
+  history.replaceState(null, '', '/make-observation?instance=' + encodeURIComponent(name) + keepHash(name));
   try {
     const r = await fetch('/api/noticed?instance=' + encodeURIComponent(name));
     const answer = await r.json();
@@ -130,13 +189,16 @@ async function showEarlier() {
     if (waiting && running) $('working').textContent = `The analyst is at work, started ${ago(running.started_at)}.` + (running.step ? ` Now: ${running.step}` : '');
     clearTimeout(followTimer);
     if (waiting && (running || Date.now() < waitUntil)) followTimer = setTimeout(showEarlier, FOLLOW_SECONDS * 1000);
-    $('earlier').replaceChildren(...(list.length ? list.map((n) => el('div', { className: 'item' }, [
-      el('p', { className: 'meta', textContent: fmt(n.ts) + (n.attachment_chars ? ` · attached ${n.attachment_name || 'a file'} (${n.attachment_chars.toLocaleString()} characters)` : '') }),
+    const findingLink = (n) => el('a', { href: '/#' + encodeURIComponent(name) + '/' + n.finding_id, textContent: `finding #${n.finding_id}: ${n.finding_title}` });
+    $('earlier').replaceChildren(...(list.length ? list.map((n) => { const item = el('div', { className: 'item' }, [
+      el('p', { className: 'meta', textContent: `Observation ${n.id} · ` + fmt(n.ts) + (n.attachment_chars ? ` · attached ${n.attachment_name || 'a file'} (${n.attachment_chars.toLocaleString()} characters)` : '') }),
       el('p', { textContent: n.text }),
-      el('p', { className: 'meta', textContent: n.answered_at
-        ? `Looked into ${fmt(n.answered_at)}` + (n.finding_id ? ` · finding #${n.finding_id}: ${n.finding_title}` : ' · no finding') + `. ${n.answer}`
-        : 'Not looked into yet.' }),
-    ])) : [el('p', { className: 'meta', textContent: 'None yet.' })]));
+      el('p', { className: 'meta' }, n.answered_at
+        ? [`Looked into ${fmt(n.answered_at)} · `, ...(n.finding_id ? [findingLink(n)] : ['no finding']), `. ${n.answer}`]
+        : ['Not looked into yet.']),
+      el('div', { className: 'actions' }, itemActions('noticed', n, name, showEarlier)),
+    ]); markTarget(item, n.id); return item; }) : [el('p', { className: 'meta', textContent: 'None yet.' })]));
+    scrollToTarget('observation', name, (text) => { $('status').className = 'status error'; $('status').textContent = text; });
   } catch (e) {
     $('earlier').replaceChildren(el('p', { className: 'meta', textContent: 'Could not read the earlier observations: ' + e.message }));
   }

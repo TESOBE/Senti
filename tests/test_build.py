@@ -232,3 +232,24 @@ def test_an_open_finding_is_read_again_once_after_a_restart(monkeypatch, config)
     assert build.record(config)["added"] == 1 and build.record(config)["refreshed"] == 0
     monkeypatch.setattr(build, "_read_since_start", set())  # Senti was restarted
     assert build.record(config)["refreshed"] == 1 and build.record(config)["refreshed"] == 0
+
+
+def test_a_run_going_does_not_hide_that_the_run_before_it_failed(monkeypatch, config):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(build, "pushed_to", lambda source: (REPO, "develop"))
+    # A newer commit's run of Build is still going; the run before it failed
+    runs = [run(9, "Build", None, "in_progress", sha="1111111111111", created="2026-12-05T11:45:00Z"),
+            run(8, "Scan", "skipped"), run(7, "Build", "failure", sha="2222222222222", created="2026-12-05T07:30:00Z")]
+    fake(monkeypatch, runs, [{"id": 3, "name": "test (6)", "conclusion": "failure",
+                              "steps": [{"name": "Report failing tests", "conclusion": "failure"}]}])
+    shown = build.check(REPO, "develop")
+    assert shown["state"] == "running" and shown["fixable"] is True
+    jobs_only = build._get
+    monkeypatch.setattr(build, "_get", lambda url, text=False: [] if "/annotations" in url else jobs_only(url))
+    assert "running at 111111111" in shown["text"] and "its run before, at 222222222, failure" in shown["text"]
+    # Fix the build fixes that failure without waiting for the run going
+    failed = build.failure(config)
+    assert failed["run_id"] == 7 and failed["key"] == "build:ada/OBP-API:develop:Build:7"
+    # A run going after one that passed is only running, with nothing to fix
+    fake(monkeypatch, [runs[0], run(7, "Build", sha="2222222222222")])
+    assert "fixable" not in build.check(REPO, "develop") and build.failure(config) is None

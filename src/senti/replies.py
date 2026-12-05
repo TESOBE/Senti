@@ -135,6 +135,9 @@ def act(config: Config, finding_id: int, action: str) -> str | None:
         if fix_status == "staged":
             fixer.take_back(config, finding_id)
             taken = "Took the staged fix back out of your working tree and "
+        elif fix_status == "ready":
+            fixer.unprepare(config, finding_id)
+            taken = "Threw away the fix Senti had prepared and "
         fixer.queue(config, finding_id, tests=action == "fix again")
         what = "queued it for Fix this" + (" without tests" if action.endswith("without tests") else "")
         return (taken + what if taken else what[0].upper() + what[1:]) + ", following your comments."

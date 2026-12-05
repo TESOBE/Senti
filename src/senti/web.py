@@ -22,11 +22,12 @@ from importlib.resources import files
 
 import httpx
 
-from . import (build, classes, commits, fixer, focus, held, history, preferences, probes, recheck, replies, resilience,
+from . import (build, classes, commits, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience,
                setup_page, sonar, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
 from .config import Config, current_setup, env_setup_notice
+from .digest import top_up
 from .health import health
 from .packs.obp import help as obp_help
 from .scanner import Scanner
@@ -62,6 +63,10 @@ NOTICED_BODY_BYTES = 6 * ATTACHMENT_MAX_CHARS + MAX_BODY_BYTES  # in JSON a char
 WANTED_PATH = "/api/wanted"  # feature requests
 RESILIENCE_PATH = "/api/resilience"  # the Resilience score, its parts, trend and probes
 PROBE_PATH = "/api/resilience/probe"  # queue a careless-edit probe now
+GOALS_PATH = "/api/goals"  # the instance's goals, each with its steps; POST: add one
+GOAL_ACTION_PATH = re.compile(r"^/api/goals/(\d+)/(step|close|reopen)$")
+ITEM_ACTION_PATH = re.compile(r"^/api/items/(noticed|wanted|goal)/(\d+)/(delete|move)$")  # body for move: {"to"}
+ADDRESS_PATH = "/api/resilience/address"  # Address this: an issue on the page, as a feature request or an observation
 WANTED_ACTION_PATH = re.compile(r"^/api/wanted/(\d+)/(plan|parts|start|remove)$")
 PART_ACTION_PATH = re.compile(r"^/api/wanted/parts/(\d+)/(stage|unstage|commit|discard)$")
 PART_LOG_PATH = re.compile(r"^/api/wanted/parts/(\d+)/log$")
@@ -118,7 +123,7 @@ def instance_status(store: Store, config: Config, environments: dict[str, int] |
     h = health(store, config)
     to_review = store.db.execute(
         "SELECT COUNT(*) FROM findings WHERE status = 'suggested' "  # the page's To review tab
-        "AND COALESCE(fix_status, '') NOT IN ('queued', 'running', 'staged')").fetchone()[0]
+        "AND COALESCE(fix_status, '') NOT IN ('queued', 'running', 'ready', 'staged')").fetchone()[0]
     return {"name": config.name, "parent": config.parent, "obp_base_url": config.obp_base_url + config.monitoring_path,
             "service": config.service, "kind": config.kind, "environment": config.environment,
             "environment_rank": (environments or {}).get(config.environment, 0), "to_review": to_review,
@@ -469,6 +474,14 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._send(HTTPStatus.OK, page("make-observation.html"), "text/html; charset=utf-8")
             if path == "/features":
                 return self._send(HTTPStatus.OK, page("features.html"), "text/html; charset=utf-8")
+            if path == "/goals":
+                return self._send(HTTPStatus.OK, page("goals.html"), "text/html; charset=utf-8")
+            if path == GOALS_PATH:
+                if config := self._instance():
+                    self._json(HTTPStatus.OK, {"goals": goals.view(config),
+                                               "unavailable": unavailable_reason(config, scheduled=False),
+                                               "step_hours": goals.STEP_SECONDS // 3600})
+                return
             if path == "/resilience":
                 return self._send(HTTPStatus.OK, page("resilience.html"), "text/html; charset=utf-8")
             if path == RESILIENCE_PATH:
@@ -623,6 +636,12 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     except ValueError as e:
                         return self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
                 return
+            if path == ADDRESS_PATH:
+                return self._address_issue()
+            if action := ITEM_ACTION_PATH.match(path):
+                return self._item_action(action.group(1), int(action.group(2)), action.group(3))
+            if path == GOALS_PATH or GOAL_ACTION_PATH.match(path):
+                return self._goal_action(path)
             if path == PROBE_PATH:
                 if config := self._instance():
                     kept = resilience.owner(configs, config)
@@ -762,6 +781,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 store.add_feedback(int(match.group(1)), verdict, comment, config.snooze_days)
                 store.commit()
                 preferences.clear()
+                top_up(store, config)  # a finding that leaves To review is replaced at once
 
             try:
                 self._with_store(config, record)
@@ -859,6 +879,77 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._json(HTTPStatus.OK, {"id": noticed_id, "not_started": reason})
             run_id = analysts[config.name].run("An observation from a person", background=True)
             self._json(HTTPStatus.OK, {"id": noticed_id, "run_id": run_id})
+
+        def _address_issue(self):
+            """Address this, on the Resilience page: the issue's suggested request, as the person edited it, becomes a
+            feature request (planned now) or an observation (looked into now), once per issue."""
+            config = self._instance()
+            if config is None:
+                return
+            kept = resilience.owner(configs, config)
+            body = self._body(NOTICED_BODY_BYTES)
+            if body is None:
+                return
+            kind = body.get("kind")
+            if kind == "wanted" and (reason := unavailable_reason(kept, scheduled=False)):
+                return self._json(HTTPStatus.CONFLICT, {"error": reason})
+            try:
+                made = resilience.address(kept, body.get("key"), kind, body.get("text"))
+            except ValueError as e:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+            if kind == "noticed" and not made.get("already"):
+                if reason := unavailable_reason(kept, scheduled=False):
+                    made["not_started"] = reason
+                else:
+                    made["run_id"] = analysts[kept.name].run("An observation from a person", background=True)
+            self._json(HTTPStatus.OK, made)
+
+        def _item_action(self, kind: str, item_id: int, action: str):
+            """Delete an observation, feature request or goal, or move it to another of the three (items.py). A
+            moved observation is looked into now, as a new one is."""
+            config = self._instance()
+            if config is None:
+                return
+            body = self._body()
+            if body is None:
+                return
+            to = body.get("to")
+            if action == "move" and to == "wanted" and (reason := unavailable_reason(config, scheduled=False)):
+                return self._json(HTTPStatus.CONFLICT, {"error": reason})
+            try:
+                if action == "delete":
+                    return self._json(HTTPStatus.OK, items.delete(config, kind, item_id))
+                moved = items.move(config, kind, item_id, to)
+            except ValueError as e:
+                return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
+            if to == "noticed":
+                if reason := unavailable_reason(config, scheduled=False):
+                    moved["not_started"] = reason
+                else:
+                    moved["run_id"] = analysts[config.name].run("An observation from a person", background=True)
+            self._json(HTTPStatus.OK, moved)
+
+        def _goal_action(self, path: str):
+            """Add a goal, ask for the next step towards one now (a feature request, planned now), close one, or
+            open it again."""
+            config = self._instance()
+            if config is None:
+                return
+            body = self._body(NOTICED_BODY_BYTES)
+            if body is None:
+                return
+            try:
+                if path == GOALS_PATH:
+                    return self._json(HTTPStatus.OK, {"id": goals.add(config, body.get("text"))})
+                match = GOAL_ACTION_PATH.match(path)
+                goal_id, action = int(match.group(1)), match.group(2)
+                if action == "step":
+                    if reason := unavailable_reason(config, scheduled=False):
+                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
+                    return self._json(HTTPStatus.OK, {"wanted_id": goals.suggest_step(config, goal_id)})
+                return self._json(HTTPStatus.OK, goals.set_status(config, goal_id, "closed" if action == "close" else "open"))
+            except ValueError as e:
+                return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
 
         def _body(self, limit: int = MAX_BODY_BYTES) -> dict | None:
             """The request's JSON object, or None (and the error sent)."""

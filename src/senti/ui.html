@@ -103,6 +103,11 @@ nav button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var
 nav .rated-label { align-self: center; margin-left: 12px; padding-left: 16px; border-left: 1px solid var(--line-strong);
   color: var(--muted); font-size: 14px; }
 nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
+.jump { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.jump input { font: 14px var(--mono); width: 7em; padding: 4px 8px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.jump button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+#d-num a { color: inherit; text-decoration: none; }
+#d-num a:hover { text-decoration: underline; }
 #suggestions { margin-bottom: 28px; }
 .cols { display: flex; flex-direction: column; gap: 20px; }
 /* The findings of the tab: a band of compact cards above the selected finding, scrolled on its own */
@@ -382,6 +387,7 @@ footer.from a { color: inherit; }
     </a>
     <a class="help-link add-observation" id="observe-link" href="/make-observation" title="Tell Senti something you noticed on a service, such as a log file">Add observation</a>
     <a class="help-link add-observation" id="features-link" href="/features" title="Ask Senti to build something a service does not do yet, one commit at a time">Feature requests</a>
+    <a class="help-link" id="goals-link" href="/goals" title="Medium to long term aims for a service, which Senti works towards a step at a time">Goals</a>
     <a class="help-link" href="/fixed">Fixed</a>
     <a class="help-link" id="resilience-link" href="/resilience" title="How well the code resists careless changes: its score, parts and trend">Resilience</a>
     <a class="help-link" href="/changes">Changes</a>
@@ -417,6 +423,8 @@ footer.from a { color: inherit; }
   <p class="peer-claim" id="setup-notice" data-testid="setup-notice" hidden></p>
   <p class="sub" id="learned" data-testid="learned" hidden></p>
   <div class="fix-queue" id="fix-queue" hidden></div>
+  <form class="jump" id="jump" title="Open a finding by its number, whichever tab it is in"><label for="jump-to">Go to finding</label>
+    <input id="jump-to" inputmode="numeric" autocomplete="off" placeholder="#57" size="7" aria-describedby="status"><button type="submit">Go</button></form>
   <nav aria-label="Filter suggestions" id="tabs"></nav>
   <p class="sub" id="bug-classes" hidden></p>
   <div class="sweep" id="sweep" hidden>
@@ -644,7 +652,7 @@ const RATED_LABEL = { urgent: 'Urgent', important: 'Important', relevant: 'Relev
 const inTab = (f, tab) => tab.startsWith('rated-')
   ? `rated-${f.rating}` === tab && (f.rating === 'dismissed' || tabOf(f) !== 'done')  // done: in Done, not under its rating
   : tabOf(f) === tab;
-const FIX_TABS = { queued: 'queued', running: 'fixing', staged: 'commit' };
+const FIX_TABS = { queued: 'queued', running: 'fixing', ready: 'queued', staged: 'commit' };
 const tabOf = (f) => FIX_TABS[f.fix_status] || (TABS.find((t) => t[2].includes(f.status)) || TABS[0])[0];
 // A suggested finding says when Senti first suggested it (put it in a digest), e.g. Suggested to you on 15 Nov
 const statusLabel = (f) => f.status === 'suggested' && f.first_suggested
@@ -653,7 +661,7 @@ const statusLabel = (f) => f.status === 'suggested' && f.first_suggested
 const TREND = { new: 'New', rising: 'Rising', stable: 'Stable', falling: 'Falling' };
 const STATUS = { suggested: 'Suggested to you', open: 'Not suggested yet', later: 'Snoozed', accepted: 'Accepted', acted: 'Some action taken',
                  fixed: 'Fixed', dismissed: 'Dismissed' };
-const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', staged: 'Fix staged', committed: 'Fix committed',
+const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', ready: 'Fix prepared, waiting its turn', staged: 'Fix staged', committed: 'Fix committed',
                      skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix discarded' };
 const CAT_COLOR = { bug: 'var(--danger)', reliability: 'var(--danger)', security: 'var(--danger)' };
 const state = { instance: null, instances: [], checkouts: [], tab: 'review', selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
@@ -713,16 +721,18 @@ function renderBuild(b) {
                           unknown: ['?', 'Build unknown'] }[b.state] || ['?', b.state];
   $('build').replaceChildren(el('b', { textContent: `${mark} ${label}` }), ' ',
     b.state === 'ok' ? b.text.replace(/^Build OK: /, '') : b.text, ' · ', el('a', { href: b.url, textContent: 'GitHub Actions' }),
-    ...(b.state !== 'failing' || state.overview.fix_unavailable ? []
+    // Failing, or running after a run that failed (fixable): Fix the build fixes that failure without waiting
+    ...(!(b.state === 'failing' || b.fixable) || state.overview.fix_unavailable ? []
       : buildFix() ? [' ', el('span', { className: 'sub' }, withFindingLinks(buildFixText(buildFix())))] : [' ', fixBuildButton()]));
 }
 
 // The build's finding while Senti is fixing it (queued, running or ready), so the build line says so and is not
 // offered again
 const buildFix = () => state.findings.find((f) => (f.key || '').startsWith('build:')
-                                                  && ['queued', 'running', 'staged'].includes(f.fix_status));
+                                                  && ['queued', 'running', 'ready', 'staged'].includes(f.fix_status));
 const buildFixText = (f) => ({ queued: `Fix the build: #${f.id} is in the Fix this queue.`,
                                running: `Senti is fixing the build: #${f.id}.`,
+                               ready: `Senti's fix of the build is prepared, and is staged when your working tree is free: #${f.id}.`,
                                staged: `Senti's fix of the build is ready to review: #${f.id}.` })[f.fix_status];
 
 // Whether the endpoints Senti reads (log cache, Telemetry, aggregate metrics, or an app's /monitoring) refuse a
@@ -738,19 +748,45 @@ function securedChip(s) {
   ])];
 }
 
-// Text with each "#123" that names a known finding turned into a link that opens it
+// A finding's own address: /#<instance>/<number>, such as /#local/57. The address bar follows the finding shown, so
+// it can be copied; opening it (or Go to finding) opens the finding, whichever tab it is in.
+const findingHref = (id, instanceName = state.instance) => '#' + encodeURIComponent(instanceName) + '/' + id;
+function parseHash() {
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const m = hash.match(/^(.*)\/(\d+)$/);
+  return m ? { instance: m[1], finding: Number(m[2]) } : { instance: hash, finding: null };
+}
+
+// Open finding `id` of this instance in its tab; one of the service's code findings kept on another instance opens there
+function goToFinding(id) {
+  const f = state.findings.find((x) => x.id === id);
+  if (f) {
+    Object.assign(state, { tab: tabOf(f), selected: f.id, kept: null });
+    setStatus('');
+    render();
+    $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  if (state.code && !state.code.here && state.code.home !== state.instance && (state.code.findings || []).some((x) => x.id === id)) {
+    state.pendingFinding = id;
+    openInstance(state.code.home);
+    return;
+  }
+  setStatus(`There is no finding #${id} on ${state.instance}.`, true);
+}
+
+// Text with each "#123" that names a known finding turned into a link that opens it, and each "feature request 12",
+// "goal 3" or "observation 5" into a link to it on its page
+const ITEM_MENTION = /^(feature request|goal|observation) (\d+)$/i;
+const MENTION_PAGES = { 'feature request': '/features', goal: '/goals', observation: '/make-observation' };
 function withFindingLinks(text) {
-  return String(text ?? '').split(/(#\d+)/).map((part) => {
+  return String(text ?? '').split(/(#\d+|\b(?:feature request|goal|observation) \d+\b)/i).map((part) => {
+    const mention = part.match(ITEM_MENTION);
+    if (mention) return el('a', { href: MENTION_PAGES[mention[1].toLowerCase()] + '?instance=' + encodeURIComponent(state.instance) + '#' + mention[2], textContent: part });
     const f = /^#\d+$/.test(part) && state.findings.find((x) => x.id === Number(part.slice(1)));
     if (!f) return part;
-    const a = el('a', { href: location.hash || '#', textContent: part });
-    a.onclick = (e) => {
-      e.preventDefault();
-      Object.assign(state, { tab: tabOf(f), selected: f.id });
-      setStatus('');
-      render();
-      $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
+    const a = el('a', { href: findingHref(f.id), textContent: part });
+    a.onclick = (e) => { e.preventDefault(); goToFinding(f.id); };
     return a;
   });
 }
@@ -810,7 +846,8 @@ $('fix-rated-btn').addEventListener('click', () => fixAllRated(true));
 $('fix-rated-fast-btn').addEventListener('click', () => fixAllRated(false));
 
 function visible() {
-  const shown = state.findings.filter((f) => inTab(f, state.tab));
+  // A finding just queued with Fix this stays where it was until you pick another or change tab, so the page does not jump to a different finding under your cursor
+  const shown = state.findings.filter((f) => inTab(f, state.tab) || f.id === state.kept);
   // Most important first, the kinds you act on before the kinds you dismiss; Queued as Fix this works through it:
   // a fix paused at the usage limit first
   if (state.tab === 'queued') return shown.sort(fixOrder);
@@ -823,7 +860,7 @@ function render() {
   const tab = ([id, label]) => {
     const b = el('button', { type: 'button' }, [label, el('span', { className: 'n', textContent: count(id) })]);
     b.setAttribute('aria-pressed', String(state.tab === id));
-    b.onclick = () => { state.tab = id; state.selected = null; setStatus(''); $('fix-rated-state').textContent = ''; render(); };
+    b.onclick = () => { state.tab = id; state.selected = null; state.kept = null; setStatus(''); $('fix-rated-state').textContent = ''; render(); };
     return b;
   };
   // Empty tabs are left out, except To review, To commit (a tab that comes and goes reads like a menu item disappearing) and the one open
@@ -842,6 +879,8 @@ function render() {
   const items = visible();
   const current = items.find((f) => f.id === state.selected) || items[0];
   state.selected = current ? current.id : null;
+  const address = state.selected ? findingHref(state.selected) : '#' + encodeURIComponent(state.instance);
+  if (state.instance && location.hash !== address) history.replaceState(null, '', address);
 
   // A path in a title may wrap after any /, rather than overflowing the card
   const breakAfterSlashes = (text) => text.split('/').flatMap((part, i) => i ? ['/', el('wbr'), part] : [part]);
@@ -870,7 +909,7 @@ function render() {
       if (b.offsetTop < list.scrollTop || b.offsetTop + b.offsetHeight > list.scrollTop + list.clientHeight)
         list.scrollTop = b.offsetTop - 4;
     });
-    const pick = () => { state.selected = f.id; setStatus(''); render(); };
+    const pick = () => { if (f.id !== state.kept) state.kept = null; state.selected = f.id; setStatus(''); render(); };
     b.onclick = () => { if (!String(getSelection())) pick(); };  // not when the click ended a text selection
     b.onkeydown = (e) => { if (e.key === 'Enter') pick(); };
     return b;
@@ -882,7 +921,7 @@ function render() {
   $('d-cat').textContent = current.category;
   $('d-cat').style.color = CAT_COLOR[current.category] || 'var(--muted)';
   $('d-key').textContent = current.key;
-  $('d-num').textContent = `#${current.id}`;
+  $('d-num').replaceChildren(el('a', { href: findingHref(current.id), textContent: `#${current.id}`, title: "This finding's link" }));
   $('ask-peers-btn').hidden = !askablePeers().length;
   if ($('ask-box').dataset.findingId !== String(current.id)) $('ask-box').hidden = true;
   $('d-when').textContent = current.first_suggested ? `First suggested ${fmtDate(current.first_suggested)}`
@@ -917,7 +956,7 @@ function render() {
   $('fixed-outcome').hidden = !markedFixed || (fb.comment || '').startsWith('Fix this:');
   if (markedFixed) $('d-marked-fixed').textContent = `Marked fixed on ${fmtDate(fb.ts)}` + (fb.comment ? `: “${fb.comment}”` : '');
   $('d-state').replaceChildren(stateOf(current));
-  $('d-state').className = current.status === 'fixed' ? 'good' : ['queued', 'running', 'staged'].includes(current.fix_status) ? 'busy' : '';
+  $('d-state').className = current.status === 'fixed' ? 'good' : ['queued', 'running', 'ready', 'staged'].includes(current.fix_status) ? 'busy' : '';
   $('d-previous').hidden = !fb || markedFixed;
   if (fb && !markedFixed) {
     $('d-previous').textContent = fb.verdict === 'comment' ? `Last comment ${fmtDate(fb.ts)}`
@@ -952,6 +991,7 @@ function stateOf(f) {
   if (f.status === 'fixed') return sha ? `Fixed · ${sha}` : 'Fixed';
   if (f.fix_status === 'staged') return f.fix_index === 'unstaged' ? 'Fix ready, not staged' : 'Fix staged';
   if (f.fix_status === 'running') return 'Being fixed';
+  if (f.fix_status === 'ready') return 'Fix prepared';
   if (f.fix_status === 'queued') return 'Queued for fixing';
   return statusLabel(f);
 }
@@ -1009,7 +1049,7 @@ function renderCodeElsewhere() {
   $('code-elsewhere').replaceChildren(
     el('p', { textContent: `${open.length} finding${open.length === 1 ? '' : 's'} about the code of ${code.service}, which this instance runs too. They are kept with ${code.home}:` }),
     ...open.sort((a, b) => b.priority - a.priority).map((f) => {
-      const a = el('a', { href: '#' + encodeURIComponent(code.home), textContent: `#${f.id} ${f.title}` });
+      const a = el('a', { href: findingHref(f.id, code.home), textContent: `#${f.id} ${f.title}` });
       a.addEventListener('click', (e) => { e.preventDefault(); state.pendingFinding = f.id; openInstance(code.home); });
       return el('p', {}, [a, el('span', { className: 'sub', textContent: ` · ${f.category}` })]);
     }));
@@ -1155,7 +1195,7 @@ function renderNoticed(f) {
   const noticed = f.noticed || [];
   $('d-noticed').hidden = !noticed.length;
   $('d-noticed-list').replaceChildren(...noticed.map((n) => el('p', {}, [
-    el('a', { href: '/make-observation?instance=' + encodeURIComponent(state.instance), textContent: `Observation of ${fmtDate(n.ts)}` }),
+    el('a', { href: '/make-observation?instance=' + encodeURIComponent(state.instance) + '#' + n.id, textContent: `Observation ${n.id} of ${fmtDate(n.ts)}` }),
     n.attachment_name ? ` (attached ${n.attachment_name})` : '', ': ', n.text,
   ])));
 }
@@ -1179,6 +1219,7 @@ function renderFix(f) {
   const p = f.fix_status === 'running' && f.fix_progress;
   const text = {
     queued: f.fix || 'Queued. Claude fixes one finding at a time; this one starts when those before it are done.',
+    ready: 'Prepared: Claude fixed it in Senti\'s worktree, and it passed. Senti stages it in your working tree once the fixes before it are committed or discarded.',
     running: 'Claude is fixing it in Senti\'s worktree: check it is real, change, compile, run its tests.'
       + (p ? ` Started ${ago(Date.now() / 1000 - p.started)}, ${p.steps} command${p.steps === 1 ? '' : 's'} run so far. Now: ${p.step}` : ''),
   }[f.fix_status] || f.fix || '';
@@ -1231,7 +1272,7 @@ function renderFix(f) {
   }
 }
 // What the Fix this button says while the finding's fix is under way or done, when it cannot be pressed
-const FIX_HELD = { queued: '✓ Queued', running: 'Being fixed…', staged: '✓ Fix staged', committed: '✓ Fix committed' };
+const FIX_HELD = { queued: '✓ Queued', running: 'Being fixed…', ready: '✓ Fix prepared', staged: '✓ Fix staged', committed: '✓ Fix committed' };
 
 // Everything Claude did for the finding's latest fix: notes, tool calls and their results, and Senti's own
 // steps. Fetched again while it is being fixed (each refresh), else once.
@@ -1344,27 +1385,30 @@ function renderFixQueue() {
   const running = of('running')[0];
   const paused = of('queued').find((f) => (f.fix || '').startsWith('Paused'));
   const staged = of('staged')[0];
+  const ready = of('ready').sort((a, b) => a.fix_at - b.fix_at || a.id - b.id);  // prepared in the background, staged in this order
   const queued = of('queued').sort(fixOrder);  // as fixed
   const waiting = !running && !staged && queued.length && state.overview && state.overview.fix_waiting;
   const held = Boolean(state.overview && state.overview.fix_paused);  // Pause queue was pressed
   const named = (f) => withFindingLinks(`#${f.id}`);
-  const now = running ? ['Being fixed: ', ...named(running), running.fix_tests === 0 ? ', without tests' : ', with tests',
+  const now = running ? [staged ? 'Being prepared in the background: ' : 'Being fixed: ', ...named(running), running.fix_tests === 0 ? ', without tests' : ', with tests',
                          ...(held ? ['; the queue pauses after it'] : [])]
     : staged ? ['Staged in your working tree, Commit or Discard it to go on: ', ...named(staged)]
     : held ? ['nothing being fixed']  // the paused banner above says why
     : paused ? [`Paused at Claude's usage limit; next: `, ...named(paused)]
-    : waiting ? [`Waiting: ${waiting}`] : null;
+    : waiting ? ['Waiting: ', ...withFindingLinks(waiting)] : null;
   const ended = [
     of('committed').length ? `${of('committed').length} committed` : null,
     of('skipped').length ? `${of('skipped').length} needed no change` : null,
     of('failed').length ? `${of('failed').length} failed` : null,
     of('discarded').length ? `${of('discarded').length} discarded` : null,
   ].filter(Boolean);
-  $('fix-queue').hidden = !now && !queued.length && !ended.length;
+  $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length;
   $('fix-queue').classList.toggle('held', held);
   $('fix-queue').replaceChildren(
     ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused: no fix or feature part starts until you press Resume queue'])] : []),
     el('p', {}, [el('b', { textContent: 'Fix this: ' }), ...(now || ['nothing being fixed']), pauseQueueButton(held)]),
+    ...(ready.length ? [el('p', {}, [`Prepared, staged one at a time when your working tree is free (${ready.length}): `,
+                                     ...withFindingLinks(ready.map((f) => `#${f.id}`).join(', '))])] : []),
     ...(queued.length ? [el('p', {}, [`Queued (${queued.length}, ${queuedTests(queued)}), in this order: `,
                                       ...withFindingLinks(queued.map((f) => `#${f.id}`).join(', '))]),
                          el('p', { className: 'queue-tests' }, [
@@ -1384,13 +1428,21 @@ function queueIcon(kind) {
 }
 
 // Pause queue: a fix already being worked on finishes, and no other fix or part of a feature request starts, in any instance, until Resume queue. So the person can commit without the next fix running.
+const QUEUE_TOGGLE_SETTLE_MS = 1500;  // after Pause or Resume queue, how long the other button waits before it can be pressed
 function pauseQueueButton(held) {
   const btn = el('button', { type: 'button', className: 'pause-queue',
                              title: held ? 'Let the next fix start' : 'Let the fix being worked on finish, then start no other until you resume' },
                  [queueIcon(held ? 'play' : 'pause'), held ? 'Resume queue' : 'Pause queue']);
   btn.setAttribute('aria-pressed', String(held));
+  // The other button appears where this one was: a double click, or a second click soon after, must not undo the first
+  const since = Date.now() - (state.queueToggledAt || 0);
+  if (since < QUEUE_TOGGLE_SETTLE_MS) {
+    btn.disabled = true;
+    setTimeout(() => { btn.disabled = false; }, QUEUE_TOGGLE_SETTLE_MS - since);
+  }
   btn.addEventListener('click', async () => {
     btn.disabled = true;
+    state.queueToggledAt = Date.now();
     try {
       const answer = await api(`/api/fix-queue/${held ? 'resume' : 'pause'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       // Show the new state at once; the overview, which takes longer, follows
@@ -1473,14 +1525,15 @@ async function queueFix(btn, tests) {
                                                           body: JSON.stringify({ tests }) });
     const f = state.findings.find((x) => x.id === id);
     if (f) Object.assign(f, queued);
+    if (state.tab !== 'queued') state.kept = id;  // it stays in view here; it leaves this tab when you move on
     // Green "Queued" on the button for a moment, then the finding moves to the Queued tab and the next one shows
-    const ahead = state.findings.filter((x) => ['queued', 'running'].includes(x.fix_status) && x.id !== id).length;
+    const ahead = state.findings.filter((x) => ['queued', 'running', 'ready'].includes(x.fix_status) && x.id !== id).length;
     btn.classList.replace('busy', 'done');
     btn.textContent = FIX_HELD[queued.fix_status] || '✓ Queued';
     // Pressed on a fix already queued or under way (the page had not caught up yet): say so, nothing was added
     if (queued.already) setStatus(`#${id} was already ${FIX_STATUS[queued.fix_status].toLowerCase()}: nothing added to the queue.`);
     else setStatus(`#${id} queued for fixing${tests ? '' : ' without tests'}${ahead ? `, after ${ahead} more` : ', starting now'}. `
-      + 'It is on the Queued tab.');
+      + 'It stays here until you pick another finding, then it is on the Queued tab.');
     renderFixQueue();
     setTimeout(() => { if (state.selected === id) renderUnlessTyping(); }, 1500);
     pollWhileRunning(id, 'fix_status');
@@ -1509,10 +1562,13 @@ function renderSweep() {
 
 // While a sweep runs, fetch the overview and findings again
 function pollSweep() {
+  let asking = false;  // as in pollWhileRunning: one request at a time
   const poll = setInterval(async () => {
+    if (asking) return;
+    asking = true;
     try {
       [state.overview, state.findings] = await Promise.all([api('/api/overview'), api('/api/findings')]);
-    } catch { return; }
+    } catch { return; } finally { asking = false; }
     if (!state.overview.sweep || !state.overview.sweep.running) clearInterval(poll);
     renderUnlessTyping();
   }, 5000);
@@ -1533,8 +1589,12 @@ $('sweep-btn').addEventListener('click', async () => {
 
 // Until a background judgement about finding `id` (its `field` is 'running') is made, fetch the findings again
 function pollWhileRunning(id, field) {
+  let asking = false;  // a slow answer is waited for, not asked again on top of: the requests would pile up
   const poll = setInterval(async () => {
+    if (asking) return;
+    asking = true;
     const findings = await api('/api/findings').catch(() => null);
+    asking = false;
     const g = findings && findings.find((x) => x.id === id);
     if (!g || !['running', 'queued'].includes(g[field])) clearInterval(poll);
     if (findings) { state.findings = findings; renderUnlessTyping(); }
@@ -1693,9 +1753,9 @@ async function respond(verdict) {
       body: JSON.stringify({ verdict, comment: $('comment').value }),
     });
     clearComment(id);
-    state.findings = await api('/api/findings');
-    render();
-    loadLearned();
+    // Recorded: the buttons work again, and the page says so, now; not after the list below, which can take a while
+    // to load (each committed fix is looked up in git). So the next comment can be written and saved straight away.
+    buttons.forEach((b) => { b.disabled = false; });
     const said = { relevant: 'Relevant', important: 'Important', urgent: 'Urgent', later: 'Skip for now', dismissed: 'Dismiss',
                    fixed: 'Should be fixed now' }[verdict] || verdict;
     const queue = verdict !== 'urgent' ? ''
@@ -1704,9 +1764,12 @@ async function respond(verdict) {
     setStatus(verdict !== 'comment' ? `Recorded “${said}” for #${id}.${queue}`
       : done.not_answered ? `Comment saved for #${id}. Senti cannot answer it here: ${done.not_answered}`
       : `Comment saved for #${id}. Senti is answering it.`);
-    if (verdict === 'comment' && !done.not_answered) pollWhileRunning(id, 'reply_status');
     if (verdict !== 'dismissed') $('status').append(' ', undoLink(id));
+    if (verdict === 'comment' && !done.not_answered) pollWhileRunning(id, 'reply_status');
     if (verdict === 'urgent' && !done.not_queued) pollWhileRunning(id, 'fix_status');
+    loadLearned();
+    // The list again, for where the finding is now (a rating can move it): a failure here leaves what was recorded
+    api('/api/findings').then((findings) => { state.findings = findings; renderUnlessTyping(); }).catch(() => {});
   } catch (e) {
     if (rated) {
       rated.rating = before;
@@ -1778,6 +1841,7 @@ async function load() {
     if (state.pendingFinding) {  // opened from another instance's list of the service's code findings
       const f = state.findings.find((x) => x.id === state.pendingFinding);
       if (f) Object.assign(state, { tab: tabOf(f), selected: f.id });
+      else setStatus(`There is no finding #${state.pendingFinding} on ${state.instance}.`, true);
       state.pendingFinding = null;
     }
     renderHeader();
@@ -1917,7 +1981,8 @@ function openInstance(name) {
   document.getElementById('observe-link').href = '/make-observation?instance=' + encodeURIComponent(name);
   document.getElementById('features-link').href = '/features?instance=' + encodeURIComponent(name);
   document.getElementById('resilience-link').href = '/resilience?instance=' + encodeURIComponent(name);
-  Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null, code: null });
+  document.getElementById('goals-link').href = '/goals?instance=' + encodeURIComponent(name);
+  Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null, code: null, kept: null });
   activityData = null;
   history.replaceState(null, '', '#' + encodeURIComponent(name));
   renderInstances();
@@ -2361,9 +2426,32 @@ loadSource();
     $('watching').textContent = `Could not load: ${e.message}`;
     return;
   }
-  const wanted = decodeURIComponent(location.hash.slice(1));
-  openInstance((state.instances.find((i) => i.name === wanted) || state.instances[0]).name);
+  const wanted = parseHash();
+  const found = state.instances.find((i) => i.name === wanted.instance);
+  if (found && wanted.finding) state.pendingFinding = wanted.finding;
+  openInstance((found || state.instances[0]).name);
 })();
+
+// A link to a finding followed on this page (/#local/57), or the address edited by hand
+window.addEventListener('hashchange', () => {
+  const wanted = parseHash();
+  if (!state.instances.some((i) => i.name === wanted.instance)) return;
+  if (wanted.instance !== state.instance) {
+    state.pendingFinding = wanted.finding;
+    openInstance(wanted.instance);
+  } else if (wanted.finding && wanted.finding !== state.selected) {
+    goToFinding(wanted.finding);
+  }
+});
+
+// Go to finding: its number, with or without the #
+$('jump').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const m = $('jump-to').value.trim().match(/^#?(\d+)$/);
+  if (!m) return setStatus('Type the number of a finding, such as 57.', true);
+  $('jump-to').value = '';
+  goToFinding(Number(m[1]));
+});
 
 // Dark or light, overriding the system's choice; remembered in this browser only
 function isDark() {

@@ -28,6 +28,7 @@ PLAN_TIMEOUT_MINUTES = 20
 PLAN_RESULT_MAX = 30_000  # Claude's answer with the plan: its parts' details too
 PARTS_MAX = 12
 TITLE_MAX = 200
+SUMMARY_MAX = 600  # a part's plain summary for the person: one or two sentences
 DETAIL_MAX = 4000
 NOTE_MAX = 4000
 ATTACHMENT_SHOWN = 20_000  # of a file added to a request, the start (a spec reads from the top) goes in the prompts
@@ -40,14 +41,15 @@ _lock = threading.Lock()
 # --- adding and planning ----------------------------------------------------------------------------------------
 
 def add(config: Config, text: str, attachment_name: str | None = None, attachment: str | None = None,
-        tests: bool = True) -> int:
-    """Record a feature request. Planning it is started separately (start_planning)."""
+        tests: bool = True, goal_id: int | None = None) -> int:
+    """Record a feature request, a step towards the goal `goal_id` if given. Planning it is started separately
+    (start_planning)."""
     if not text or not text.strip():
         raise ValueError("Say what the feature should do")
     store = Store(config.db_path)
     try:
-        cur = store.db.execute("INSERT INTO wanted (ts, text, attachment_name, attachment, tests) VALUES (?, ?, ?, ?, ?)",
-                               (now(), text.strip(), attachment_name, attachment, int(tests)))
+        cur = store.db.execute("INSERT INTO wanted (ts, text, attachment_name, attachment, tests, goal_id) "
+                               "VALUES (?, ?, ?, ?, ?, ?)", (now(), text.strip(), attachment_name, attachment, int(tests), goal_id))
         store.commit()
         return cur.lastrowid
     finally:
@@ -94,15 +96,20 @@ def plan_prompt(request: dict, parts: list[dict], context: str, source: str) -> 
         "Then plan the parts. Each part is one commit: Claude builds it on its own, with its tests, and the person "
         "reviews and commits it before the next is started. So each part must compile, pass its tests and leave the "
         "service working, and come in an order where each builds on the ones before. Keep parts small, at most a few "
-        f"hundred changed lines each, and no more than {PARTS_MAX} parts; a small feature is one part. Say in each part "
-        "what changes, in which files, and how it is tested, so it can be built without this conversation.\n\n"
+        f"hundred changed lines each, and no more than {PARTS_MAX} parts; a small feature is one part.\n\n"
+        "Each part has two texts for two readers. The summary is for the person, who reads the plan to decide whether "
+        "to start it: one or two plain sentences saying what the part does and why, without file names, rule numbers "
+        "or commands. The detail is for the Claude that builds the part on its own later: what changes, in which "
+        "files, and how it is tested, so it can be built without this conversation. Write the detail as a list, one "
+        "instruction per line starting with \"- \".\n\n"
         "If something is unclear, plan with the likeliest answer, say what you assumed in the summary, and ask about "
         "it in questions: the person answers and plans again. Write plain UK English, short sentences.\n\n"
         "Reply with the plan as JSON in a ```json block, and nothing after it:\n"
         '{"summary": "<two to four sentences: what will be built, and what you assumed>", '
         '"questions": ["<a question for the person>", ...], '
-        '"parts": [{"title": "<a short line: what the part adds>", "detail": "<what changes, where, and how it is '
-        'tested>"}, ...]}'
+        '"parts": [{"title": "<a short line: what the part adds>", "summary": "<one or two plain sentences for the '
+        'person: what the part does and why>", "detail": "<for the builder: what changes, where, and how it is '
+        'tested, one instruction per line>"}, ...]}'
     )
 
 
@@ -122,7 +129,7 @@ def parse_plan(result: str | None) -> dict:
 
 
 def clean_parts(parts) -> list[dict]:
-    """Parts as [{title, detail}], each with a title, at most PARTS_MAX. Raises ValueError for anything else."""
+    """Parts as [{title, summary, detail}], each with a title, at most PARTS_MAX. Raises ValueError for anything else."""
     if not isinstance(parts, list) or not parts:
         raise ValueError("A plan needs at least one part")
     if len(parts) > PARTS_MAX:
@@ -132,9 +139,11 @@ def clean_parts(parts) -> list[dict]:
         if not isinstance(part, dict) or not isinstance(part.get("title"), str) or not part["title"].strip():
             raise ValueError("Each part needs a title")
         detail = part.get("detail") or ""
-        if not isinstance(detail, str):
-            raise ValueError("A part's detail must be text")
-        out.append({"title": " ".join(part["title"].split())[:TITLE_MAX], "detail": detail.strip()[:DETAIL_MAX]})
+        summary = part.get("summary") or ""
+        if not isinstance(detail, str) or not isinstance(summary, str):
+            raise ValueError("A part's summary and detail must be text")
+        out.append({"title": " ".join(part["title"].split())[:TITLE_MAX],
+                    "summary": " ".join(summary.split())[:SUMMARY_MAX], "detail": detail.strip()[:DETAIL_MAX]})
     return out
 
 
@@ -241,12 +250,12 @@ def _replace_parts(store: Store, wanted_id: int, parts: list[dict]) -> None:
     first = store.db.execute("SELECT COALESCE(MAX(position), 0) FROM wanted_parts WHERE wanted_id = ?",
                              (wanted_id,)).fetchone()[0]
     for i, part in enumerate(parts, start=first + 1):
-        store.db.execute("INSERT INTO wanted_parts (wanted_id, position, title, detail) VALUES (?, ?, ?, ?)",
-                         (wanted_id, i, part["title"], part["detail"]))
+        store.db.execute("INSERT INTO wanted_parts (wanted_id, position, title, summary, detail) VALUES (?, ?, ?, ?, ?)",
+                         (wanted_id, i, part["title"], part["summary"] or None, part["detail"]))
 
 
 def save_parts(config: Config, wanted_id: int, parts) -> dict:
-    """The person's edit of the parts not done yet: their titles and details, which there are, and their order."""
+    """The person's edit of the parts not done yet: their titles, summaries and details, which there are, and their order."""
     cleaned = clean_parts(parts)
     store = Store(config.db_path)
     try:
@@ -481,7 +490,7 @@ def build(config: Config, part_id: int) -> str:
             {}, fixer.TIMEOUT_MINUTES, log, threading.Event(), full=True)
         logger.info("Building part %s of feature request %s (%s) cost $%.2f", part["position"], part["wanted_id"],
                     config.name, cost or 0)
-        if error and fixer.LIMIT.search(f"{error} {result or ''}"):
+        if fixer.at_usage_limit(error, result):
             fixer.discard(worktree, toolchain)
             again = time.strftime("%H:%M", time.localtime(now() + fixer.PAUSE_MINUTES * 60))
             log("sentinel", f"Claude's usage limit: paused until {again}")
