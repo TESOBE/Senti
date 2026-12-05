@@ -43,6 +43,9 @@ class Toolchain:
     copied: tuple[str, ...] = ()  # git-ignored files the build needs, copied from the checkout (glob patterns)
     fix_notes: str = ""  # rules for a fix in this kind of code, for the prompt; {worktree} is filled in
     prepare: Callable[[str], list[str] | None] | None = None  # what to run in the worktree before each fix, if anything
+    # The commands that run the tests with coverage, for a worktree, the service's folder and the folder the report
+    # goes in (outside the worktree), changing nothing in the project; None: Senti cannot measure coverage yet (covered.py)
+    coverage: Callable[[str, str, str], list] | None = None  # each a command, or a function giving one when its turn comes
     folder: str = ""  # the service's folder in its checkout, "" at the top: set by `at`
 
     def at(self, folder: str) -> "Toolchain":
@@ -65,6 +68,45 @@ class Toolchain:
 def in_folder(worktree: str, folder: str) -> str:
     """The service's folder in a worktree: the worktree itself when the service is at the top."""
     return f"{worktree}/{folder}" if folder else worktree
+
+
+class CoverageUnavailable(Exception):
+    """Test coverage cannot be measured here, with what would make it possible."""
+
+
+JACOCO_VERSION = "0.8.12"
+
+
+def jacoco_jars() -> tuple[str, str]:
+    """JaCoCo's agent and command line jars from the local Maven repository: Senti's Maven is offline."""
+    base = Path.home() / ".m2" / "repository" / "org" / "jacoco"
+    agent = sorted(base.glob("org.jacoco.agent/*/org.jacoco.agent-*-runtime.jar"))
+    cli = sorted(base.glob("org.jacoco.cli/*/org.jacoco.cli-*-nodeps.jar"))
+    if not agent or not cli:
+        raise CoverageUnavailable(
+            "JaCoCo is not in the local Maven repository, and Senti's Maven is offline. Fetch it once with "
+            f"mvn dependency:get -Dartifact=org.jacoco:org.jacoco.agent:{JACOCO_VERSION}:jar:runtime and "
+            f"mvn dependency:get -Dartifact=org.jacoco:org.jacoco.cli:{JACOCO_VERSION}:jar:nodeps")
+    return str(agent[-1]), str(cli[-1])
+
+
+def jvm_coverage(build: Callable[[str, str], list[str]]) -> Callable[[str, str, str], list]:
+    """Coverage for a Maven service: all its tests run with the JaCoCo agent, given through JAVA_TOOL_OPTIONS, which
+    every JVM reads (so a pom that sets its own argLine needs no change), and a failing test does not stop them; then
+    JaCoCo reports on the compiled main classes, never the tests'."""
+    def commands(worktree: str, folder: str, out_dir: str) -> list:
+        agent, cli = jacoco_jars()
+        exec_file = f"{out_dir}/jacoco.exec"
+
+        def report() -> list[str]:  # after the tests, which compiled the classes
+            classes = sorted(str(p) for p in Path(in_folder(worktree, folder)).rglob("target/classes") if p.is_dir())
+            return ["java", "-jar", cli, "report", exec_file, *(a for c in classes for a in ("--classfiles", c)),
+                    "--xml", f"{out_dir}/jacoco.xml"]
+
+        return [["env", f"JAVA_TOOL_OPTIONS=-javaagent:{agent}=destfile={exec_file},append=true",
+                 *build(worktree, folder), "test", "-Dmaven.test.failure.ignore=true", "-DtestFailureIgnore=true"],
+                report]
+    return commands
 
 
 @dataclass(frozen=True)

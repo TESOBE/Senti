@@ -22,7 +22,7 @@ from importlib.resources import files
 
 import httpx
 
-from . import (build, classes, commits, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience,
+from . import (build, classes, commits, covered, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience,
                setup_page, sonar, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
@@ -63,6 +63,7 @@ NOTICED_BODY_BYTES = 6 * ATTACHMENT_MAX_CHARS + MAX_BODY_BYTES  # in JSON a char
 WANTED_PATH = "/api/wanted"  # feature requests
 RESILIENCE_PATH = "/api/resilience"  # the Resilience score, its parts, trend and probes
 PROBE_PATH = "/api/resilience/probe"  # queue a careless-edit probe now
+COVERAGE_PATH = "/api/resilience/coverage"  # queue a measure of test coverage now
 GOALS_PATH = "/api/goals"  # the instance's goals, each with its steps; POST: add one
 GOAL_ACTION_PATH = re.compile(r"^/api/goals/(\d+)/(step|close|reopen)$")
 ITEM_ACTION_PATH = re.compile(r"^/api/items/(noticed|wanted|goal)/(\d+)/(delete|move)$")  # body for move: {"to"}
@@ -123,7 +124,7 @@ def instance_status(store: Store, config: Config, environments: dict[str, int] |
     h = health(store, config)
     to_review = store.db.execute(
         "SELECT COUNT(*) FROM findings WHERE status = 'suggested' "  # the page's To review tab
-        "AND COALESCE(fix_status, '') NOT IN ('queued', 'running', 'ready', 'staged')").fetchone()[0]
+        "AND COALESCE(fix_status, '') NOT IN ('queued', 'running', 'ready', 'staging', 'staged')").fetchone()[0]
     return {"name": config.name, "parent": config.parent, "obp_base_url": config.obp_base_url + config.monitoring_path,
             "service": config.service, "kind": config.kind, "environment": config.environment,
             "environment_rank": (environments or {}).get(config.environment, 0), "to_review": to_review,
@@ -648,6 +649,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     if reason := resilience.probe_unavailable(kept):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     return self._json(HTTPStatus.OK, resilience.queue_probe(kept))
+                return
+            if path == COVERAGE_PATH:
+                if config := self._instance():
+                    kept = resilience.owner(configs, config)
+                    if reason := covered.unavailable(kept):
+                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
+                    return self._json(HTTPStatus.OK, covered.queue(kept))
                 return
             if path == FIX_BUILD_PATH:
                 if config := self._instance():

@@ -79,14 +79,14 @@ def test_senti_suggests_one_step_a_day_to_the_goal_that_waited_longest(cfg, quie
 
 
 def test_a_goal_from_a_resilience_issue_is_met_when_the_issue_is_gone(cfg, quiet):
-    measured(cfg, "a1", {"sonar": resilience.sonar_part({"coverage": 60.0})})
+    measured(cfg, "a1", {"coverage": resilience.coverage_part(None, cfg, 60.0)})
     found = resilience.view([cfg], cfg)["latest"]["parts"][0]["items"][0]["issue"]
     assert found["kind"] == "goal"
     made = resilience.address(cfg, found["key"], "goal", found["text"])
     goal = goals.view(cfg)[0]
-    assert made == {"kind": "goal", "id": goal["id"]} and goal["measure"] == {"part": "sonar", "item": "Test coverage"}
+    assert made == {"kind": "goal", "id": goal["id"]} and goal["measure"] == {"part": "coverage", "item": "Test coverage"}
     assert goals.settle(cfg) == [] and goals.view(cfg)[0]["progress"] == "60 %"
-    measured(cfg, "a2", {"sonar": resilience.sonar_part({"coverage": 85.0})})
+    measured(cfg, "a2", {"coverage": resilience.coverage_part(None, cfg, 85.0)})
     assert goals.settle(cfg) == [goal["id"]]
     assert goals.view(cfg)[0]["status"] == "met"
     with pytest.raises(ValueError, match="met"):

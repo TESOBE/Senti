@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS findings (
     recheck       TEXT,                    -- whether it is still an issue, as judged by Look again
     recheck_status TEXT,                   -- running | done | failed
     rechecked_at  INTEGER,
-    fix_status    TEXT,                    -- queued | running | ready (prepared in the background) | staged | committed
+    fix_status    TEXT,                    -- queued | running | ready (prepared in the background) | staging (ready, moving to the working tree) | staged | committed
                                            -- | skipped | failed | discarded (Fix this)
     fix           TEXT,                    -- Fix this: the commit, or why not, and Claude's one line
     fix_at        INTEGER,
@@ -295,6 +295,30 @@ CREATE TABLE IF NOT EXISTS probes (
     answer     TEXT,                       -- Claude's answer, or why the probe failed
     cost_usd   REAL,
     wanted_id  INTEGER                     -- the feature request for a guard it led to, if any
+);
+
+-- Every measure of the Resilience score, for its history over days (one row per measure, where `resilience` keeps
+-- the latest at each commit).
+CREATE TABLE IF NOT EXISTS resilience_history (
+    ts         INTEGER NOT NULL,
+    git_commit TEXT NOT NULL,
+    score      INTEGER,
+    parts      TEXT NOT NULL               -- JSON: each input's score, or null where it could not be measured
+);
+CREATE INDEX IF NOT EXISTS resilience_history_ts ON resilience_history (ts);
+
+-- Test coverage measured by Senti (covered.py): the service's tests run with coverage in Senti's worktree.
+CREATE TABLE IF NOT EXISTS coverage_runs (
+    id         INTEGER PRIMARY KEY,
+    queued_at  INTEGER NOT NULL,
+    started_at INTEGER,
+    done_at    INTEGER,
+    git_commit TEXT,
+    status     TEXT NOT NULL,              -- queued | running | done | failed
+    covered    INTEGER,                    -- lines (statements for Go) the tests ran, not counting the tests' own
+    total      INTEGER,
+    reports    TEXT,                       -- JSON list of the reports read
+    said       TEXT                        -- why it failed
 );
 """
 

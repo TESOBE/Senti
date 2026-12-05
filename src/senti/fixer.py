@@ -317,7 +317,7 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
         row = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             raise ValueError(f"No finding {finding_id}")
-        already = row["fix_status"] in ("queued", "running", "ready", "staged", "committed")  # pressed again: nothing to add
+        already = row["fix_status"] in ("queued", "running", "ready", "staging", "staged", "committed")  # pressed again: nothing to add
         if not already:
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_tests = ? "
                              "WHERE id = ?", (0 if first else now(), int(tests), finding_id))
@@ -379,7 +379,7 @@ def fix_the_build(config: Config) -> dict:
     try:
         finding_id = store.upsert_finding(build.as_finding(failed))
         status = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()[0]
-        if status not in ("running", "staged"):  # fix_at 0: at the head of the queue
+        if status not in ("running", "ready", "staging", "staged"):  # fix_at 0: at the head of the queue
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = 0, fix_tests = 1 "
                              "WHERE id = ?", (finding_id,))
         store.commit()
@@ -397,7 +397,7 @@ def fix_failing_builds(config: Config) -> list[int]:
     try:
         ids = [r[0] for r in store.db.execute(
             "SELECT id FROM findings WHERE substr(key, 1, ?) = ? AND status IN ('open', 'suggested', 'accepted') "
-            "AND (fix_status IS NULL OR fix_status NOT IN ('queued', 'running', 'staged'))",
+            "AND (fix_status IS NULL OR fix_status NOT IN ('queued', 'running', 'ready', 'staging', 'staged'))",
             (len(build.KEY_PREFIX), build.KEY_PREFIX))]
         for finding_id in ids:  # fix_at 0: at the head of the queue
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = 0, fix_tests = 1 "
@@ -435,8 +435,10 @@ def resume(config: Config) -> None:
         store = Store(config.db_path)
         try:
             store.db.execute("UPDATE findings SET fix_status = 'queued' WHERE fix_status = 'running'")
+            store.db.execute("UPDATE findings SET fix_status = 'ready' WHERE fix_status = 'staging'")  # staged again
             store.db.execute("UPDATE wanted_parts SET fix_status = 'queued' WHERE fix_status = 'running'")
             store.db.execute("UPDATE probes SET status = 'queued' WHERE status = 'running'")
+            store.db.execute("UPDATE coverage_runs SET status = 'queued' WHERE status = 'running'")
             store.commit()
         finally:
             store.close()
@@ -466,14 +468,17 @@ def _next(config: Config) -> int | None:
 
 def _next_item(config: Config) -> tuple[str, int] | None:
     """The next thing to work on: ("finding", id); when no finding is queued, ("part", id) of a feature request; when
-    neither is, ("probe", id), a careless-edit probe for the Resilience score."""
-    from . import resilience, wanted  # both use this module
+    neither is, ("probe", id), a careless-edit probe for the Resilience score; then ("coverage", id), a measure of
+    test coverage."""
+    from . import covered, resilience, wanted  # all use this module
     if (finding_id := _next(config)) is not None:
         return "finding", finding_id
     if part_id := wanted.next_part(config):
         return "part", part_id
-    probe_id = resilience.next_probe(config)
-    return ("probe", probe_id) if probe_id else None
+    if probe_id := resilience.next_probe(config):
+        return "probe", probe_id
+    run_id = covered.next_run(config)
+    return ("coverage", run_id) if run_id else None
 
 
 def _ready(config: Config) -> list[int]:
@@ -589,7 +594,7 @@ def waiting(config: Config) -> str | None:
 
 def _job(config: Config) -> tuple[str, int] | None | bool:
     """What the worker does next: ("stage", id) a ready fix; ("finding", id) fix and stage one; ("prepare", id) fix one
-    in the background while the person's working tree is busy; ("part", id) or ("probe", id). True when there is
+    in the background while the person's working tree is busy; ("part", id), ("probe", id) or ("coverage", id). True when there is
     nothing to do yet (wait and look again), None when the queue is empty and nothing is ready."""
     held = paused()  # read before waiting(), which settles what the person did
     why = waiting(config)
@@ -602,15 +607,15 @@ def _job(config: Config) -> tuple[str, int] | None | bool:
     what, item_id = item
     if held:
         return True  # Pause queue: nothing starts, not even in the background
-    if what == "probe" or not why:
-        return item  # a probe stages nothing, so it need not wait for the person
+    if what in ("probe", "coverage") or not why:
+        return item  # a probe or a coverage measure stages nothing, so it need not wait for the person
     if what == "finding" and len(ready) < AHEAD:
         return "prepare", item_id
     return True  # a feature request part waits its turn, as does a finding beyond AHEAD
 
 
 def _work(config: Config) -> None:
-    from . import resilience, wanted
+    from . import covered, resilience, wanted
     try:
         while (job := _job(config)) is not None:
             if job is True:
@@ -625,11 +630,14 @@ def _work(config: Config) -> None:
                 try:
                     status = (fix(config, item_id) if what == "finding" else fix(config, item_id, stage=False)
                               if what == "prepare" else stage_ready(config, item_id) if what == "stage"
-                              else wanted.build(config, item_id) if what == "part" else resilience.probe(config, item_id))
+                              else wanted.build(config, item_id) if what == "part"
+                              else covered.run(config, item_id) if what == "coverage" else resilience.probe(config, item_id))
                 except Exception as e:
                     logger.exception("Working on %s %s (%s) failed", what, item_id, config.name)
                     if what in ("finding", "prepare", "stage"):
                         _record(config, item_id, "failed", f"Could not fix: {e}"[:600])
+                    elif what == "coverage":
+                        covered.record(config, item_id, "failed", said=f"Could not measure: {e}"[:600])
                     elif what == "probe":
                         discard(config.fix_worktree, toolchain_of(config))  # a probe's mistake never stays
                         resilience.record_probe(config, item_id, "failed", answer=f"Could not probe: {e}"[:600])
@@ -863,6 +871,9 @@ def stage_ready(config: Config, finding_id: int) -> str:
         store.commit()
 
     try:
+        # Staging, until it is staged: the page shows it is moving to To commit (a recompile can take minutes)
+        store.db.execute("UPDATE findings SET fix_status = 'staging' WHERE id = ?", (finding_id,))
+        store.commit()
         row = dict(store.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone())
         patch, files = row["fix_patch"] or "", json.loads(row["fix_files"] or "[]")
         head = git(source, "rev-parse", "HEAD")

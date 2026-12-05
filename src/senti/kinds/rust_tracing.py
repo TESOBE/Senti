@@ -65,6 +65,9 @@ TOOLCHAIN = Toolchain(
     test_goal="test -- test_one test_two",
     source_dirs=("{folder}/src", "{folder}/tests"),
     fix_notes=FIX_NOTES,
+    # cargo-llvm-cov (cargo install cargo-llvm-cov): without it, cargo says there is no such command, and that is shown
+    coverage=lambda worktree, folder, out_dir: [[*cargo(worktree, folder), "llvm-cov", "--lcov", "--output-path",
+                                                 f"{out_dir}/lcov.info"]],
 )
 
 KIND = Kind("rust-tracing", __doc__.split("\n")[0], LOG_FORMAT, notes(NOTES / "rust-tracing.md"), toolchain=TOOLCHAIN)

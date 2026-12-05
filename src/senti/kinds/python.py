@@ -38,6 +38,11 @@ TOOLCHAIN = Toolchain(
     test_goal="pytest -q <test files, by path>",
     source_dirs=("{folder}/src", "{folder}/tests"),
     fix_notes=FIX_NOTES,
+    # pytest-cov only for this run (uv --with), so the project's packages are left as they are; its data file goes
+    # with the report, out of the worktree
+    coverage=lambda worktree, folder, out_dir: [[
+        "env", f"COVERAGE_FILE={out_dir}/.coverage", *uv(worktree, folder), "--with", "pytest-cov", "pytest", "-q",
+        "-p", "no:cacheprovider", "--cov", "--cov-report", f"xml:{out_dir}/coverage.xml"]],
 )
 
 KIND = Kind("python", __doc__.split("\n")[0], LOG_FORMAT, notes(NOTES / "python.md"), toolchain=TOOLCHAIN)

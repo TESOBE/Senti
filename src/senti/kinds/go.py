@@ -52,6 +52,7 @@ TOOLCHAIN = Toolchain(
     test_goal="test -count=1 -run '^(TestOne|TestTwo)$' ./...",
     source_dirs=("{folder}",),
     fix_notes=FIX_NOTES,
+    coverage=lambda worktree, folder, out_dir: [[*go(worktree, folder), "test", "-count=1", f"-coverprofile={out_dir}/coverage.out", "./..."]],
 )
 
 KIND = Kind("go", __doc__.split("\n")[0], LOG_FORMAT, notes(NOTES / "go.md"), toolchain=TOOLCHAIN)

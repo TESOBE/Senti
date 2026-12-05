@@ -228,6 +228,7 @@ class Config:
     fix_worktree: str  # Fix this: Senti's own git worktree of the service's checkout, next to it, made when first needed
     fix_budget_usd: float  # most one fix may spend
     probes_per_day: int  # careless-edit probes for the Resilience score (resilience.py); 0: none
+    coverage_hours: float  # Senti measures test coverage at most this often, when the commit changed (covered.py); 0: never
 
     sonarcloud_project: str  # SonarCloud's key for OBP-API, read as another source of findings (sonar.py); "" for none
     image: str = ""  # the service's published container image, scanned for known vulnerabilities (images.py); "" for none
@@ -381,6 +382,7 @@ class Config:
             fix_worktree=(source.rstrip("/") + "-sentinel-fixes") if source else "",
             fix_budget_usd=float(env("SENTINEL_FIX_BUDGET_USD", "15")),
             probes_per_day=int(env("SENTINEL_PROBES_PER_DAY", "2")),
+            coverage_hours=float(env("SENTINEL_COVERAGE_HOURS", "24")),
             build_workflows=(app_service.workflows if app_service else () if is_app
                              else obp_service.workflows if listed else ()),
             sonarcloud_project="" if is_app else obp_service.sonarcloud if listed else env("SONARCLOUD_PROJECT", ""),

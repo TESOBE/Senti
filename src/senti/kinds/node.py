@@ -10,6 +10,13 @@ from pathlib import Path
 TEST_GOAL = "exec -- vitest run <test files, by path>"
 
 
+def coverage(worktree: str, folder: str, out_dir: str) -> list[list[str]]:
+    """vitest with coverage, its summary written out of the worktree. It needs the app's coverage provider
+    (@vitest/coverage-v8) among its packages; without it, vitest says so, and that is shown."""
+    return [[*npm(worktree, folder), "exec", "--", "vitest", "run", "--coverage.enabled", "--coverage.reporter=json-summary",
+             f"--coverage.reportsDirectory={out_dir}"]]
+
+
 def npm(worktree: str, folder: str) -> list[str]:
     """npm for the service: its workspace when it is in a folder, else the worktree."""
     return ["npm", "--prefix", worktree, *(["--workspace", folder] if folder else [])]

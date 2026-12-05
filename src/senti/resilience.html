@@ -57,9 +57,27 @@ footer.from a { color: inherit; }
 .part .n { font-variant-numeric: tabular-nums; }
 .part ul { margin: 4px 0 0; padding-left: 20px; }
 .places { color: var(--muted); font: 13px var(--mono); overflow-wrap: anywhere; }
-.trend { width: 100%; height: 80px; display: block; margin: 8px 0; }
-.trend polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.trend line { stroke: var(--line); vector-effect: non-scaling-stroke; }
+.range { display: flex; gap: 4px; margin: 8px 0 12px; }
+.range button { border-color: var(--line); color: var(--ink); }
+.range button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.chart { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px 4px; }
+.chart.main { grid-column: 1 / -1; }
+.chart h3 { margin: 0; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+.chart h3 .now { font-variant-numeric: tabular-nums; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font: 11px var(--sans); }
+.chart .series { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.chart .cross { stroke: var(--muted); stroke-width: 1; }
+.chart .none { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; font-size: 12px; line-height: 1.4; white-space: nowrap; box-shadow: 0 2px 6px rgb(0 0 0 / 0.12); z-index: 1; }
+.tip strong { font-size: 14px; }
+.tip span { color: var(--muted); display: block; }
+details.table { margin: 8px 0; font-size: 14px; }
+details.table table { margin-top: 8px; font-variant-numeric: tabular-nums; }
 .status { font-weight: 600; }
 .status.caught { color: var(--accent); }
 .status.missed { color: #B3261E; }
@@ -85,17 +103,22 @@ select { font: inherit; padding: 4px 8px; background: var(--surface); color: var
 </header>
 <main>
 <h1>Resilience</h1>
-<p class="lead">How well the code resists careless changes, at each commit, scored from 0 to 100. Higher is better: a high score means a careless change is likely to be caught before it does harm. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
-<p>Each issue noted has an Address this button. It offers a request for you to edit, then send as a goal, which Senti works towards a step at a time and marks met when the issue is gone, as a feature request, which Claude plans and builds when you press Go, or as an observation, which the analyst looks into now.</p>
+<p class="lead">The Resilience score says how likely it is that a careless change to the code would be caught before it does harm. It runs from 0 to 100, and higher is better. Senti works it out every hour, for the commit your checkout is at. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
+<p>Each problem listed below has an Address this button. It opens a suggested request, which you can edit and then send in one of three ways: as a goal, which Senti works towards a step at a time and marks as met when the problem has gone; as a feature request, which Claude plans and builds when you press Go; or as an observation, which the analyst looks into straight away.</p>
 <div id="now"><p>Loading…</p></div>
-<h2>Trend</h2>
-<div id="trend"></div>
+<h2>Over time</h2>
+<p>The score and each of its parts, from every hourly measure. A gap in a line is a time when that part could not be measured.</p>
+<div class="range" role="group" aria-label="How far back"><button type="button" data-days="7" aria-pressed="true">Last 7 days</button><button type="button" data-days="30" aria-pressed="false">Last 30 days</button></div>
+<div id="history"></div>
+<h2>Test coverage</h2>
+<p>When SonarCloud has no coverage for the service, Senti measures it itself: it runs all the service's tests with coverage in its own copy of the code, after the fixes, feature requests and probes in the queue, and counts the lines of code they ran, not counting the tests themselves. It changes nothing in the project.</p>
+<p><button type="button" id="coverage">Measure coverage now</button> <span id="coverage-said" class="meta"></span></p>
 <h2>Careless-edit probes</h2>
-<p>Claude makes one small, plausible mistake in Senti's own copy of the code, breaking one of the service's conventions, and runs the tests and checks that should catch it. Senti then throws the change away: it never reaches your working tree. A mistake that gets through becomes a feature request for a guard, on the Feature requests page, which Senti builds only when you press Go.</p>
-<p><button type="button" id="probe">Probe now</button> <span id="probe-said" class="meta"></span></p>
+<p>A probe tests the tests. Claude makes one small, believable mistake on purpose in Senti's own copy of the code, breaking one of the service's rules, and then runs the tests and checks that should catch it. Senti then throws the change away, so it never reaches your working tree. If the tests catch the mistake, good. If they do not, the gap is real: the same mistake made by a person would reach a release. Senti then suggests a feature request for a test that would catch it, on the Feature requests page, and builds it only when you press Go.</p>
+<p><button type="button" id="probe">Run a probe now</button> <span id="probe-said" class="meta"></span></p>
 <div id="probes"></div>
-<h2>How it is worked out</h2>
-<p>Each input is scored from 0 to 100, where 100 is best, and the score is their weighted mean, of those that could be measured:</p>
+<h2>How the score is worked out</h2>
+<p>The score is made of the five parts below. Each part is scored from 0 to 100, where 100 is best. Some parts count for more than others, and a part that could not be measured is left out, so the score is the weighted average of the parts that could be measured.</p>
 <ul id="how"></ul>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
@@ -103,14 +126,15 @@ select { font: inherit; padding: 4px 8px; background: var(--surface); color: var
 // Everything shown is set as text, never as HTML: probes' answers come from Claude, paths from the code.
 const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const svg = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleString() : '—';
+const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 const params = new URLSearchParams(location.search);
 let instance = params.get('instance');
 const HOW = {
-  probes: 'Careless-edit probes: the share of the latest probes that a test or check caught. Scored once 3 have run.',
-  sonar: "SonarCloud: its reliability, security and maintainability ratings (A is 100, E is 0), duplicated lines (20 % or more is 0) and test coverage.",
-  history: "Senti's history: build breaks (10 off for each), files with 3 or more findings (10 off for each), and lines added to allowlists (1 off for each 5, about one entry).",
-  cryptography: 'Cryptography: weak or quantum-breakable cryptography found in the code (not its tests), and whether the post-quantum key exchange is configured. Found by pattern, so check each place.',
+  probes: 'Careless-edit probes: of the latest 20 deliberate mistakes, the share that a test or check caught. It is scored once 3 probes have finished.',
+  coverage: "Test coverage: the share of the code's lines that its tests run, not counting the tests themselves. Senti uses SonarCloud's figure when it has one, and otherwise measures it itself.",
+  sonar: "SonarCloud: its ratings for reliability, security and maintainability (A scores 100 and E scores 0), and how much of the code is repeated (20 % or more scores 0).",
+  history: "Senti's history of the last 90 days: each time the build broke takes 10 points off, each file with 3 or more findings takes 10 off, and every 5 lines added to allowlists (about one entry) take 1 off.",
+  cryptography: 'Cryptography: weak cryptography, or cryptography a quantum computer could break, found in the code (not its tests), and whether the post-quantum key exchange is configured. Senti finds these by searching for patterns, so check each place it lists.',
 };
 
 const KINDS = { goal: 'Goal', wanted: 'Feature request', noticed: 'Observation' };
@@ -126,7 +150,7 @@ const addressedLink = (a) => el('a', {
 function addressBox(found) {
   const box = el('div', { className: 'address' });
   if (found.addressed) {
-    box.append(el('span', { className: 'meta', textContent: 'Addressed: ' }), addressedLink(found.addressed));
+    box.append(el('span', { className: 'meta', textContent: 'Already addressed as ' }), addressedLink(found.addressed));
     return box;
   }
   const open = el('button', { type: 'button', textContent: 'Address this',
@@ -139,7 +163,7 @@ function addressBox(found) {
     const send = el('button', { type: 'submit', textContent: 'Send' });
     const cancel = el('button', { type: 'button', textContent: 'Cancel' });
     const form = el('form', {}, [text,
-      el('fieldset', {}, [el('legend', { className: 'meta', textContent: 'Send it as' }), choice('goal'), choice('wanted'), choice('noticed')]),
+      el('fieldset', {}, [el('legend', { className: 'meta', textContent: 'Send it as a' }), choice('goal'), choice('wanted'), choice('noticed')]),
       el('div', { className: 'row' }, [send, cancel, said])]);
     cancel.addEventListener('click', () => box.replaceChildren(open));
     form.addEventListener('submit', async (e) => {
@@ -153,9 +177,9 @@ function addressBox(found) {
         const v = await r.json();
         if (!r.ok) throw new Error(v.error || r.status);
         found.addressed = { kind: v.kind, id: v.id };
-        box.replaceChildren(el('span', { className: 'meta', textContent: v.already ? 'Addressed already: ' : 'Sent: ' }),
+        box.replaceChildren(el('span', { className: 'meta', textContent: v.already ? 'This was already addressed as ' : 'Sent as ' }),
           addressedLink(found.addressed),
-          ...(v.not_started ? [el('span', { className: 'meta', textContent: ` (not looked into yet: ${v.not_started})` })] : []));
+          ...(v.not_started ? [el('span', { className: 'meta', textContent: `. It has not been looked into yet: ${v.not_started}` })] : []));
       } catch (err) {
         said.textContent = `Could not send it: ${err.message}`;
         send.disabled = false;
@@ -170,40 +194,137 @@ function addressBox(found) {
 
 function partCard(p) {
   return el('article', { className: 'item part' }, [
-    el('h2', {}, [el('span', { textContent: `${p.name} (weight ${p.weight})` }),
-                  el('span', { className: 'n', textContent: p.score ?? 'not measured' })]),
-    ...(p.why ? [el('p', { className: 'meta', textContent: p.why })] : []),
+    el('h2', {}, [el('span', { textContent: p.name }),
+                  el('span', { className: 'n', textContent: p.score == null ? 'Not measured' : `${p.score} out of 100` })]),
+    el('p', { className: 'meta', textContent: `Counts for ${p.weight} of the score's 100 points.` }),
+    ...(p.why ? [el('p', { textContent: p.why })] : []),
     ...(p.items?.length ? [el('ul', {}, p.items.map((i) => el('li', {}, [
-      el('span', { textContent: `${i.name}: ${i.value}` }),
+      el('strong', { textContent: `${i.name}: ` }), el('span', { textContent: i.value }),
       ...(i.places?.length ? [el('div', { className: 'places', textContent: i.places.join('\n') , style: 'white-space: pre-line' })] : []),
       ...(i.issue ? [addressBox(i.issue)] : []),
     ])))] : []),
   ]);
 }
 
-function trendChart(trend) {
-  const points = trend.filter((t) => t.score !== null);
-  if (points.length < 2) return el('p', { className: 'meta', textContent: points.length ? 'One commit measured so far.' : 'Nothing measured yet.' });
-  const w = 100, xs = (i) => (i / (points.length - 1)) * w, ys = (s) => 100 - s;
-  const chart = svg('svg', { class: 'trend', viewBox: `0 0 ${w} 100`, preserveAspectRatio: 'none', role: 'img',
-    'aria-label': `Score by commit, from ${points[0].score} to ${points[points.length - 1].score}` });
-  chart.append(svg('line', { x1: 0, x2: w, y1: 50, y2: 50 }));
-  chart.append(svg('polyline', { points: points.map((p, i) => `${xs(i)},${ys(p.score)}`).join(' ') }));
-  return el('div', {}, [chart, el('p', { className: 'meta', textContent:
-    `${points.length} commits, oldest first: ` + points.map((p) => `${p.git_commit.slice(0, 7)} ${p.score}`).join(' · ') })]);
+// Over time: the score, then each input, as small charts on the same time axis and the same 0 to 100 scale
+let days = 7, lastView = null;
+const fmtDay = (ts) => new Date(ts * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const fmtWhen = (ts) => new Date(ts * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+function lineChart(name, points, start, end, main) {
+  const box = el('div', { className: 'chart' + (main ? ' main' : '') });
+  const measured = points.filter((p) => p.value != null);
+  const latest = measured.length ? measured[measured.length - 1].value : null;
+  box.append(el('h3', {}, [el('span', { textContent: name }), el('span', { className: 'now', textContent: latest ?? 'Not measured' })]));
+  if (!measured.length) {
+    box.append(el('p', { className: 'none', textContent: 'Not measured in this period.' }));
+    return box;
+  }
+  const W = main ? 700 : 240, H = main ? 180 : 90, left = 26, right = 6, top = 8, bottom = 18;
+  const x = (ts) => left + (ts - start) / (end - start) * (W - left - right);
+  const y = (v) => top + (100 - v) / 100 * (H - top - bottom);
+  const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img',
+    'aria-label': `${name} over the last ${days} days: ${measured[0].value} to ${latest}` });
+  for (const v of [0, 50, 100]) {
+    chart.append(svg('line', { class: 'grid', x1: left, x2: W - right, y1: y(v), y2: y(v) }));
+    const label = svg('text', { class: 'axis', x: left - 4, y: y(v) + 4, 'text-anchor': 'end' });
+    label.textContent = v;
+    chart.append(label);
+  }
+  // Days along the bottom: each day over 7 days, each week over 30, fewer on a small chart
+  const step = (days === 7 ? 1 : 7) * (main ? 1 : 2) * 86400;
+  for (let t = end; t > start + step / 3; t -= step) {
+    const label = svg('text', { class: 'axis', x: x(t), y: H - 3, 'text-anchor': t === end ? 'end' : 'middle' });
+    label.textContent = fmtDay(t);
+    chart.append(label);
+  }
+  // A line through each run of measures; an unmeasured one breaks it, and a lone measure is a dot
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) chart.append(svg('polyline', { class: 'series', points: run.map((p) => `${x(p.ts)},${y(p.value)}`).join(' ') }));
+    else if (run.length === 1) chart.append(svg('circle', { class: 'dot', cx: x(run[0].ts), cy: y(run[0].value), r: 4 }));
+    run = [];
+  };
+  for (const p of points) { if (p.value == null) flush(); else run.push(p); }
+  flush();
+  const last = measured[measured.length - 1];
+  chart.append(svg('circle', { class: 'dot', cx: x(last.ts), cy: y(last.value), r: 4 }));
+  // Hover or arrow keys: a crosshair at the nearest measure, and what it was
+  const cross = svg('line', { class: 'cross', y1: top, y2: H - bottom, visibility: 'hidden' });
+  const mark = svg('circle', { class: 'dot', r: 4, visibility: 'hidden' });
+  chart.append(cross, mark);
+  const tip = el('div', { className: 'tip', hidden: true });
+  box.append(chart, tip);
+  let at = measured.length - 1;
+  const show = (i) => {
+    at = i;
+    const p = measured[i];
+    cross.setAttribute('x1', x(p.ts)); cross.setAttribute('x2', x(p.ts)); cross.setAttribute('visibility', 'visible');
+    mark.setAttribute('cx', x(p.ts)); mark.setAttribute('cy', y(p.value)); mark.setAttribute('visibility', 'visible');
+    tip.replaceChildren(el('strong', { textContent: p.value }), el('span', { textContent: `${fmtWhen(p.ts)} · ${p.git_commit.slice(0, 7)}` }));
+    tip.hidden = false;
+    // An SVG element has no offsetLeft: place the tip from both boxes, above the measure, inside the chart's card
+    const r = chart.getBoundingClientRect(), outer = box.getBoundingClientRect(), scale = r.width / W;
+    const px = r.left - outer.left + x(p.ts) * scale;
+    tip.style.left = `${Math.min(Math.max(0, px - tip.offsetWidth / 2), box.clientWidth - tip.offsetWidth)}px`;
+    tip.style.top = `${Math.max(0, r.top - outer.top + y(p.value) * scale - tip.offsetHeight - 10)}px`;
+  };
+  const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); mark.setAttribute('visibility', 'hidden'); };
+  chart.addEventListener('pointermove', (e) => {
+    const r = chart.getBoundingClientRect();
+    const ts = start + ((e.clientX - r.left) / r.width * W - left) / (W - left - right) * (end - start);
+    let best = 0;
+    measured.forEach((p, i) => { if (Math.abs(p.ts - ts) < Math.abs(measured[best].ts - ts)) best = i; });
+    show(best);
+  });
+  chart.addEventListener('pointerleave', hide);
+  chart.tabIndex = 0;
+  chart.addEventListener('focus', () => show(at));
+  chart.addEventListener('blur', hide);
+  chart.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' && at > 0) show(at - 1);
+    if (e.key === 'ArrowRight' && at < measured.length - 1) show(at + 1);
+  });
+  return box;
 }
 
+function renderHistory(v) {
+  const end = Math.floor(Date.now() / 1000), start = end - days * 86400;
+  const shown = (v.history || []).filter((h) => h.ts >= start);
+  const keys = Object.keys(v.weights);
+  const series = (value) => shown.map((h) => ({ ts: h.ts, git_commit: h.git_commit, value: value(h) }));
+  const table = el('details', { className: 'table' }, [el('summary', { textContent: 'As a table' }),
+    el('table', {}, [el('thead', {}, [el('tr', {}, ['When', 'Commit', 'Score', ...keys.map((k) => v.names[k])].map((t) => el('th', { textContent: t })))]),
+      el('tbody', {}, [...shown].reverse().map((h) => el('tr', {}, [fmtWhen(h.ts), h.git_commit.slice(0, 7), h.score ?? '—',
+        ...keys.map((k) => h.parts[k] ?? '—')].map((t) => el('td', { textContent: t })))))])]);
+  document.getElementById('history').replaceChildren(...(shown.length ? [
+    el('div', { className: 'charts' }, [lineChart('Resilience score', series((h) => h.score), start, end, true),
+      ...keys.map((k) => lineChart(v.names[k], series((h) => h.parts[k] ?? null), start, end, false))]),
+    table,
+  ] : [el('p', { className: 'meta', textContent: `Senti has not worked out the score in the last ${days} days.` })]));
+}
+
+document.querySelectorAll('.range button').forEach((b) => b.addEventListener('click', () => {
+  days = Number(b.dataset.days);
+  document.querySelectorAll('.range button').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+  if (lastView) renderHistory(lastView);
+}));
+
 function probeCard(p) {
-  const said = { queued: 'queued', running: 'running', caught: 'caught', missed: 'got through', invalid: 'did not compile, not counted', failed: 'could not run' }[p.status] || p.status;
+  // Said in full, so that a card makes sense to someone who has not read how probes work
+  const said = { queued: 'Queued', running: 'Running now', caught: 'Caught: the tests found a deliberate mistake',
+    missed: 'Not caught: a deliberate mistake got through the tests', invalid: 'Not counted: the deliberate mistake did not compile',
+    failed: 'Could not run' }[p.status] || p.status;
   return el('article', { className: 'item' }, [
-    el('h2', {}, [el('span', { className: `status ${p.status}`, textContent: said }),
-                  el('span', { textContent: p.convention ? ` · ${p.convention}` : '' })]),
-    el('p', { className: 'meta', textContent: [fmtDate(p.done_at || p.queued_at), p.git_commit && `at ${p.git_commit.slice(0, 12)}`,
-      p.cost_usd != null && `$${p.cost_usd.toFixed(2)}`, p.progress && p.progress.step].filter(Boolean).join(' · ') }),
-    ...(p.mistake ? [el('p', { textContent: `Mistake: ${p.mistake}` })] : []),
+    el('h2', {}, [el('span', { className: `status ${p.status}`, textContent: said })]),
+    el('p', { className: 'meta', textContent: [fmtDate(p.done_at || p.queued_at), p.git_commit && `at commit ${p.git_commit.slice(0, 12)}`,
+      p.cost_usd != null && `cost $${p.cost_usd.toFixed(2)}`, p.progress && `now: ${p.progress.step}`].filter(Boolean).join(' · ') }),
+    ...(p.convention ? [el('p', { textContent: `The rule tested: ${p.convention}` })] : []),
+    ...(p.mistake ? [el('p', { textContent: `The mistake Claude made on purpose, in Senti's own copy of the code (thrown away after, never in your working tree): ${p.mistake}` })] : []),
     ...(p.files?.length ? [el('p', { className: 'places', textContent: p.files.join(', ') })] : []),
-    ...(p.caught_by ? [el('p', { textContent: (p.status === 'caught' ? 'Caught by: ' : 'Ran: ') + p.caught_by })] : []),
-    ...(p.wanted_id ? [el('p', {}, [el('a', { href: `/features?instance=${encodeURIComponent(kept || instance)}#${p.wanted_id}`, textContent: `Feature request ${p.wanted_id}: a guard for it` })])] : []),
+    ...(p.caught_by ? [el('p', { textContent: (p.status === 'caught' ? 'Caught by: ' : 'What ran, and still passed: ') + p.caught_by })] : []),
+    ...(p.status === 'missed' ? [el('p', { textContent: 'What it means: no test or check makes sure of this rule. If someone made this mistake for real, the build would stay green and the mistake would reach a release. A test that fails on this mistake closes the gap: Address this asks for one.' })] : []),
+    ...(p.wanted_id ? [el('p', {}, [el('a', { href: `/features?instance=${encodeURIComponent(kept || instance)}#${p.wanted_id}`, textContent: `Feature request ${p.wanted_id}: a test that would catch this mistake` })])] : []),
     ...(p.issue ? [addressBox(p.issue)] : []),
     ...(p.status === 'failed' && p.answer ? [el('p', { className: 'meta', textContent: p.answer })] : []),
   ]);
@@ -218,25 +339,40 @@ async function load() {
   const latest = v.latest;
   document.getElementById('now').replaceChildren(...(latest ? [
     el('div', { className: 'score' }, [el('span', { className: 'n', textContent: latest.score ?? '—' }), el('span', { className: 'of', textContent: 'out of 100 (higher is better)' })]),
-    el('p', { className: 'meta', textContent: `${v.service} at ${latest.git_commit.slice(0, 12)}, measured ${fmtDate(latest.ts)}` }),
+    el('p', { className: 'meta', textContent: `For ${v.service} at commit ${latest.git_commit.slice(0, 12)}, worked out on ${fmtDate(latest.ts)}.` }),
     ...latest.parts.map(partCard),
-  ] : [el('p', { textContent: 'Not measured yet: Senti measures it soon after it starts, then every hour.' })]));
-  document.getElementById('trend').replaceChildren(trendChart(v.trend));
+  ] : [el('p', { textContent: 'Not worked out yet. Senti works out the score a couple of minutes after it starts, then every hour.' })]));
+  lastView = v;
+  // Not while the pointer or the keyboard is on a chart: the crosshair would vanish under it
+  if (!document.querySelector('.chart svg:hover, .chart svg:focus')) renderHistory(v);
+  const measuring = document.getElementById('coverage');
+  measuring.disabled = !!v.coverage_unavailable || !!v.coverage_running;
+  document.getElementById('coverage-said').textContent = v.coverage_unavailable ? `Senti cannot measure coverage here. ${v.coverage_unavailable}.`
+    : v.coverage_running ? (v.coverage_running.status === 'running' ? 'Senti is measuring it now.' : 'A measure is waiting in the queue.')
+    : `Senti measures it by itself at most once every ${v.coverage_hours} hours, and only when the code has changed since the last measure. SENTINEL_COVERAGE_HOURS in .env sets how often.`;
   document.getElementById('probes').replaceChildren(...(v.probes.length ? v.probes.map(probeCard)
-    : [el('p', { className: 'meta', textContent: 'No probes yet.' })]));
+    : [el('p', { className: 'meta', textContent: 'Senti has not run any probes yet.' })]));
   const button = document.getElementById('probe');
   button.disabled = !!v.probe_unavailable || v.probes.some((p) => ['queued', 'running'].includes(p.status));
-  document.getElementById('probe-said').textContent = v.probe_unavailable ? `Probes cannot run: ${v.probe_unavailable}.`
-    : `${v.probes_per_day} a day, by themselves, after the fixes and feature requests in the queue (SENTINEL_PROBES_PER_DAY).`;
+  document.getElementById('probe-said').textContent = v.probe_unavailable ? `Senti cannot run probes. ${v.probe_unavailable}.`
+    : `Senti runs ${v.probes_per_day} probes a day by itself, once the fixes and feature requests in the queue are done. SENTINEL_PROBES_PER_DAY in .env sets how many.`;
   document.getElementById('how').replaceChildren(...Object.entries(v.weights).map(([k, w]) =>
-    el('li', { textContent: `${HOW[k]} Weight ${w}.` })));
+    el('li', { textContent: `${HOW[k]} It counts for ${w} of the score's 100 points.` })));
 }
+
+document.getElementById('coverage').addEventListener('click', async () => {
+  const r = await fetch('/api/resilience/coverage' + (instance ? '?instance=' + encodeURIComponent(instance) : ''),
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const v = await r.json();
+  document.getElementById('coverage-said').textContent = r.ok ? (v.already ? 'A measure is already waiting in the queue.' : 'Queued. It runs once the work ahead of it in the queue is done.') : v.error;
+  load();
+});
 
 document.getElementById('probe').addEventListener('click', async () => {
   const r = await fetch('/api/resilience/probe' + (instance ? '?instance=' + encodeURIComponent(instance) : ''),
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   const v = await r.json();
-  document.getElementById('probe-said').textContent = r.ok ? (v.already ? 'A probe is queued already.' : 'Queued.') : v.error;
+  document.getElementById('probe-said').textContent = r.ok ? (v.already ? 'A probe is already waiting in the queue.' : 'Queued. It runs once the work ahead of it in the queue is done.') : v.error;
   load();
 });
 

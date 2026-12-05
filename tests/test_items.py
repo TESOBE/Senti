@@ -61,7 +61,7 @@ def test_address_this_follows_a_move_and_comes_back_after_a_delete(cfg, quiet):
     store = Store(cfg.db_path)
     try:
         store.db.execute("INSERT INTO resilience (git_commit, ts, committed_at, score, parts) VALUES ('a', ?, 1, 50, ?)",
-                         (now(), json.dumps({"sonar": resilience.sonar_part({"coverage": 60.0})})))
+                         (now(), json.dumps({"coverage": resilience.coverage_part(None, cfg, 60.0)})))
         store.commit()
     finally:
         store.close()

@@ -1,7 +1,7 @@
 """How Fix this makes and checks a fix in OBP-API: Maven offline, the code and the reviewed Lift/http4s ResourceDoc
 differences it may change, and the props files the build needs."""
 
-from ...kinds import Toolchain
+from ...kinds import Toolchain, jvm_coverage
 from . import LIFT_REFERENCE
 
 PARITY_SCRIPTS = ("scripts/check_lift_http4s_resource_doc_parity.py", "scripts/resource_doc_baseline/allowlist_helper.py")
@@ -32,6 +32,7 @@ FIX_NOTES = (
 
 TOOLCHAIN = Toolchain(
     build=maven,
+    coverage=jvm_coverage(maven),
     compile_goal=("test-compile",),
     test_goal="test -DwildcardSuites=<Suite1,Suite2> -DfailIfNoTests=false",
     # the code, and the reviewed Lift/http4s ResourceDoc differences (parity_allowlist.json) a new error needs

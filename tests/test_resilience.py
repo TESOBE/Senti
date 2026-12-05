@@ -47,16 +47,17 @@ def probes(cfg):
 
 def test_the_score_is_the_weighted_mean_of_the_inputs_measured():
     assert resilience.combine({"probes": {"score": 50}, "sonar": {"score": 100}, "history": {"score": None},
-                               "cryptography": {"score": None}}) == round((40 * 50 + 25 * 100) / 65)
+                               "cryptography": {"score": None}}) == round((35 * 50 + 20 * 100) / 55)
     assert resilience.combine({"probes": {"score": None, "why": "too few"}}) is None
 
 
-def test_sonarcloud_ratings_duplication_and_coverage_are_scored():
+def test_sonarcloud_ratings_and_duplication_are_scored_and_its_coverage_is_an_input_of_its_own():
     part = resilience.sonar_part({"reliability_rating": 1.0, "security_rating": 5.0, "duplicated_lines_density": 4.0,
                                   "coverage": 60.0})
-    assert part["score"] == round((100 + 0 + 80 + 60) / 4)
+    assert part["score"] == round((100 + 0 + 80) / 3)
+    assert "Test coverage" not in {i["name"] for i in part["items"]}
     items = {i["name"]: i for i in part["items"]}
-    assert items["Security rating"]["value"] == "E"
+    assert items["Security rating"]["value"] == "E, on SonarCloud's scale from A (best) to E (worst)."
     assert resilience.sonar_part({})["score"] is None
 
 
@@ -66,7 +67,8 @@ def test_each_issue_noted_offers_a_request_to_address_it():
     issues = {i["name"]: i.get("issue") for i in part["items"]}
     assert issues["Reliability rating"] is None and issues["Duplicated lines"] is None  # A, and within the gate
     assert issues["Security rating"]["kind"] == "goal" and "from C to A" in issues["Security rating"]["text"]
-    assert "from 60 % to 80 %" in issues["Test coverage"]["text"]
+    coverage = resilience.coverage_part(None, None, 60.0)["items"][0]
+    assert "from 60 % to 80 %" in coverage["issue"]["text"] and coverage["issue"]["kind"] == "goal"
     long = resilience.issue("cryptography:x:" + ",".join(f"src/F{n}.scala:1" for n in range(50)), "wanted", "t")
     assert len(long["key"]) <= 120 and long["key"] != resilience.issue(long["key"] + "1", "wanted", "t")["key"]
 
@@ -112,9 +114,10 @@ def test_build_breaks_recurring_files_and_growing_allowlists_lower_the_history(c
     finally:
         store.close()
     items = {i["name"]: i for i in part["items"]}
-    assert items["Build breaks"]["value"].startswith("1 in 90 days")
-    assert items["Files with 3 or more findings"]["places"] == ["src/A.scala (3 findings)"]
-    assert items["Allowlists"]["value"] == "11 lines added in 90 days"  # 1 line, then 12
+    assert items["Build breaks"]["value"] == ("The build broke once in the last 90 days, and stayed broken for less than "
+                                              "an hour before it was fixed.")
+    assert items["Files that keep producing findings"]["places"] == ["src/A.scala (3 findings)"]
+    assert items["Allowlists"]["value"].startswith("11 lines were added to allowlists in the last 90 days.")  # 1 line, then 12
     assert part["score"] == round((90 + 90 + 98) / 3)  # 11 lines: 2 points
     assert resilience.allowlists(str(repo), "", now() - 90 * 86400)[0]["grew"] == 11
     (repo / "new_allowlist.txt").write_text("a\nb\nc\n")  # made inside the window: its first version is the baseline
@@ -180,7 +183,7 @@ def test_probes_are_due_by_the_day_and_can_be_turned_off(cfg, monkeypatch):
     resilience.queue_probe(cfg)
     assert not resilience.probe_due(cfg)
     assert resilience.queue_probe(cfg)["already"]
-    assert resilience.probe_unavailable(replace(cfg, probes_per_day=0)) == "Turned off (SENTINEL_PROBES_PER_DAY=0)"
+    assert resilience.probe_unavailable(replace(cfg, probes_per_day=0)) == "Senti runs no probes, because SENTINEL_PROBES_PER_DAY is 0 in .env"
 
 
 def test_a_kind_of_bug_fixed_three_times_is_suggested_once(cfg, monkeypatch):

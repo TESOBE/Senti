@@ -25,6 +25,7 @@ TOOLCHAIN = Toolchain(
     source_dirs=("{folder}/src", "{folder}/server", "{folder}/test"),
     fix_notes=FIX_NOTES,
     prepare=node.install,
+    coverage=node.coverage,
 )
 
 KIND = Kind("vue-express", __doc__.split("\n")[0], OBP_LOG_FORMAT, notes(NOTES / "vue-express.md"), toolchain=TOOLCHAIN)

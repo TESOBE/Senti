@@ -13,7 +13,7 @@ An exception follows its message, with `\\tat ...` stack lines. A request path i
 import re
 from pathlib import Path
 
-from . import NOTES, Kind, LogFormat, Toolchain, in_folder, notes
+from . import NOTES, Kind, LogFormat, Toolchain, in_folder, jvm_coverage, notes
 
 LOG_FORMAT = LogFormat(
     line=re.compile(
@@ -36,6 +36,7 @@ def maven(worktree: str, folder: str = "") -> list[str]:
 
 TOOLCHAIN = Toolchain(
     build=maven,
+    coverage=jvm_coverage(maven),
     compile_goal=("test-compile",),
     test_goal="test -Dtest=<Class1,Class2> -Dsurefire.failIfNoSpecifiedTests=false",
     source_dirs=("src",),

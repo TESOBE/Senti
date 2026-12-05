@@ -5,7 +5,7 @@ OBP-OIDC writes `logger - message` or plain messages, an exception followed by i
 Fix this builds offline with Maven (the packages come from ~/.m2) and runs the ScalaTest suites that cover a fix.
 """
 
-from . import NOTES, Kind, Toolchain, in_folder, notes
+from . import NOTES, Kind, Toolchain, in_folder, jvm_coverage, notes
 from ..packs.obp.kind import OBP_LOG_FORMAT  # until a general format exists: keeps the OBP apps' signature ids
 
 
@@ -26,6 +26,7 @@ FIX_NOTES = (
 
 TOOLCHAIN = Toolchain(
     build=maven,
+    coverage=jvm_coverage(maven),
     compile_goal=("test-compile",),
     test_goal="test -Dsuites=<Suite1,Suite2>",
     source_dirs=("{folder}/src",),

@@ -30,6 +30,7 @@ TOOLCHAIN = Toolchain(
     source_dirs=("{folder}/src", "{folder}/test", "{folder}/tests", "packages"),
     fix_notes=FIX_NOTES,
     prepare=node.install,
+    coverage=node.coverage,
 )
 
 KIND = Kind("sveltekit", __doc__.split("\n")[0], OBP_LOG_FORMAT, notes(NOTES / "sveltekit.md"), toolchain=TOOLCHAIN)

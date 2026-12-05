@@ -1,15 +1,17 @@
 """The Resilience score: how well a service's code resists careless changes, from 0 to 100, kept for each commit of
 its checkout and always shown with its parts and its trend, never as a bare number.
 
-It is made of four inputs. Each is scored from 0 to 100; the score is their weighted mean, of those that could be
+It is made of five inputs. Each is scored from 0 to 100; the score is their weighted mean, of those that could be
 measured (WEIGHTS):
 - Careless-edit probes, which weigh most. Through Fix this's queue, after the findings and the parts of feature
   requests, Claude makes one small, plausible mistake in Senti's worktree, drawn from the service's own conventions
   (its CLAUDE.md, its guard tests, the kinds of bugs Senti has seen fixed there), and runs the checks that should catch
   it. Senti compiles the change itself, then always throws it away: a probe never reaches the person's checkout. The
   score is the share of the latest probes that a test or check caught. SENTINEL_PROBES_PER_DAY probes a day (0: none).
-- SonarCloud's measures for the project: its reliability, security and maintainability ratings, duplicated lines and
-  test coverage, read from SonarCloud rather than worked out again.
+- Test coverage: the share of the service's lines (not its tests) that its tests run. SonarCloud's figure when it has
+  one, else Senti's own measure (covered.py), made in its worktree at most every SENTINEL_COVERAGE_HOURS.
+- SonarCloud's measures for the project: its reliability, security and maintainability ratings and duplicated lines,
+  read from SonarCloud rather than worked out again.
 - Senti's own history of the service, over the last WINDOW_DAYS: how often the build broke and how long it took to
   pass again, files that kept producing findings, and allowlists (files named *allowlist*) that grew, a sign of a rule
   being worked around rather than followed.
@@ -22,7 +24,9 @@ fixed RECURRING times, becomes a feature request for a guard test or shared help
 when the person presses Go on the Feature requests page. At most SUGGESTIONS_PER_DAY a day, and never twice for the
 same thing.
 
-Measured every CHECK_SECONDS while `senti run` runs, in the first instance of each checkout and folder.
+Measured every CHECK_SECONDS while `senti run` runs, in the first instance of each checkout and folder. Every measure
+is kept for HISTORY_DAYS (resilience_history), so the page can show how the score and its inputs moved over 7 or 30
+days; `resilience` keeps the latest at each commit.
 """
 
 import hashlib
@@ -35,7 +39,7 @@ from pathlib import Path
 
 import httpx
 
-from . import classes, fixer, goals, sonar, wanted
+from . import classes, covered, fixer, goals, sonar, wanted
 from .analyst import run_claude
 from .analyst import unavailable_reason as claude_unavailable
 from .config import Config
@@ -46,8 +50,8 @@ logger = logging.getLogger(__name__)
 
 CHECK_SECONDS = 3600  # how often the score is measured
 FIRST_CHECK_SECONDS = 120  # the first measure, soon after Senti starts
-WEIGHTS = {"probes": 40, "sonar": 25, "history": 20, "cryptography": 15}
-NAMES = {"probes": "Careless-edit probes", "sonar": "SonarCloud", "history": "Senti's history",
+WEIGHTS = {"probes": 35, "coverage": 15, "sonar": 20, "history": 15, "cryptography": 15}
+NAMES = {"probes": "Careless-edit probes", "coverage": "Test coverage", "sonar": "SonarCloud", "history": "Senti's history",
          "cryptography": "Cryptography"}
 PROBES_COUNTED = 20  # the score counts the latest this many probes that caught or missed their mistake
 PROBES_NEEDED = 3  # fewer than this, and the probes are not scored yet
@@ -60,6 +64,7 @@ LINES_PER_POINT = 5  # allowlist lines added that cost the history one point: ab
 RECURRING = 3  # findings in one file, or fixes of one kind of bug, that count as recurring
 SUGGESTIONS_PER_DAY = 1
 TREND_SHOWN = 30
+HISTORY_DAYS = 90  # how long every measure is kept, for the page's 7 and 30 day history
 PLACES_SHOWN = 8  # per cryptography pattern
 # Code, where the cryptography input looks: not docs, build files or scripts, which mention algorithms without using them
 CODE_FILES = tuple(f":(glob)**/*.{ext}" for ext in ("scala", "java", "kt", "rs", "py", "js", "mjs", "ts", "go", "cs",
@@ -72,17 +77,19 @@ TEST_PATHS = (":(exclude,glob)**/test/**", ":(exclude,glob)**/tests/**", ":(excl
 CRYPTO_PATTERNS = (
     ("ECB mode, or a cipher that defaults to it", 20,
      r"\"(AES|DES|DESede)/ECB|Cipher\.getInstance\(\"AES\"\)|aes-?(128|192|256)-?ecb|Ecb(Encryptor|Decryptor)",
-     "Use AES-GCM, which also detects tampering."),
+     "ECB mode shows patterns in the data it encrypts. Use AES-GCM, which also detects if the data was changed."),
     ("DES, Triple DES or RC4", 20, r"\"DES(ede)?[/\"]|\bRC4\b|ARCFOUR|des-ede3",
-     "Use AES-GCM."),
+     "These ciphers are broken. Use AES-GCM instead."),
     ("RSA with PKCS#1 v1.5 padding", 20, r"RSA/ECB/PKCS1Padding|PKCS1v15|Pkcs1v15Encrypt|RSA_PKCS1_PADDING",
-     "Use OAEP for now, and plan to move to ML-KEM."),
+     "This padding has known attacks. Use OAEP padding for now, and plan to move to ML-KEM, which a quantum computer "
+     "cannot break."),
     ("Data encrypted to an RSA public key", 15, r"RSA/ECB/OAEP|RSA/NONE/OAEP|Cipher\.getInstance\(\"RSA|Oaep(Padding|Sha)|RSA_PKCS1_OAEP",
      "A quantum computer breaks it, and recorded data can be decrypted later: move to ML-KEM with AES-GCM."),
     ("AES in CBC mode", 10, r"\"AES/CBC|aes-?(128|192|256)-?cbc|Cbc(Encryptor|Decryptor)",
-     "Check that a MAC protects it, or use AES-GCM."),
+     "CBC mode does not detect if the data was changed. Check that a message authentication code (MAC) protects it, "
+     "or use AES-GCM instead."),
     ("MD5 or SHA-1", 10, r"MessageDigest\.getInstance\(\"(MD5|SHA-?1)\"|hashlib\.(md5|sha1)\(|createHash\(['\"](md5|sha1)|\bMd5::|Sha1::new|DigestUtils\.(md5|sha1)",
-     "Fine for a checksum; for anything about security use SHA-256 or better."),
+     "These are fine for a checksum, but too weak for anything to do with security, which needs SHA-256 or better."),
 )
 POST_QUANTUM = r"X25519MLKEM768|prefer-post-quantum|ML-?KEM|mlkem"  # the post-quantum key exchange, configured
 POST_QUANTUM_MISSING = 10
@@ -128,9 +135,11 @@ def probes_part(store: Store) -> dict:
                             "LIMIT ?", (PROBES_COUNTED,)).fetchall()
     caught = sum(r[0] == "caught" for r in rows)
     if len(rows) < PROBES_NEEDED:
-        return {"score": None, "why": f"{len(rows)} of the {PROBES_NEEDED} probes needed so far"}
+        return {"score": None, "why": f"Not scored yet. Senti needs at least {PROBES_NEEDED} finished probes and has "
+                                      f"{len(rows)} so far."}
     return {"score": round(100 * caught / len(rows)),
-            "items": [{"name": "Caught", "value": f"{caught} of the latest {len(rows)}"}]}
+            "items": [{"name": "Mistakes caught", "value": f"The tests and checks caught {caught} of the latest {len(rows)} "
+                                                           "deliberate mistakes."}]}
 
 
 def sonar_measures(project: str) -> dict[str, float]:
@@ -139,37 +148,34 @@ def sonar_measures(project: str) -> dict[str, float]:
 
 
 def sonar_part(measures: dict[str, float]) -> dict:
-    """SonarCloud's ratings (1 is A, 5 is E), duplicated lines and coverage, each scored from 0 to 100."""
+    """SonarCloud's ratings (1 is A, 5 is E) and duplicated lines, each scored from 0 to 100. Its coverage, if any, is
+    the Test coverage input (coverage_part)."""
     scores, items = [], []
     for metric in SONAR_METRICS:
-        if metric not in measures:
+        if metric not in measures or metric == "coverage":
             continue
         value, name = measures[metric], SONAR_NAMES[metric]
         if metric.endswith("_rating"):
             scores.append((5 - value) / 4 * 100)
             shown = RATING_LETTERS[min(4, max(0, round(value) - 1))]
             worse = shown != "A"
+            said = f"{shown}, on SonarCloud's scale from A (best) to E (worst)."
             want = f"Raise SonarCloud's {name.lower()} of the service from {shown} to A"
-        elif metric == "duplicated_lines_density":
+        else:
             scores.append(max(0.0, 100 - 5 * value))  # 20 % duplicated lines scores 0
             shown = f"{value:g} %"
+            said = f"{shown} of the lines repeat code found elsewhere in the project."
             worse = value > SONAR_GATE_DUPLICATED
             want = (f"Bring the duplicated lines SonarCloud reports from {shown} to {SONAR_GATE_DUPLICATED} % or less, "
                     "by moving the repeated code into shared helpers")
-        else:
-            scores.append(value)
-            shown = f"{value:g} %"
-            worse = value < SONAR_GATE_COVERAGE
-            want = (f"Raise the test coverage SonarCloud reports from {shown} to {SONAR_GATE_COVERAGE} % or more, "
-                    "starting with the code that changes most and has no tests")
-        item = {"name": name, "value": shown}
+        item = {"name": name, "value": said}
         if worse:
             item["issue"] = issue(f"sonar:{metric}:{shown}", "goal",
                                   f"{want}. Look at the issues SonarCloud lists for the project and fix them in "
                                   "commit-sized parts.")
         items.append(item)
     if not scores:
-        return {"score": None, "why": "SonarCloud has no measures for the project"}
+        return {"score": None, "why": "SonarCloud has no figures for this project yet."}
     return {"score": round(sum(scores) / len(scores)), "items": items}
 
 
@@ -212,12 +218,25 @@ def history_part(store: Store, source: str, folder: str, at: int) -> dict:
     grew = sum(a["grew"] for a in lists)
     scores = [max(0, 100 - 10 * len(breaks)), max(0, 100 - 10 * len(recurring)), max(0, 100 - grew // LINES_PER_POINT)]
     recurring_places = [f"{p} ({n} findings)" for p, n in recurring[:PLACES_SHOWN]]
-    grown = [f"{a['path']}: {a['then']} lines then, {a['now']} now" for a in lists if a["grew"]]
-    items = [{"name": "Build breaks", "value": f"{len(breaks)} in {WINDOW_DAYS} days"
-              + (f", red for {sum(hours) / len(hours):.0f} hours on average" if hours else "")},
-             {"name": f"Files with {RECURRING} or more findings", "value": str(len(recurring)),
+    grown = [f"{a['path']} grew from {a['then']} to {a['now']} lines" for a in lists if a["grew"]]
+    times = lambda n: "once" if n == 1 else "twice" if n == 2 else f"{n} times"  # noqa: E731
+    average = sum(hours) / len(hours) if hours else 0
+    lasted = "less than an hour" if average < 1 else "about an hour" if average < 1.5 else f"about {average:.0f} hours"
+    files = lambda n: "1 file" if n == 1 else f"{n} files"  # noqa: E731
+    items = [{"name": "Build breaks", "value":
+              f"The build broke {times(len(breaks))} in the last {WINDOW_DAYS} days, and stayed broken for {lasted} "
+              f"{'each time, on average' if len(breaks) > 1 else 'before it was fixed'}." if breaks
+              else f"The build has not broken in the last {WINDOW_DAYS} days."},
+             {"name": "Files that keep producing findings", "value":
+              f"{files(len(recurring))} had {RECURRING} or more findings each in the last {WINDOW_DAYS} days. Code that keeps "
+              "going wrong in the same place usually needs a guard test or a shared helper." if recurring
+              else f"No file had {RECURRING} or more findings in the last {WINDOW_DAYS} days.",
               "places": recurring_places},
-             {"name": "Allowlists", "value": f"{grew} lines added in {WINDOW_DAYS} days" if lists else "none",
+             {"name": "Allowlists", "value":
+              "The code has no allowlists (files named *allowlist*)." if not lists
+              else f"{grew} lines were added to allowlists in the last {WINDOW_DAYS} days. Each entry usually lets "
+                   "something break a rule that the code otherwise follows." if grew
+              else f"No lines were added to the allowlists in the last {WINDOW_DAYS} days.",
               "places": grown}]
     if breaks:
         items[0]["issue"] = issue(
@@ -252,7 +271,7 @@ def cryptography_part(source: str, folder: str) -> dict:
         places = [f"{h[1]}:{h[2]}" for h in hits if len(h) >= 3]
         if places:
             score -= cost
-            items.append({"name": name, "value": f"{len(places)} place{'s' if len(places) != 1 else ''}. {advice}",
+            items.append({"name": name, "value": f"Found in {len(places)} place{'s' if len(places) != 1 else ''}. {advice}",
                           "places": places[:PLACES_SHOWN],
                           "issue": issue(f"cryptography:{name}:" + ",".join(places), "wanted",
                                          f"{name} is used in the code: {advice} The places, found by pattern so "
@@ -261,14 +280,14 @@ def cryptography_part(source: str, folder: str) -> dict:
     if not _seen(source, folder):
         score -= POST_QUANTUM_MISSING
         items.append({"name": "Post-quantum key exchange",
-                      "value": "not seen in the code. It may be set where TLS ends, such as a load balancer: if not, "
-                               "offer X25519MLKEM768.",
+                      "value": "Not seen in the code. If the service ends TLS itself, it should offer X25519MLKEM768. If "
+                               "TLS ends somewhere else, such as a load balancer, set it there instead.",
                       "issue": issue("cryptography:post-quantum", "wanted",
                                      "Offer the post-quantum key exchange X25519MLKEM768 wherever the service ends "
                                      "TLS itself, preferring it over the classical key exchanges. If TLS ends "
                                      "elsewhere, such as at a load balancer, say where, and add nothing.")})
     else:
-        items.append({"name": "Post-quantum key exchange", "value": "configured"})
+        items.append({"name": "Post-quantum key exchange", "value": "Configured in the code."})
     return {"score": max(0, score), "items": items}
 
 
@@ -277,6 +296,53 @@ def _seen(source: str, folder: str) -> bool:
     out = subprocess.run(["git", "-C", source, "grep", "-qIE", POST_QUANTUM, "HEAD", "--", folder or "."],
                          capture_output=True, timeout=120)
     return out.returncode == 0
+
+
+def coverage_issue(shown: str, measured_by: str) -> dict:
+    return issue(f"coverage:{shown}", "goal",
+                 f"Raise the test coverage {measured_by} from {shown} to {SONAR_GATE_COVERAGE} % or more, starting with "
+                 "the code that changes most and has no tests. Add the tests in commit-sized parts.")
+
+
+def coverage_part(store: Store, config: Config, sonar_coverage: float | None) -> dict:
+    """The share of the service's lines its tests run, from 0 to 100: SonarCloud's figure when it has one, else Senti's
+    latest own measure, said with the commit it was made at. Its item is "Test coverage" either way, which a goal made
+    from its issue is measured by."""
+    if sonar_coverage is not None:
+        shown = f"{sonar_coverage:g} %"
+        item = {"name": "Test coverage", "value": shown}
+        if sonar_coverage < SONAR_GATE_COVERAGE:
+            item["issue"] = coverage_issue(shown, "SonarCloud reports")
+        return {"score": round(sonar_coverage), "items": [item, {"name": "Measured by", "value": "SonarCloud"}],
+                "from_sonar": True}
+    last, running = covered.latest(store), covered.current(store)
+    under_way = ({"name": "Being measured now", "value": "Senti is running the tests with coverage in its own copy of the code."}
+                 if running and running["status"] == "running" else
+                 {"name": "Waiting in the queue", "value": "Senti will run the tests with coverage once the fixes, feature "
+                                                           "requests and probes ahead of it are done."} if running else None)
+    measured = store.db.execute("SELECT * FROM coverage_runs WHERE status = 'done' ORDER BY done_at DESC LIMIT 1").fetchone()
+    if measured and measured["total"]:
+        percent = 100 * measured["covered"] / measured["total"]
+        shown = f"{percent:.1f} %"
+        unit = "statements" if config.kind == "go" else "lines"
+        item = {"name": "Test coverage", "value": shown}
+        if percent < SONAR_GATE_COVERAGE:
+            item["issue"] = coverage_issue(shown, "Senti measures")
+        items = [item, {"name": "Measured by", "value": f"Senti, at commit {measured['git_commit'][:12]} on {_day(measured['done_at'])}. "
+                        f"The tests ran {measured['covered']:,} of the {measured['total']:,} {unit} of code, not counting "
+                        "the tests themselves."}]
+        if last and last["status"] == "failed":
+            items.append({"name": "The latest measure failed", "value": last["said"] or "Senti was given no reason."})
+        return {"score": round(percent), "items": items + ([under_way] if under_way else [])}
+    why = (covered.unavailable(config) or (f"The last measure failed. {last['said']}" if last else None)
+           or "Not measured yet. Senti will run the tests with coverage in its own copy of the code once the work "
+              "ahead of it in the queue is done.")
+    return {"score": None, "why": why, **({"items": [under_way]} if under_way else {})}
+
+
+def _day(ts: int | None) -> str:
+    from datetime import datetime
+    return datetime.fromtimestamp(ts).strftime("%-d %b %Y") if ts else "an unknown day"
 
 
 def combine(parts: dict[str, dict]) -> int | None:
@@ -295,20 +361,27 @@ def measure(config: Config) -> dict:
     at = now()
     store = Store(config.db_path)
     try:
-        parts = {"probes": probes_part(store)}
+        parts, sonar_coverage = {"probes": probes_part(store)}, None
         if config.sonarcloud_project:
             try:
-                parts["sonar"] = sonar_part(sonar_measures(config.sonarcloud_project))
+                measures = sonar_measures(config.sonarcloud_project)
+                sonar_coverage = measures.get("coverage")
+                parts["sonar"] = sonar_part(measures)
             except (httpx.HTTPError, ValueError, KeyError) as e:
-                parts["sonar"] = {"score": None, "why": f"Could not read SonarCloud: {e}"}
+                parts["sonar"] = {"score": None, "why": f"Senti could not read SonarCloud's figures: {e}"}
         else:
-            parts["sonar"] = {"score": None, "why": "No SonarCloud project is set for the service"}
+            parts["sonar"] = {"score": None, "why": "Not measured, because no SonarCloud project is set for this service "
+                                                    "(sonarcloud in senti.toml)."}
+        parts["coverage"] = coverage_part(store, config, sonar_coverage)
         parts["history"] = history_part(store, source, folder, at)
         parts["cryptography"] = cryptography_part(source, folder)
         score = combine(parts)
         store.db.execute("INSERT INTO resilience (git_commit, ts, committed_at, score, parts) VALUES (?, ?, ?, ?, ?) "
                          "ON CONFLICT(git_commit) DO UPDATE SET ts = excluded.ts, score = excluded.score, "
                          "parts = excluded.parts", (commit, at, committed_at, score, json.dumps(parts)))
+        store.db.execute("INSERT INTO resilience_history (ts, git_commit, score, parts) VALUES (?, ?, ?, ?)",
+                         (at, commit, score, json.dumps({k: p.get("score") for k, p in parts.items()})))
+        store.db.execute("DELETE FROM resilience_history WHERE ts < ?", (at - HISTORY_DAYS * 86400,))
         store.commit()
     finally:
         store.close()
@@ -320,7 +393,7 @@ def measure(config: Config) -> dict:
 def probe_unavailable(config: Config) -> str | None:
     """Why probes cannot run for this instance, or None if they can."""
     if config.probes_per_day <= 0:
-        return "Turned off (SENTINEL_PROBES_PER_DAY=0)"
+        return "Senti runs no probes, because SENTINEL_PROBES_PER_DAY is 0 in .env"
     if reason := fixer.unavailable_reason(config):
         return reason
     return claude_unavailable(config, scheduled=False)
@@ -395,13 +468,16 @@ def probe_prompt(config: Config, worktree: str, toolchain, known_classes: list[s
         + ("; the python3 scripts above" if toolchain.scripts else "") + "; "
         f"git -C {worktree} followed by {', '.join(fixer.GIT_READ_COMMANDS)}. One command at a time: a pipe, &&, ;, cd "
         "or a redirect is refused. Do not commit.\n\n"
-        "Reply with exactly these lines, in plain words, never quoting tool output, either\n"
-        "Convention: <the rule the mistake breaks, in a few words, e.g. Request headers are read through the shared "
-        "helper>\n"
-        "Mistake: <one sentence: what you changed, and where>\n"
+        "Reply with exactly these lines, each a whole sentence in plain English for someone who has not seen the "
+        "code, never quoting tool output, either\n"
+        "Convention: <the rule the mistake breaks, as a sentence, e.g. The service reads request headers only "
+        "through its shared helper, so that every endpoint treats them the same way.>\n"
+        "Mistake: <one sentence: what you changed, where, and what it would let happen, e.g. In the Delete IP "
+        "Penalty endpoint I changed the required Role from CanDeleteIpPenalty to CanGetIpPenalties, so someone who "
+        "may only see IP penalties could also lift them.>\n"
         "Files: <the paths you changed, relative to the worktree, separated by commas>\n"
-        "Caught: yes: <the test or check that failed, and in a few words what it said>\n"
-        "  or Caught: no: <the tests and checks you ran, which all passed>\n"
+        "Caught: yes: <a sentence naming the test or check that failed and what it said>\n"
+        "  or Caught: no: <a sentence naming the tests and checks you ran, all of which passed>\n"
         "or\n"
         "Could not probe: <why, in a sentence>"
     )
@@ -417,7 +493,7 @@ def parse_probe(result: str | None) -> dict | None:
         return None
     caught = lines["Caught"].lower().startswith("yes")
     said = re.sub(r"^(yes|no)\s*:?\s*", "", lines["Caught"], flags=re.I)
-    return {"convention": lines["Convention"][:200], "mistake": lines["Mistake"][:600],
+    return {"convention": lines["Convention"][:400], "mistake": lines["Mistake"][:600],
             "files": [f.strip() for f in lines.get("Files", "").split(",") if f.strip()][:10],
             "caught": caught, "caught_by": said[:600]}
 
@@ -642,9 +718,16 @@ def view(configs: list[Config], config: Config) -> dict:
             if p["status"] == "missed" and not p["wanted_id"]:  # one with a feature request links to it instead
                 p["issue"] = issue(f"probe:{p['id']}", "wanted", guard_request(p))
                 p["issue"]["addressed"] = store.get_state(ADDRESSED + p["issue"]["key"])
+        since = now() - 30 * 86400
+        history = [{"ts": r["ts"], "git_commit": r["git_commit"], "score": r["score"], "parts": json.loads(r["parts"])}
+                   for r in store.db.execute("SELECT ts, git_commit, score, parts FROM resilience_history WHERE ts >= ? "
+                                             "ORDER BY ts", (since,))]
+        coverage_now = covered.current(store)
     finally:
         store.close()
-    return {"instance": kept.name, "service": kept.service, "latest": latest,
+    return {"instance": kept.name, "service": kept.service, "latest": latest, "history": history, "names": NAMES,
+            "coverage_running": coverage_now, "coverage_unavailable": covered.unavailable(kept),
+            "coverage_hours": kept.coverage_hours,
             "trend": [{k: r[k] for k in ("git_commit", "ts", "committed_at", "score")} for r in reversed(rows)],
             "probes": probes, "probes_per_day": kept.probes_per_day, "probe_unavailable": probe_unavailable(kept),
             "weights": WEIGHTS, "window_days": WINDOW_DAYS}
@@ -657,6 +740,8 @@ def check(config: Config) -> dict:
     measured = measure(config)
     if probe_due(config):
         queue_probe(config)
+    if not measured["parts"]["coverage"].get("from_sonar") and covered.due(config, measured["git_commit"]):
+        covered.queue(config)
     if not claude_unavailable(config, scheduled=False):
         suggest_for_recurring(config)
     return measured
