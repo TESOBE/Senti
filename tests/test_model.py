@@ -134,3 +134,34 @@ def test_import_env_refuses_when_senti_toml_exists(config, tmp_path):
     (tmp_path / "senti.toml").write_text(SETUP)
     with pytest.raises(ConfigError, match="exists already"):
         setup_from_env()
+
+
+def test_a_service_read_only_from_its_code_needs_no_url():
+    setup = parse({"service": [{"name": "seq", "kind": "rust-tracing", "source": "/code/seq", "sources": ["code"]}],
+                         "environment": [{"name": "local"}], "instance": [{"id": "seq-local", "service": "seq", "environment": "local"}]})
+    assert setup.instances[0].url == ""
+    with pytest.raises(SetupError, match="url is missing"):  # a service read over the network still needs one
+        parse({"service": [{"name": "seq", "kind": "rust-tracing", "sources": ["code", "monitoring"]}],
+                     "environment": [{"name": "local"}], "instance": [{"id": "seq-local", "service": "seq", "environment": "local"}]})
+
+
+
+def test_a_service_can_say_where_its_code_is_in_its_checkout():
+    setup = parse({"service": [{"name": "seq", "kind": "rust-tracing", "source": "/code/repo", "folder": "/SeqRust/",
+                                "sources": ["code"]}],
+                   "environment": [{"name": "local"}], "instance": [{"id": "seq-local", "service": "seq", "environment": "local"}]})
+    assert setup.services[0].folder == "SeqRust"
+    assert 'folder = "SeqRust"' in to_toml(setup)
+    for outside in ("../other", "a/../../b"):
+        with pytest.raises(SetupError, match="folder must be a folder inside its source"):
+            parse({"service": [{"name": "seq", "kind": "rust-tracing", "folder": outside, "sources": ["code"]}]})
+
+
+def test_the_folder_reaches_the_instance_and_what_claude_is_told(config, tmp_path):
+    (tmp_path / "senti.toml").write_text(
+        '[[service]]\nname = "seq"\nkind = "rust-tracing"\nsource = "/code/repo"\nfolder = "SeqRust"\nsources = ["code"]\n'
+        'notes = "A sequencer."\n\n[[environment]]\nname = "local"\n\n'
+        '[[instance]]\nid = "seq-local"\nservice = "seq"\nenvironment = "local"\n')
+    (seq,) = Config.all_from_env()
+    assert (seq.obp_api_source, seq.folder, seq.fix_worktree) == ("/code/repo", "SeqRust", "/code/repo-sentinel-fixes")
+    assert seq.service_notes == "A sequencer. Its code is in `SeqRust/` of its checkout."

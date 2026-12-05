@@ -50,9 +50,12 @@ class Toolchain:
         def inside(path: str) -> str:
             return path.replace("{folder}", folder).strip("/")
 
-        return replace(self, folder=folder.strip("/"), source_dirs=tuple(inside(d) for d in self.source_dirs),
-                       copied=tuple(inside(c) for c in self.copied),
-                       fix_notes=self.fix_notes.replace("{folder}/", f"{folder.strip('/')}/" if folder.strip("/") else ""))
+        folder = folder.strip("/")
+        # In the notes, {folder} may be followed by a / (a path in it) or not ({worktree}/{folder}, the folder itself)
+        notes = self.fix_notes.replace("{folder}/", f"{folder}/" if folder else "")
+        notes = notes.replace("/{folder}", f"/{folder}" if folder else "").replace("{folder}", folder)
+        return replace(self, folder=folder, source_dirs=tuple(inside(d) for d in self.source_dirs),
+                       copied=tuple(inside(c) for c in self.copied), fix_notes=notes)
 
     def command(self, worktree: str) -> list[str]:
         """The build command for the service in `worktree`, without its goal."""

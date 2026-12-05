@@ -45,6 +45,7 @@ class Service:
     sources: tuple[str, ...] = ()  # where its data is read from (sources/), first first; () = its kind's usual one
     workflows: tuple[str, ...] = ()  # the GitHub Actions workflows of the repository its checkout pushes to that
                                      # Senti checks (build.py), by name; () = all of them
+    folder: str = ""  # where its code is in the checkout, when the checkout holds more (a monorepo); "" at the top
 
     @property
     def github_repo(self) -> str:
@@ -110,9 +111,12 @@ class Setup:
         return next((i for i in self.instances if i.id == instance_id), None)
 
 
-def reads_only_senti(service: Service) -> bool:
-    """Whether the service is Senti itself, read only from the senti source: its instances need no url or credentials."""
-    return service.sources == ("senti",)
+NO_URL_SOURCES = ("senti", "code")  # sources that read nothing over the network
+
+
+def needs_no_url(service: Service) -> bool:
+    """Whether the service's instances need no url or credentials: Senti itself (the senti source), or a service whose code alone Senti reads (the code source)."""
+    return bool(service.sources) and all(s in NO_URL_SOURCES for s in service.sources)
 
 
 def setup_path() -> Path:
@@ -165,9 +169,12 @@ def parse(data: dict, path: str = "") -> Setup:
         workflows = t.get("workflows", [])
         if not isinstance(workflows, list) or not all(isinstance(x, str) and x.strip() for x in workflows):
             raise SetupError(f'{where}: workflows must be a list of GitHub Actions workflow names, e.g. ["Build"]')
+        folder = _text(t, "folder", where).strip("/")
+        if folder.startswith("~") or ".." in folder.split("/") or "\\" in folder:
+            raise SetupError(f'{where}: folder must be a folder inside its source, e.g. "server", not {folder!r}')
         services.append(Service(name, kind, *(_text(t, k, where) for k in
                                               ("repository", "source", "sonarcloud", "image", "notes")),
-                                tuple(sources), tuple(x.strip() for x in workflows)))
+                                tuple(sources), tuple(x.strip() for x in workflows), folder))
 
     environments = [Environment(_name(t, "name", f"environment {n}"))
                     for n, t in enumerate(_tables(data, "environment"), 1)]
@@ -210,7 +217,7 @@ def parse(data: dict, path: str = "") -> Setup:
         if i.environment not in {e.name for e in environments}:
             raise SetupError(f"instance {i.id}: there is no environment {i.environment!r}")
         service = by_name[i.service]
-        if not i.url and not reads_only_senti(service):
+        if not i.url and not needs_no_url(service):
             raise SetupError(f"instance {i.id}: url is missing")
         if "monitoring" in service.sources and not on_this_machine(i.url):
             raise SetupError(f"instance {i.id}: its service reads monitoring, which has no sign-in, so its url must be on "
@@ -220,7 +227,7 @@ def parse(data: dict, path: str = "") -> Setup:
                              "(discover = true), not listed")
         if service.kind != OBP_API and (not service.sources or "obp" in service.sources):
             raise SetupError(f"instance {i.id}: a {service.kind} service is read from Prometheus, Loki or its /monitoring endpoints: give "
-                             f"service {service.name} sources, e.g. [\"prometheus\", \"loki\"] or [\"monitoring\"] (or [\"senti\"] for Senti itself)")
+                             f"service {service.name} sources, e.g. [\"prometheus\", \"loki\"] or [\"monitoring\"], [\"code\"] to read only its code (or [\"senti\"] for Senti itself)")
         for section in ("prometheus", "loki"):
             if section in service.sources and not getattr(i, section):
                 raise SetupError(f"instance {i.id}: its service reads {section}: say which of its data is this "
@@ -284,7 +291,7 @@ def to_toml(setup: Setup) -> str:
         out += ["[system]", f"name = {_quoted(setup.system)}", ""]
     for s in setup.services:
         out += ["[[service]]", f"name = {_quoted(s.name)}", f"kind = {_quoted(s.kind)}"]
-        out += [f"{k} = {_quoted(getattr(s, k))}" for k in ("repository", "source", "sonarcloud", "image", "notes")
+        out += [f"{k} = {_quoted(getattr(s, k))}" for k in ("repository", "source", "folder", "sonarcloud", "image", "notes")
                 if getattr(s, k)]
         out += [f"{k} = [{', '.join(_quoted(x) for x in getattr(s, k))}]" for k in ("sources", "workflows")
                 if getattr(s, k)]

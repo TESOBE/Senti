@@ -92,7 +92,7 @@ def decide(store: Store, config: Config) -> tuple[bool, str]:
     if noticed:
         return True, f"{noticed} observation{'s' if noticed != 1 else ''} from a person"
     watched = watched_seconds(store, ts - 6 * 3600, ts, config.poll_seconds) / 3600
-    if watched < config.analyse_min_watch_hours:
+    if watched < config.analyse_min_watch_hours and config.sources != ("code",):  # code alone has no data to wait for
         return False, f"Waiting for data: {watched:.1f} of {config.analyse_min_watch_hours:g}h watched"
     if last is None:
         return True, "First analysis"
@@ -139,6 +139,12 @@ def claim_run(store: Store, trigger: str) -> int | None:
         raise
 
 
+# An instance read only from its code (the code source): no logs, so the analyst reviews the code itself
+CODE_ONLY = ("This instance is read only from its code: Senti cannot reach where it runs, so there are no logs, "
+             "Telemetry or metrics, and coverage does not apply. Follow \"A service read only from its code\" in your "
+             "instructions: review a few of its files and raise what you can point to in the code.\n\n")
+
+
 def command(config: Config) -> list[str]:
     source = str(Path(config.obp_api_source).resolve())
     folder = held.instance_folder(config.name)  # this run's own: it writes and imports only there (held.py)
@@ -152,7 +158,9 @@ def command(config: Config) -> list[str]:
         f"Your work folder is {folder}: write your findings file there, as "
         f'{{"instance": "{config.name}", "service": "{config.service}", "findings": [...]}}. '
         "Senti imports only a file from that folder that names this instance and service, and your `uv run senti` "
-        f"commands work on {config.name} only.\n\n{service_context(config)}"
+        f"commands work on {config.name} only.\n\n"
+        + (CODE_ONLY if config.sources == ("code",) else "")
+        + service_context(config)
     )
     return [
         config.claude_command, "-p", prompt, "--agent", AGENT,

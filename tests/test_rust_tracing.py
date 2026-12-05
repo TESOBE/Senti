@@ -1,5 +1,8 @@
 """The rust-tracing kind: the tracing crate's JSON lines, read by their fields."""
 
+import shutil
+import subprocess
+
 import pytest
 
 from senti.kinds import KINDS, kind_of
@@ -15,7 +18,7 @@ def warn(currency: str, ts="2026-11-06T16:31:27.357523Z") -> str:
 
 
 def test_the_kind_is_known():
-    assert "rust-tracing" in KINDS and RUST.toolchain is None
+    assert "rust-tracing" in KINDS and RUST.toolchain is not None
 
 
 def test_a_line_is_read_by_its_fields():
@@ -44,3 +47,27 @@ def test_lines_that_differ_only_in_values_are_one_signature():
 def test_what_is_not_a_tracing_line_is_a_plain_message(raw):
     parsed = parse_line(raw, RUST)
     assert parsed.ts is None and parsed.message == raw
+
+
+def test_fix_this_builds_the_crate_in_its_folder_with_cargo():
+    toolchain = RUST.toolchain.at("seq")
+    assert toolchain.command("/w") == ["env", "-C", "/w/seq", "cargo"]
+    assert toolchain.source_dirs == ("seq/src", "seq/tests")
+    assert "Rust crate in {worktree}/seq" in toolchain.fix_notes
+    assert RUST.toolchain.at("").source_dirs == ("src", "tests")  # a crate at the top of its checkout
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="cargo is not installed")
+def test_the_compile_goal_checks_a_crate_and_its_tests(tmp_path):
+    crate = tmp_path / "seq"
+    (crate / "src").mkdir(parents=True)
+    (crate / "Cargo.toml").write_text('[package]\nname = "seq"\nversion = "0.1.0"\nedition = "2021"\n')
+    (crate / "src" / "lib.rs").write_text("pub fn step(n: u8) -> u8 { n % 16 }\n\n#[cfg(test)]\nmod tests {\n"
+                                         "    #[test]\n    fn wraps() { assert_eq!(super::step(17), 1); }\n}\n")
+    toolchain = RUST.toolchain.at("seq")
+    command = [*toolchain.command(str(tmp_path)), *toolchain.compile_goal]
+    assert subprocess.run(command, capture_output=True, text=True, timeout=300).returncode == 0
+    # A mistake in the test code is caught too: the tests are checked, not only the library
+    (crate / "src" / "lib.rs").write_text("pub fn step(n: u8) -> u8 { n % 16 }\n\n#[cfg(test)]\nmod tests {\n"
+                                         "    #[test]\n    fn wraps() { assert_eq!(super::step(\"17\"), 1); }\n}\n")
+    assert subprocess.run(command, capture_output=True, text=True, timeout=300).returncode != 0

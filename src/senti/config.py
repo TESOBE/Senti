@@ -207,6 +207,8 @@ class Config:
     digest_size: int
     max_per_week: int
     min_priority: float
+    min_to_review: int  # To review never holds fewer while findings that qualify wait (digest.top_up)
+    max_to_review: int  # nor does a digest take it above this
     snooze_days: int
 
     ui_host: str
@@ -324,7 +326,8 @@ class Config:
             loki_level_from=setup.loki_level_from if setup else os.environ.get("LOKI_LEVEL_FROM", "text"),
             service_notes=((app_service and app_service.notes)
                            or APP_NOTES + (f" Its code is in `{APPS[app].folder}/` of its checkout." if APPS[app].folder else "")
-                           if is_app else obp_service.notes if listed else ""),
+                           if is_app else (obp_service.notes + (f" Its code is in `{obp_service.folder}/` of its checkout."
+                                                                if obp_service.folder else "")).strip() if listed else ""),
             obp_base_url=(_app_urls(parent)[app] if is_app else (listed.url or own_url) if listed
                           else env("OBP_BASE_URL", "http://localhost:8080")).rstrip("/"),
             monitoring_path=monitoring_path,
@@ -337,7 +340,7 @@ class Config:
             obp_api_url=(Config.from_env(parent).obp_base_url if is_app else (listed.url or own_url) if listed
                          else env("OBP_BASE_URL", "http://localhost:8080").rstrip("/")),
             obp_api_source=source,
-            folder=APPS[app].folder if is_app else "",
+            folder=APPS[app].folder if is_app else obp_service.folder if listed else "",
             obp_api_github_repo=github_repo,
             db_path=in_home(env("SENTINEL_DB", f"sentinel-{name}.db" if named else "sentinel.db")),
             source_db_path=in_home(env("SENTINEL_SOURCE_DB", "sentinel-source.db")),
@@ -360,6 +363,8 @@ class Config:
             digest_size=int(env("SENTINEL_DIGEST_SIZE", "3")),
             max_per_week=int(env("SENTINEL_MAX_PER_WEEK", "10")),
             min_priority=float(env("SENTINEL_MIN_PRIORITY", "1.0")),
+            min_to_review=int(env("SENTINEL_MIN_TO_REVIEW", "2")),
+            max_to_review=int(env("SENTINEL_MAX_TO_REVIEW", "5")),
             snooze_days=int(env("SENTINEL_SNOOZE_DAYS", "7")),
             ui_host=ui_host,
             ui_port=ui_port,

@@ -46,6 +46,8 @@ def test_a_fix_is_compiled_and_tested_with_go_in_the_services_folder():
     assert toolchain.command("/w") == ["go", "-C", "/w/server"]
     assert toolchain.compile_goal == ("test", "-count=1", "-run", "^$", "./...")
     assert toolchain.source_dirs == ("server",)
+    assert "Go module in {worktree}/server." in toolchain.fix_notes and "{folder}" not in toolchain.fix_notes
+    assert "Go module in {worktree}." in GO.toolchain.at("").fix_notes  # a module at the top of its checkout
 
 
 def test_obp_stripe_is_an_app_found_in_the_app_directory():

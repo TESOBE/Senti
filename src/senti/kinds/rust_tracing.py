@@ -8,14 +8,16 @@ One JSON object per line:
 The message is the template and the other fields are the values, so nothing has to be cut out of the text to tell two
 lines of one problem apart. The fields go to the line's detail, `error` first, as `name=value` lines. The target (the
 module) is the logger; there is no thread. A line that is not such an object (a panic, a library's output) is a plain
-message. Fix this is not set up for this kind yet.
+message.
+
+Fix this builds with cargo, run in the service's folder of the worktree (its Cargo.toml) with `env -C`, because cargo's own -C is only on the nightly channel. Only the crate's default features are built, so code behind a feature that is not on by default is not compiled where Senti runs; the system libraries the default features need (such as libudev or ALSA for hardware crates) must be installed there.
 """
 
 import json
 import re
 from datetime import datetime
 
-from . import NOTES, Kind, LogFormat, notes
+from . import NOTES, Kind, LogFormat, Toolchain, in_folder, notes
 
 NEVER = re.compile(r"(?!)")  # matches nothing: what is not a JSON line is a plain message
 
@@ -39,4 +41,30 @@ def structured(raw: str) -> dict | None:
 
 LOG_FORMAT = LogFormat(line=NEVER, exceptions=(), path=NEVER, path_kept=0, structured=structured)
 
-KIND = Kind("rust-tracing", __doc__.split("\n")[0], LOG_FORMAT, notes(NOTES / "rust-tracing.md"))
+FIX_NOTES = (
+    "- Read {worktree}/CLAUDE.md first if it is there: it says how the code is written.\n"
+    "- The code is a Rust crate in {worktree}/{folder}. A unit test goes in the `#[cfg(test)] mod tests` of the file it checks "
+    "(add one if the file has none); a test of the public interface goes in tests/. Name a test by what it shows.\n"
+    "- Keep to the crates Cargo.toml already has: add none, and leave Cargo.toml and Cargo.lock as they are.\n"
+    "- No new `unwrap()` or `expect()` on anything that can fail at run time: handle it, or pass it up with `?`. No `unsafe`.\n"
+    "- Only the default features are compiled here: code behind a feature that is not on by default (`#[cfg(feature = ...)]`) "
+    "is not, so change it only with care, and say in your answer that it was not compiled.\n"
+    "- Format what you change as rustfmt does."
+)
+
+
+def cargo(worktree: str, folder: str) -> list[str]:
+    """cargo, run in the service's folder of the worktree (its Cargo.toml)."""
+    return ["env", "-C", in_folder(worktree, folder), "cargo"]
+
+
+TOOLCHAIN = Toolchain(
+    build=cargo,
+    # Checks the code and every target, its tests included, and runs nothing
+    compile_goal=("check", "--all-targets", "--quiet"),
+    test_goal="test -- test_one test_two",
+    source_dirs=("{folder}/src", "{folder}/tests"),
+    fix_notes=FIX_NOTES,
+)
+
+KIND = Kind("rust-tracing", __doc__.split("\n")[0], LOG_FORMAT, notes(NOTES / "rust-tracing.md"), toolchain=TOOLCHAIN)

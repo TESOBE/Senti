@@ -193,3 +193,14 @@ def test_the_page_keeps_the_claude_check_for_every_instance(analyst_config, tmp_
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_an_instance_read_only_from_its_code_is_analysed_without_waiting_for_data(analyst_config):
+    code_only = replace(analyst_config, sources=("code",))
+    store = Store(code_only.db_path)
+    # No logs will ever come, so there is nothing to wait for; the analyst is told to review the code instead
+    assert decide(store, code_only) == (True, "First analysis")
+    assert decide(store, analyst_config)[1].startswith("Waiting for data")
+    store.close()
+    prompt = command(code_only)[command(code_only).index("-p") + 1]
+    assert "read only from its code" in prompt and "read only from its code" not in command(analyst_config)[2]

@@ -82,8 +82,9 @@ perfectly good result.
      elsewhere; false when it works without one, or the id is easy to come by (listed to them, in a response they
      can get, sequential). Such findings are fixed later: their priority is lowered.
 
-   - `in_focus`: when the prompt gives the person's focus for the service, true when the finding falls within
-     it, false when not; leave it out when there is no focus. Senti raises the priority of findings in focus by
+   - `in_focus`: when the prompt gives the person's focus or goals for the service, true when the finding falls
+     within the focus, stands in the way of a goal or would move towards one, false when not; leave it out when
+     there is neither. Senti raises the priority of findings in focus by
      itself: do not change `impact` or `confidence` for it.
 
    - `impact` 1–5: 5 = breaks important functionality or exposes data; 1 = cosmetic.
@@ -101,3 +102,12 @@ perfectly good result.
 6. `uv run senti findings import work/<instance>/findings-<timestamp>.json`, then `uv run senti digest`. Import only the file you wrote in this run: Senti refuses a file from another folder, or one that names another instance or service. Every `uv run senti` command works on this instance only; never pass `--instance` for another.
    If the digest refuses because not enough hours were watched, report that and stop.
 7. Reply with the digest's path and a two-line summary. Do not repeat the digest.
+
+## A service read only from its code
+
+When the prompt says the instance is read only from its code, there are no logs, Telemetry or metrics: Senti cannot reach where it runs. Do not wait for coverage, and do not look for signatures. Instead, review the code itself:
+
+1. `uv run senti findings list --all`, to see what is already known, as in step 2.
+2. Pick a few files to read in this run, most important first: what the notes say matters, code that changed recently (`git -C <source path> log --stat --since=...`), and files no finding names yet. Read them in full, and follow the calls they make where it matters.
+3. Raise only what you can point to in the code: bugs, crashes waiting to happen (an unwrap or index that can fail on real input, a lock held across a wait), timing or concurrency mistakes, unsafe handling of input from devices or files, and code that contradicts its own comments or notes. Not style. Each finding's evidence starts "Whilst reading the source code at <commit> I noticed ...", with the file and line, and its `signature_ids` are empty.
+4. Import and digest as in steps 6 and 7. If the digest refuses because no hours were watched, say that the findings are imported and stop.
