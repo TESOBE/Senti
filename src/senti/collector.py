@@ -13,6 +13,7 @@ import re
 import time
 
 from .config import Config
+from .digest import top_up
 from .kinds import kind_of
 from .signatures import parse_line, signature_of
 from .source import reach_is_due
@@ -197,6 +198,9 @@ class Collector:
         results.append(self.check_secured())
         if after := self.source.after_poll(self.store):
             results.append(after)
+        # New findings, or ones taken off To review (fixed elsewhere, moved on): To review keeps at least its minimum
+        if topped := top_up(self.store, self.config):
+            results.append(f"suggested {len(topped)} to keep To review at {self.config.min_to_review}")
         logger.info("Polled: %s", ", ".join(results))
         last_prune = self.store.get_state("last_prune", 0)
         if now() - last_prune > PRUNE_EVERY_SECONDS:

@@ -1,7 +1,9 @@
+from dataclasses import replace
+
 import pytest
 
 from senti import digest as digest_module
-from senti.digest import NotReady, write_digest
+from senti.digest import NotReady, top_up, write_digest
 from senti.kinds import kind_of
 from senti.signatures import parse_line, signature_of
 from senti.store import Store, priority_of
@@ -71,6 +73,7 @@ def test_top_findings_only_and_never_repeated(store, config, tmp_path, at):
 
 
 def test_weekly_limit(store, config, tmp_path, at):
+    config = replace(config, max_to_review=100)  # the weekly limit alone, without To review's most
     for key in "abcdefghijkl":
         store.upsert_finding(finding(key))
     t = BASE
@@ -84,6 +87,7 @@ def test_weekly_limit(store, config, tmp_path, at):
 
 
 def test_one_off_signature_is_not_suggested(store, config, tmp_path, at):
+    config = replace(config, min_to_review=0)  # the digest's own rules alone, without To review's minimum
     sig = signature_of("error", parse_line("[2026-10-04 09:00:00Z] [t] [code.X] Boom", OBP), OBP)
     store.record_occurrence(sig, BASE, BASE, "raw")
     store.upsert_finding(finding("once", signature_ids=[sig.id]))
@@ -113,3 +117,38 @@ def test_counter_delta_handles_restart():
     points = [(10, "a", 100.0), (20, "a", 150.0), (30, "b", 20.0), (40, "b", 50.0)]
     assert counter_delta(points, 10, 40) == 50 + 20 + 30
     assert counter_delta(points, 25, 40) == 20 + 30
+
+
+def test_to_review_holds_between_two_and_five_while_findings_worth_mentioning_wait(store, config, tmp_path, at):
+    sig = signature_of("error", parse_line("[2026-10-04 09:00:00Z] [t] [code.X] Boom", OBP), OBP)
+    store.record_occurrence(sig, BASE, BASE, "raw")
+    store.upsert_finding(finding("once", signature_ids=[sig.id]))  # seen once: not worth mentioning
+    store.upsert_finding(finding("weak", impact=1, confidence=0.3))  # below the threshold: nor this
+    strong = store.upsert_finding(finding("strong", impact=5))
+    good = store.upsert_finding(finding("good"))
+    rated = store.upsert_finding(finding("rated"))
+    store.add_feedback(rated, "important", None, 7)  # the person has seen it already
+    at(BASE)
+    # No digest yet, nor hours watched: the best two worth mentioning are suggested at once
+    assert top_up(store, config) == [strong, good]
+    assert top_up(store, config) == []  # two in To review already
+    # One leaves To review (dismissed): nothing else is worth mentioning, so To review holds one
+    store.add_feedback(strong, "dismissed", None, 7)
+    assert top_up(store, config) == []
+    status = dict(store.db.execute("SELECT key, status FROM findings"))
+    assert status == {"once": "open", "weak": "open", "strong": "dismissed", "good": "suggested", "rated": "open"}
+
+
+def test_a_digest_never_takes_to_review_above_five(store, config, tmp_path, at):
+    config = replace(config, digest_size=10, max_per_week=50)
+    for key in "abcdefgh":
+        store.upsert_finding(finding(key))
+    at(BASE)
+    assert len(top_up(store, config)) == 2  # these do not count against the week
+    watch(store, 5)
+    at(BASE + 5 * 3600)
+    text = open(write_digest(store, config, str(tmp_path / "d"))).read()
+    assert text.count("## ") == 3  # 2 + 3 = 5 in To review
+    watch(store, 5, start=BASE + 5 * 3600)
+    at(BASE + 10 * 3600)
+    assert "To review already holds 5" in open(write_digest(store, config, str(tmp_path / "d2"))).read()
