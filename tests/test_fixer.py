@@ -706,6 +706,37 @@ def test_a_prepared_fix_is_staged_once_the_persons_working_tree_is_free(cfg, tre
     assert row(cfg, second)["fix_message"] == "Fix: Update Customer Address checks the bank"
 
 
+def test_a_prepared_fix_shows_as_moving_to_to_commit_while_senti_stages_it(cfg, trees, monkeypatch):
+    source, worktree = trees
+    first, second = findings(cfg, 2)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala"))
+    fixer.fix(cfg, first)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    fixer.fix(cfg, second, stage=False)
+    fixer.git(str(source), "commit", "-qm", "The first fix")
+    seen = []
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: seen.append(row(cfg, second)["fix_status"]))
+    assert fixer.stage_ready(cfg, second) == "staged"
+    assert seen == ["staging"]  # while Senti compiles it again on the new commit
+    assert fixer._ready(cfg) == []
+
+
+def test_a_fix_senti_was_moving_to_to_commit_is_ready_again_after_a_restart(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    (finding_id,) = findings(cfg, 1)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    fixer.fix(cfg, finding_id, stage=False)
+    store = Store(cfg.db_path)
+    store.db.execute("UPDATE findings SET fix_status = 'staging' WHERE id = ?", (finding_id,))
+    store.commit()
+    store.close()
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    fixer.resume(cfg)
+    assert row(cfg, finding_id)["fix_status"] == "ready"
+
+
 def test_a_prepared_fix_that_no_longer_applies_is_fixed_again_first(cfg, trees, monkeypatch):
     source, worktree = trees
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)

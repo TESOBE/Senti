@@ -113,7 +113,7 @@ def write_digest(store: Store, config: Config, out_dir: str, force: bool = False
     return path
 
 
-UNDER_WAY = ("queued", "running", "ready", "staged")  # a fix under way: the finding is on Queued, Being fixed or To commit
+UNDER_WAY = ("queued", "running", "ready", "staging", "staged")  # a fix under way: the finding is on Queued, Being fixed or To commit
 TOP_UP = "top-up"  # what a suggestion made by top_up says instead of a digest's path
 WAITING = f"(fix_status IS NULL OR fix_status NOT IN ({', '.join(repr(s) for s in UNDER_WAY)}))"
 

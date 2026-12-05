@@ -101,7 +101,8 @@ footer.from a { color: inherit; }
     change in your working tree. One fix at a time is staged: the next is staged once you have committed or
     discarded the one before. Meanwhile Senti prepares up to three of the next fixes in the background, so they are
     ready as soon as you are. If your code has moved on since one was prepared, Senti checks it still applies and
-    compiles, and fixes it again if not.</li>
+    compiles, and fixes it again if not. While a prepared fix is on its way into your working tree, it shows as
+    <strong>Moving to To commit</strong>.</li>
   <li><strong>Fix this without tests</strong> is the same, but faster. Claude adds the test scenarios and compiles,
     but runs no tests; they run in the cloud (CI) once you push. The fix is marked "tests not run" until then.</li>
   <li><strong>Should be fixed now</strong> says you think it is fixed. The finding moves to Done, and the analyst

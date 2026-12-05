@@ -201,7 +201,7 @@ def status_now(configs: list[Config]) -> dict:
         store = Store(config.db_path)
         try:
             for f in store.db.execute("SELECT key, title, category, files, fix_status, fix, fix_at FROM findings "
-                                      "WHERE fix_status IN ('queued', 'running', 'ready', 'staged') OR "
+                                      "WHERE fix_status IN ('queued', 'running', 'ready', 'staging', 'staged') OR "
                                       "(fix_status = 'committed' AND fix_at >= ?)", (since,)):
                 title = "A security finding" if f["category"] == "security" else f["title"]
                 item = {"kind": "finding", "service": config.service, "title": title[:TEXT_MAX], "key": f["key"][:TEXT_MAX],

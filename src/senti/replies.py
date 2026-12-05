@@ -129,7 +129,7 @@ def act(config: Config, finding_id: int, action: str) -> str | None:
             store.close()
         if fix_status == "committed":
             return "Its fix is committed already, so nothing was started: a new fix would go on top of it."
-        if fix_status in ("queued", "running"):
+        if fix_status in ("queued", "running", "staging"):
             return "It is already queued or being fixed, so nothing was started; your comment is read when a fix starts."
         taken = ""
         if fix_status == "staged":
