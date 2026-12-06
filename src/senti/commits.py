@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
+from . import work
 from .analyst import ask, run_claude
 from .config import Config
 from .fixer import run_git
@@ -46,7 +47,9 @@ SECRET_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks"
                    "id_ecdsa*", "credentials.json", "*.secret", "secrets.*", "settings.local.json")
 NOT_SECRET_SUFFIXES = (".example", ".sample", ".template", ".dist")
 
-_running: dict[str, dict] = {}  # by checkout: a suggestion being made, or the error of the last one
+# In work.py, by checkout: a suggestion of groups being made ({"started"}), or what the last one came to
+# ({"finished", "error"})
+GROUPS_WORK = "commit-groups"
 _locks: dict[str, threading.Lock] = {}
 _locks_lock = threading.Lock()
 
@@ -339,7 +342,10 @@ def state(checkout: Checkout) -> dict:
         expected = expand(files, by_path)
         groups.append({**g, "files": files, "staged": bool(files) and staged == expected})
     grouped = {f for g in groups for f in g["files"]}
-    running = _running.get(source, {})
+    found = work.last(GROUPS_WORK, source)
+    running = {"running": found["running"], **found["progress"]} if found else {}
+    if found and not found["running"] and "finished" not in running:
+        running["error"] = "Senti stopped before it had grouped the changes. Ask again."
     return {
         "source": source, "services": checkout.services, "head": head(source), "remote": remote_state(source),
         "editor_url": checkout.config.editor_url,
@@ -735,12 +741,11 @@ def parse_groups(result: str, listed: list[dict]) -> list[dict]:
 def suggest(checkout: Checkout) -> dict:
     """Ask Claude for groups now, in the background: the page asks for the state until it is done."""
     source = checkout.source
-    if _running.get(source, {}).get("running"):
-        raise ValueError("Senti is already grouping these changes")
     listed = changes(source)
     if not listed:
         raise ValueError("There is nothing to commit in this checkout")
-    _running[source] = {"running": True, "started": int(time.time())}
+    if not work.begin(GROUPS_WORK, source, started=int(time.time())):
+        raise ValueError("Senti is already grouping these changes")
 
     def run():
         error, cost = None, None
@@ -757,7 +762,7 @@ def suggest(checkout: Checkout) -> dict:
         except Exception as e:  # the page must not wait for ever on a thread that died
             logger.exception("Grouping the changes in %s failed", source)
             error = f"Grouping failed: {e}"
-        _running[source] = {"running": False, "error": error}
+        work.end(GROUPS_WORK, source, finished=int(time.time()), error=error)
 
     threading.Thread(target=run, name="senti-commit-groups", daemon=True).start()
     return {"started": True}

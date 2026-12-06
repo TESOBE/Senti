@@ -39,7 +39,7 @@ from pathlib import Path
 
 import httpx
 
-from . import classes, covered, fixer, goals, sonar, wanted
+from . import classes, covered, fixer, goals, sonar, wanted, work
 from .analyst import run_claude
 from .analyst import unavailable_reason as claude_unavailable
 from .config import Config
@@ -104,8 +104,7 @@ SONAR_GATE_COVERAGE = 80  # %
 ADDRESS_KINDS = ("wanted", "noticed", "goal")  # Address this: a feature request, an observation, or a goal
 ADDRESS_TEXT_CHARS = 20_000
 
-_progress: dict[tuple[str, int], dict] = {}  # (instance, probe id) being run → its progress
-_lock = threading.Lock()
+PROBE_WORK = "probe"  # in work.py, by instance and probe, while it is being run: its progress
 
 
 def _git(source: str, *args: str) -> str:
@@ -512,14 +511,12 @@ def record_probe(config: Config, probe_id: int, status: str, **columns) -> None:
 def probe(config: Config, probe_id: int) -> str:
     """Run one probe here and now, in Senti's worktree; the worktree is clean after. Returns its status."""
     worktree, toolchain = config.fix_worktree, fixer.toolchain_of(config)
-    key = (config.name, probe_id)
-    with _lock:
-        _progress[key] = {"started": now(), "step": "Starting"}
+    work.begin(PROBE_WORK, config.name, probe_id, started=now(), step="Starting")
 
     def log(kind: str, text: str) -> None:
         if kind in ("tool", "sentinel"):
-            with _lock:
-                _progress[key]["step"] = text.splitlines()[0].replace(f"{Path(worktree).resolve()}/", "")[:200]
+            work.update(PROBE_WORK, config.name, probe_id,
+                        step=text.splitlines()[0].replace(f"{Path(worktree).resolve()}/", "")[:200])
 
     store = Store(config.db_path)
     try:
@@ -560,14 +557,11 @@ def probe(config: Config, probe_id: int) -> str:
             suggest(config, f"probe:{found['convention']}", guard_request(found))
         return status
     finally:
-        with _lock:
-            _progress.pop(key, None)
+        work.end(PROBE_WORK, config.name, probe_id)
 
 
 def progress(instance: str, probe_id: int) -> dict | None:
-    with _lock:
-        found = _progress.get((instance, probe_id))
-        return dict(found) if found else None
+    return work.get(PROBE_WORK, instance, probe_id)
 
 
 # --- suggesting guards and helpers --------------------------------------------------------------------------------

@@ -337,6 +337,8 @@ the Sandbox Populator (in OBP-Frontend) against it.
 
 ## Web page
 
+What Senti is working on now (a fix, a plan, a probe, a reply, Look again, a sweep, grouping changes) and how far it has got is kept in `senti-work.db` in Senti's folder, not only in the memory of the process doing it. So any Senti process can show it, and work left behind by a process that stopped, or was killed, is not shown as still going. Each process says it is alive every 15 seconds; work counts as going only while its process does so and still exists.
+
 `senti run` (or `senti ui` on its own) serves a page on http://127.0.0.1:8765 (`SENTINEL_UI_HOST`, `SENTINEL_UI_PORT`) listing
 the findings by status, each with its evidence, the files in OBP-API and the suggested change. Relevant, Important,
 Urgent, Skip for now, Dismiss and Should be fixed now record the same feedback as `senti feedback`.
