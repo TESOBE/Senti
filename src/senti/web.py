@@ -24,7 +24,7 @@ from importlib.resources import files
 
 import httpx
 
-from . import (build, classes, commits, covered, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience,
+from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience,
                setup_page, sonar, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
@@ -50,6 +50,7 @@ RECHECK_PATH = re.compile(r"^/api/findings/(\d+)/recheck$")
 FIX_PATH = re.compile(r"^/api/findings/(\d+)/fix$")
 FIX_ACTION_PATH = re.compile(r"^/api/findings/(\d+)/fix/(stage|unstage|commit|discard|front)$")  # front: Move to front
 FIX_LOG_PATH = re.compile(r"^/api/findings/(\d+)/fix-log$")
+LINES_PATH = re.compile(r"^/api/findings/(\d+)/lines$")  # the lines of code the finding names
 SWEEP_PATH = "/api/findings/recheck-security"
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
@@ -659,6 +660,20 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if log := FIX_LOG_PATH.match(path):
                 if config := self._instance():
                     self._json(HTTPStatus.OK, self._with_store(config, lambda s: fixer.log_of(s, int(log.group(1)))))
+                return
+            if lines := LINES_PATH.match(path):
+                if config := self._instance():
+                    def read(store: Store):
+                        row = store.db.execute("SELECT evidence, files FROM findings WHERE id = ?",
+                                               (int(lines.group(1)),)).fetchone()
+                        if row is None:
+                            return None
+                        return code_lines.lines_of(config.obp_api_source,
+                                                   {"evidence": row["evidence"], "files": json.loads(row["files"])})
+                    found = self._with_store(config, read)
+                    if found is None:
+                        return self._json(HTTPStatus.NOT_FOUND, {"error": "No such finding"})
+                    self._json(HTTPStatus.OK, found)
                 return
             if path == "/api/code-findings":  # the service's code findings, shown on every instance of it
                 if config := self._instance():

@@ -185,6 +185,14 @@ h3 { margin: 0 0 6px; font-size: 14px; text-transform: uppercase; letter-spacing
 article p { margin: 0 0 20px; white-space: pre-line; }
 .files { margin: 0 0 20px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .files li { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+/* The lines of code a finding names, the named lines marked */
+.code-lines { margin: 6px 0 12px; }
+.code-lines .where { font-family: var(--mono); font-size: 12px; color: var(--muted); margin: 8px 0 2px; overflow-wrap: anywhere; }
+.code-lines pre { margin: 0; padding: 6px 0; border: 1px solid var(--line); border-radius: 6px; overflow-x: auto;
+                  font-family: var(--mono); font-size: 12px; line-height: 1.45; background: var(--surface); }
+.code-lines .ln { display: block; padding: 0 10px; white-space: pre; }
+.code-lines .ln.hit { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.code-lines .n { display: inline-block; min-width: 4.5ch; margin-right: 1.5ch; text-align: right; color: var(--muted); user-select: none; }
 .respond { border-top: 1px solid var(--line); padding-top: 20px; }
 label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
 label span { font-weight: 400; color: var(--muted); }
@@ -497,6 +505,7 @@ footer.from a { color: inherit; }
       <h3>Evidence</h3><p id="d-evidence"></p>
       <h3>Why it happens</h3><p id="d-hypothesis"></p>
       <h3>Where in OBP-API</h3><ul class="files" id="d-files"></ul>
+      <div id="d-lines" data-testid="code-lines"></div>
       <h3>Suggested change</h3><p id="d-fix"></p>
       <h3>History</h3>
       <div class="history">
@@ -1122,6 +1131,7 @@ function render() {
   renderHistory(current);
   $('d-hypothesis').textContent = current.hypothesis;
   $('d-files').replaceChildren(...current.files.map((f) => el('li', { textContent: f })));
+  loadLines(current);
   $('d-fix').textContent = current.suggested_fix;
   renderReply(current);
   const fb = current.feedback;
@@ -1135,6 +1145,28 @@ function render() {
     $('d-previous').textContent = fb.verdict === 'comment' ? `Last comment ${fmtDate(fb.ts)}`
       : `Marked ${fb.verdict} on ${fmtDate(fb.ts)}` + (fb.comment ? `: “${fb.comment}”` : '');
   }
+}
+
+// The lines of code the finding names, read with git when it is opened (once per finding and page load)
+const linesShown = new Map();
+async function loadLines(f) {
+  const box = $('d-lines');
+  if (box.dataset.for === String(f.id)) return;  // shown already: the page refreshes itself often
+  box.dataset.for = String(f.id);
+  box.replaceChildren();
+  let found = linesShown.get(f.id);
+  if (!found) {
+    try { found = await api(`/api/findings/${f.id}/lines`); } catch { return; }
+    linesShown.set(f.id, found);
+  }
+  if (box.dataset.for !== String(f.id) || !found.places.length) return;  // another finding opened meanwhile
+  box.replaceChildren(el('div', { className: 'code-lines' }, [
+    el('p', { className: 'desc', textContent: `The lines it names, at commit ${found.commit}:` }),
+    ...found.places.flatMap((p) => [
+      el('p', { className: 'where', textContent: `${p.path}:${p.line}${p.last > p.line ? '-' + p.last : ''}` }),
+      el('pre', {}, p.lines.map(([n, text]) => el('span', { className: 'ln' + (n >= p.line && n <= p.last ? ' hit' : '') },
+                                                    [el('span', { className: 'n', textContent: n }), text]))),
+    ])]));
 }
 
 // --- Feature requests and observations among the findings (their kind): their own detail -------------------------
