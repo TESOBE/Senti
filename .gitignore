@@ -6,6 +6,8 @@ senti.toml.bak*
 *.db
 *.db-shm
 *.db-wal
+# Copies of a database from before a change to it, such as sentinel-local.db.before-kinds.bak
+*.db.*.bak
 .venv/
 .venv-agent/
 __pycache__/
