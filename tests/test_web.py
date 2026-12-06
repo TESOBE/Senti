@@ -1,4 +1,5 @@
 import json
+import time
 import os
 import subprocess
 import threading
@@ -205,6 +206,42 @@ def test_each_instance_has_its_own_findings(config, tmp_path):
         httpd.server_close()
 
 
+def until_commit_known(port: int) -> dict:
+    """The instance as /api/instances shows it, once the background lookup of its commit has finished."""
+    for _ in range(100):
+        status, data = request(port, "GET", "/api/instances")
+        [instance] = json.loads(data)
+        assert status == 200
+        if instance["commit"]["commit_ts"] is not None:
+            return instance
+        time.sleep(0.05)
+    raise AssertionError("The commit's date was never found")
+
+
+def test_the_page_does_not_wait_for_github_and_asks_it_again_only_later(server, config, monkeypatch):
+    from senti import web
+
+    asked = []
+    def slow_refusal(repo, sha):
+        asked.append(sha)
+        time.sleep(2)  # GitHub slow, then refusing: rate limited
+        return None
+    monkeypatch.setattr(web, "github_commit_info", slow_refusal)
+    store = Store(config.db_path)
+    store.record_deployment("def5678")
+    store.commit()
+    store.close()
+    started = time.monotonic()
+    status, data = request(server, "GET", "/api/instances")
+    assert status == 200 and json.loads(data)[0]["commit"]["git_commit"] == "def5678"
+    assert time.monotonic() - started < 1  # answered with what is known, without the date
+    for _ in range(3):
+        request(server, "GET", "/api/instances")
+    time.sleep(2.2)
+    request(server, "GET", "/api/instances")
+    assert asked == ["def5678"]  # once, not once per request: the refusal is kept for a while
+
+
 def test_instances_show_running_commit_age_and_problems(server, config, monkeypatch):
     from senti import web
 
@@ -214,9 +251,8 @@ def test_instances_show_running_commit_age_and_problems(server, config, monkeypa
     store.record_poll("log:error", ok=False, error='GET http://x/obp/v5.1.0/system/log-cache/error failed (401): {"code":401}')
     store.commit()
     store.close()
-    status, data = request(server, "GET", "/api/instances")
-    [instance] = json.loads(data)
-    assert status == 200 and instance["commit"]["commit_ts"] == 1791000000 and instance["problems"] == 1
+    instance = until_commit_known(server)
+    assert instance["commit"]["commit_ts"] == 1791000000 and instance["problems"] == 1
     status, data = request(server, "GET", "/api/health")
     assert status == 200 and json.loads(data)["problems"][0]["key"] == "token-rejected"
 
@@ -269,7 +305,7 @@ def test_urgent_puts_the_finding_at_the_head_of_the_fix_queue(server, config, mo
     assert status == 200 and json.loads(data) == {"ok": True, "fix_status": "queued", "already": False}
     store = Store(config.db_path)
     f = store.findings()[0]
-    assert (f["status"], f["fix_status"], f["fix_at"]) == ("open", "queued", 0)
+    assert (f["status"], f["fix_status"]) == ("open", "queued") and f["fix_front"]  # at the front of the queue
     store.close()
 
 
@@ -414,3 +450,47 @@ def test_the_queue_is_paused_and_resumed_from_the_page(server, config, monkeypat
     assert status == 200 and json.loads(data) == {"paused": True} and paused() is True
     status, data = request(server, "POST", "/api/fix-queue/resume", {}, json_headers)
     assert status == 200 and json.loads(data) == {"paused": False} and paused() is False
+
+
+def test_the_page_answers_while_senti_is_still_starting_the_rest(config, monkeypatch):
+    from senti import cli, fixer
+    resumed = threading.Event()
+    # Putting a queue back as it was, and scheduling the analysts, can be slow: the page does not wait for either
+    monkeypatch.setattr(fixer, "resume", lambda c: resumed.wait(30))
+    scheduled = []
+    monkeypatch.setattr(cli, "start_scheduler", lambda c, delay, analyst: scheduled.append(analyst) or resumed.wait(30))
+    analysts = cli.analysts_for([config])
+    cli.schedule_analysts(type("Args", (), {"no_analyst": False})(), [config], analysts)
+    server = web.make_server([config], "127.0.0.1", 0, analysts=analysts)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        connection = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        connection.request("GET", "/")
+        assert connection.getresponse().status == 200
+        # The schedule is started on the analyst the page holds, so the page's runs and the scheduled ones are one
+        assert scheduled == [analysts[config.name]]
+    finally:
+        resumed.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_slow_answer_is_logged_with_its_path_and_time(server, monkeypatch, caplog):
+    from senti import web
+
+    monkeypatch.setattr(web, "SLOW_REQUEST_SECONDS", 0)  # every answer counts as slow
+    with caplog.at_level("WARNING", logger="senti.web"):
+        request(server, "GET", "/api/findings?instance=nowhere")
+    assert any("seconds for the answer to GET /api/findings." in r.getMessage() for r in caplog.records)
+
+
+def test_an_error_while_answering_is_sent_to_the_page_and_logged(server, monkeypatch, caplog):
+    from senti import web
+
+    def broken(store, config):
+        raise TypeError("a finding the page cannot show")
+    monkeypatch.setattr(web, "findings", broken)
+    with caplog.at_level("ERROR", logger="senti.web"):
+        status, data = request(server, "GET", "/api/findings")
+    assert status == 500 and "TypeError: a finding the page cannot show" in json.loads(data)["error"]
+    assert any(r.exc_info for r in caplog.records)  # the traceback is in the log

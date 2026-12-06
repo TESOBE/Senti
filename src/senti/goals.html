@@ -82,7 +82,7 @@ button:disabled { opacity: .6; cursor: default; }
 </header>
 <main>
 <h1>Goals</h1>
-<p class="lead">Medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals and ranks first what stands in their way. Senti suggests the next step towards one, as a feature request, at most once a day, and builds it only when you press Start on the Feature requests page.</p>
+<p class="lead">Medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals and ranks first what stands in their way. Senti suggests the next step towards one, as a feature request, at most once a day, and builds it only when you press Start on the step.</p>
 <form id="form">
   <label for="service">Service</label>
   <select id="service" required></select>
@@ -105,8 +105,12 @@ const el = (tag, props, children = []) => { const e = Object.assign(document.cre
 const $ = (id) => document.getElementById(id);
 const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString() : '';
 const STATES = { open: 'Open', met: 'Met', closed: 'Closed' };
-const STEP_STATES = { planning: 'being planned', failed: 'could not be planned', planned: 'planned: press Start', building: 'being built',
-  waiting: 'waiting for you: a part is staged', stopped: 'stopped: press Carry on', done: 'done' };
+const STEP_STATES = { planning: 'Senti is planning it', failed: 'Senti could not plan it: see its feature request',
+  planned: 'planned, and waiting for you to press Start', building: 'Senti is building it',
+  waiting: 'waiting for you: a part is staged in your working tree', stopped: 'stopped, until you press Carry on', done: 'done' };
+// What a step is, in a line: its plan's summary, or else its request without the words every step starts with
+const STEP_PREFIX = 'A step towards this goal for the service: ';
+const stepLine = (s) => s.plan || (s.text.startsWith(STEP_PREFIX) ? s.text.slice(STEP_PREFIX.length) : s.text).split('\n')[0].slice(0, 300);
 let instances = [], timer = null;
 
 const instance = () => $('instance').value;
@@ -198,7 +202,11 @@ function goalItem(goal, answer) {
   if (goal.steps.length)
     item.append(el('h3', { textContent: 'Steps' }), el('ol', { className: 'steps' }, goal.steps.map((s) => el('li', {}, [
       el('a', { href: features + '#' + s.id, textContent: `Feature request ${s.id}` }),
-      ` · ${STEP_STATES[s.state] || s.state} · ${s.text.split('\n')[0].slice(0, 200)}`]))));
+      ` is ${STEP_STATES[s.state] || s.state}. ${stepLine(s)} `,
+      // Start and Carry on here too, so the step can be built without going to the Feature requests page
+      ...(['planned', 'stopped'].includes(s.state) ? [button(s.state === 'planned' ? 'Start' : 'Carry on',
+        () => api(`/api/wanted/${s.id}/start`, { note: '' }), 'Senti builds it part by part and stages each part for you to commit'),
+        el('span', { className: 'said' })] : [])]))));
   const buttons = [];
   if (goal.status === 'open') {
     const step = button('Suggest the next step', () => api(`/api/goals/${goal.id}/step`, {}),

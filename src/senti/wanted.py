@@ -335,8 +335,9 @@ def next_part(config: Config) -> int | None:
     """The part to build next, of any request: the one queued first."""
     store = Store(config.db_path)
     try:
-        row = store.db.execute("SELECT id FROM wanted_parts WHERE fix_status = 'queued' ORDER BY fix_at = 0 DESC, "
-                               "fix_at, id LIMIT 1").fetchone()
+        # Those moved to the front first, the most recently moved first, then in the order they were queued
+        row = store.db.execute("SELECT id FROM wanted_parts WHERE fix_status = 'queued' "
+                               "ORDER BY fix_front IS NULL, fix_front DESC, fix_at, id LIMIT 1").fetchone()
         return row[0] if row else None
     finally:
         store.close()
@@ -352,16 +353,36 @@ def staged_part(config: Config) -> dict | None:
         store.close()
 
 
-def record(config: Config, part_id: int, status: str, answer: str | None, at: int | None = None, **columns) -> None:
-    """Set a part's fix_status and what was reported; `columns` are other fix_ columns to set."""
+def record(config: Config, part_id: int, status: str, answer: str | None, front: bool = False, **columns) -> None:
+    """Set a part's fix_status and what was reported; `front` puts it back at the front of the queue; `columns` are
+    other fix_ columns to set. A part that leaves the queue is no longer at its front."""
     store = Store(config.db_path)
     try:
         sets = "".join(f", fix_{k} = ?" for k in columns)
-        store.db.execute(f"UPDATE wanted_parts SET fix_status = ?, fix = ?, fix_at = ?{sets} WHERE id = ?",
-                         (status, answer, now() if at is None else at, *columns.values(), part_id))
+        store.db.execute(f"UPDATE wanted_parts SET fix_status = ?, fix = ?, fix_at = ?, "
+                         f"fix_front = CASE WHEN ? = 'queued' THEN COALESCE(?, fix_front) END{sets} WHERE id = ?",
+                         (status, answer, now(), status, now() if front else None, *columns.values(), part_id))
         store.commit()
     finally:
         store.close()
+
+
+def to_front(config: Config, part_id: int) -> dict:
+    """Move to front: the queued part is built next, ahead of the parts and findings queued before it, except a fix
+    of a failing build, which always goes first."""
+    store = Store(config.db_path)
+    try:
+        row = store.db.execute("SELECT fix_status FROM wanted_parts WHERE id = ?", (part_id,)).fetchone()
+        if not row:
+            raise ValueError(f"There is no part {part_id}")
+        if row["fix_status"] != "queued":
+            raise ValueError("Only a part that is waiting in the queue can be moved to the front")
+        store.db.execute("UPDATE wanted_parts SET fix_front = ? WHERE id = ?", (now(), part_id))
+        store.commit()
+    finally:
+        store.close()
+    fixer.start(config)
+    return {"moved": part_id}
 
 
 def settle(config: Config) -> None:
@@ -494,7 +515,7 @@ def build(config: Config, part_id: int) -> str:
             fixer.discard(worktree, toolchain)
             again = time.strftime("%H:%M", time.localtime(now() + fixer.PAUSE_MINUTES * 60))
             log("sentinel", f"Claude's usage limit: paused until {again}")
-            record(config, part_id, "queued", f"Paused at Claude's usage limit; trying again at {again}.", at=0)
+            record(config, part_id, "queued", f"Paused at Claude's usage limit; trying again at {again}.", front=True)
             return "paused"
         answer = outcome(result)
         changed = fixer.git(worktree, "status", "--porcelain", "--", *toolchain.source_dirs)

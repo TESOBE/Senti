@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import build, fixer, held, history, images, preferences, resilience, sonar
 from .packs.obp import signal_channels
-from .analyst import Analyst, decide, start_scheduler, unavailable_reason
+from .analyst import Analyst, decide, stagger, start_scheduler, unavailable_reason
 from .collector import Collector
 from .scanner import Scanner
 from .config import Config, ConfigError, instance_names, setup_from_env
@@ -30,13 +30,27 @@ from .web import serve, serve_in_background
 logger = logging.getLogger(__name__)
 
 
-def scheduled_analyst(args, config: Config) -> Analyst | None:
-    return None if args.no_analyst else start_scheduler(config)
+def scheduled_analyst(args, config: Config, first_delay: int = 0) -> Analyst | None:
+    return None if args.no_analyst else start_scheduler(config, first_delay)
 
 
-def analysts_for(args, configs: list[Config]) -> dict[str, Analyst]:
-    """One analyst per instance: on its schedule (unless --no-analyst), and for analyses asked for on the page."""
-    return {c.name: scheduled_analyst(args, c) or Analyst(c) for c in configs}
+def analysts_for(configs: list[Config]) -> dict[str, Analyst]:
+    """One analyst per instance, for analyses asked for on the page and for its schedule (schedule_analysts)."""
+    return {c.name: Analyst(c) for c in configs}
+
+
+def schedule_analysts(args, configs: list[Config], analysts: dict[str, Analyst]) -> None:
+    """Start each analyst's schedule (unless --no-analyst), in a thread, so that the page does not wait for it. Their
+    first runs are spread over one interval (analyst.stagger), so they never all run at once."""
+    def schedule() -> None:
+        for position, config in enumerate(configs):
+            try:
+                start_scheduler(config, stagger(position, len(configs), config), analysts[config.name])
+            except Exception:
+                logger.exception("Could not schedule the analyst of %s", config.name)
+
+    if not args.no_analyst:
+        threading.Thread(target=schedule, name="analyst-schedules", daemon=True).start()
 
 
 def stop(analysts: dict[str, Analyst]) -> None:
@@ -77,7 +91,8 @@ def cmd_collect(args, configs: list[Config]) -> None:
             finally:
                 store.close()
         return
-    analysts = {c.name: a for c in configs if (a := scheduled_analyst(args, c))}
+    analysts = {c.name: a for position, c in enumerate(configs)
+                if (a := scheduled_analyst(args, c, stagger(position, len(configs), c)))}
     try:
         collect_forever(configs)
     finally:
@@ -312,9 +327,10 @@ def cmd_ignore(args, config: Config, store: Store) -> None:
 
 
 def cmd_ui(args, configs: list[Config]) -> None:
-    analysts = analysts_for(args, configs)
+    analysts = analysts_for(configs)
     scanner = Scanner(configs)
     scanner.start()
+    schedule_analysts(args, configs, analysts)
     first = configs[0]  # the page's settings are not per instance
     try:
         serve(configs, args.host or first.ui_host, args.port or first.ui_port, tuple(args.allow_host), analysts, scanner)
@@ -325,7 +341,7 @@ def cmd_ui(args, configs: list[Config]) -> None:
 
 def cmd_run(args, configs: list[Config]) -> None:
     """All in one process: the web page and each instance's analyst schedule and collector, in threads."""
-    analysts = analysts_for(args, configs)
+    analysts = analysts_for(configs)
     scanner = Scanner(configs)  # the source scanner: scans while Go is on (on the page)
     scanner.start()
     tracing = threading.Event()  # set to stop Trace history by itself
@@ -339,6 +355,7 @@ def cmd_run(args, configs: list[Config]) -> None:
     first = configs[0]
     server = serve_in_background(configs, args.host or first.ui_host, args.port or first.ui_port,
                                  tuple(args.allow_host), analysts, scanner)
+    schedule_analysts(args, configs, analysts)  # after the page has started: it does not wait for them
     try:
         collect_forever(configs)
     finally:

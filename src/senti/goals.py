@@ -195,6 +195,6 @@ def view(config: Config) -> list[dict]:
         store.close()
     for goal in rows:
         goal["measure"] = json.loads(goal["measure"]) if goal["measure"] else None
-        goal["steps"] = [{"id": s["id"], "text": s["text"], "state": s["state"], "ts": s["ts"]}
+        goal["steps"] = [{"id": s["id"], "text": s["text"], "plan": s.get("plan"), "state": s["state"], "ts": s["ts"]}
                          for s in _steps(requests, goal["id"])]
     return rows

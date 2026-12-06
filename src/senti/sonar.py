@@ -4,6 +4,8 @@ SonarCloud's analysis of a public project can be read without a login. SonarClou
 OBP-API, nearly all of them about style. Senti keeps only a few kinds:
 - security issues of medium severity or above, and security hotspots still to review of medium probability or above;
 - reliability issues of high severity or above;
+- every bug and vulnerability, whatever its impact, because those set SonarCloud's Reliability and Security
+  ratings (a MAJOR bug makes Reliability C even when its impact is only medium);
 - every issue of medium severity or above that is new on the pull request for the branch the OBP-API checkout is on,
   while that pull request's analysis is newer than the main branch's.
 Issues in test code are left out. The issues of one rule in one file make one finding, so twenty uses of `[` in a
@@ -88,6 +90,13 @@ def _kept(issue: dict) -> bool:
                for i in issue.get("impacts", []))
 
 
+# SonarCloud's Reliability and Security ratings still go by an issue's older type (BUG, VULNERABILITY) and severity,
+# not by its impacts: a MAJOR bug whose impact is only MEDIUM makes Reliability C. Those issues are kept too, at the
+# older severity when it is the higher, so that the issues setting the ratings are never left out.
+RATED = {"BUG": "RELIABILITY", "VULNERABILITY": "SECURITY"}
+OLD_SEVERITY = {"BLOCKER": "BLOCKER", "CRITICAL": "HIGH", "MAJOR": "MEDIUM", "MINOR": "LOW", "INFO": "INFO"}
+
+
 def _worst(impacts: list[dict]) -> dict:
     order = ["SECURITY", "RELIABILITY", "MAINTAINABILITY"]
     return max(impacts, key=lambda i: (IMPACT[i["severity"]], -order.index(i["softwareQuality"])))
@@ -104,13 +113,25 @@ def fetch(project: str, source: str = "") -> tuple[list[dict], dict | None]:
         return component.split(":", 1)[1] if ":" in component else component
 
     page = f"https://sonarcloud.io/project/issues?id={project}"
-    kept = []
+    kept, seen = [], set()
     for issue in _issues(project, {"impactSoftwareQualities": "SECURITY,RELIABILITY",
                                    "impactSeverities": "MEDIUM,HIGH,BLOCKER"}):
         if _kept(issue) and not TEST_CODE.search(path := path_of(issue["component"])):
+            seen.add(issue["key"])
             worst = _worst(issue["impacts"])
             kept.append(item(path, issue.get("line"), issue["rule"], issue["message"], worst["softwareQuality"],
                              worst["severity"], f"{page}&open={issue['key']}", "the main branch"))
+    # The bugs and vulnerabilities that set the ratings, whatever their impact (see RATED)
+    for issue in _issues(project, {"types": ",".join(RATED)}):
+        if issue["key"] in seen or issue.get("type") not in RATED or TEST_CODE.search(path := path_of(issue["component"])):
+            continue
+        quality = RATED[issue["type"]]
+        severity = max([OLD_SEVERITY.get(issue.get("severity"), "INFO")]
+                       + [i["severity"] for i in issue.get("impacts", []) if i["softwareQuality"] == quality],
+                       key=IMPACT.get)
+        kept.append(item(path, issue.get("line"), issue["rule"], issue["message"], quality, severity,
+                         f"{page}&open={issue['key']}",
+                         f"the main branch, where it sets SonarCloud's {quality.title()} rating"))
     hotspots = _get("hotspots/search", {"projectKey": project, "status": "TO_REVIEW", "ps": PAGE_SIZE}).get("hotspots", [])
     for spot in hotspots:
         if IMPACT[spot["vulnerabilityProbability"]] >= 3 and not TEST_CODE.search(path := path_of(spot["component"])):

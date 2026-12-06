@@ -13,6 +13,7 @@ import logging
 import re
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from http import HTTPStatus
@@ -46,7 +47,7 @@ UNDO_PATH = re.compile(r"^/api/findings/(\d+)/undo$")
 TRACE_PATH = re.compile(r"^/api/findings/(\d+)/trace$")
 RECHECK_PATH = re.compile(r"^/api/findings/(\d+)/recheck$")
 FIX_PATH = re.compile(r"^/api/findings/(\d+)/fix$")
-FIX_ACTION_PATH = re.compile(r"^/api/findings/(\d+)/fix/(stage|unstage|commit|discard)$")
+FIX_ACTION_PATH = re.compile(r"^/api/findings/(\d+)/fix/(stage|unstage|commit|discard|front)$")  # front: Move to front
 FIX_LOG_PATH = re.compile(r"^/api/findings/(\d+)/fix-log$")
 SWEEP_PATH = "/api/findings/recheck-security"
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
@@ -69,9 +70,10 @@ GOAL_ACTION_PATH = re.compile(r"^/api/goals/(\d+)/(step|close|reopen)$")
 ITEM_ACTION_PATH = re.compile(r"^/api/items/(noticed|wanted|goal)/(\d+)/(delete|move)$")  # body for move: {"to"}
 ADDRESS_PATH = "/api/resilience/address"  # Address this: an issue on the page, as a feature request or an observation
 WANTED_ACTION_PATH = re.compile(r"^/api/wanted/(\d+)/(plan|parts|start|remove)$")
-PART_ACTION_PATH = re.compile(r"^/api/wanted/parts/(\d+)/(stage|unstage|commit|discard)$")
+PART_ACTION_PATH = re.compile(r"^/api/wanted/parts/(\d+)/(stage|unstage|commit|discard|front)$")  # front: Move to front
 PART_LOG_PATH = re.compile(r"^/api/wanted/parts/(\d+)/log$")
 COMMIT_HASH = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")  # at least one letter: not a plain number
+SLOW_REQUEST_SECONDS = 1.0  # a request that takes this long or longer is logged, with how long it took
 _commits: dict[tuple[str, str], dict | None] = {}  # commits never change, so neither do their dates and authors
 
 
@@ -90,20 +92,55 @@ def commit_info(source: str | None, sha: str) -> dict | None:
     return _commits[(source, sha)]
 
 
+COMMIT_LOOKUP_RETRY_SECONDS = 15 * 60  # a commit neither the checkout nor GitHub knew, or GitHub refused to tell: ask again after this
+_commit_lookups: dict[tuple[str | None, str, str], tuple[float, dict | None]] = {}  # what each lookup found, and when
+_commits_looked_up_now: set[tuple[str | None, str, str]] = set()  # lookups running in the background
+_commit_lookups_lock = threading.Lock()
+
+
 def running_commit(store: Store, config: Config) -> dict | None:
-    """The commit the instance runs (from its root endpoint), with its date and author if the OBP-API checkout has it."""
+    """The commit the instance runs (from its root endpoint), with its date and author once they are known. Never waits
+    for git or GitHub: the page asks for this every 30 seconds, so it gets what is known and the rest comes later."""
     row = store.db.execute(
         "SELECT git_commit, first_seen FROM deployments WHERE git_commit IS NOT NULL ORDER BY id DESC LIMIT 1"
     ).fetchone()
     if not row:
         return None
     sha = row["git_commit"]
-    info, found_in = commit_info(config.obp_api_source, sha), "checkout"
-    if not info:
-        info, found_in = github_commit_info(config.obp_api_github_repo, sha), config.obp_api_github_repo
+    info = known_commit(config.obp_api_source, config.obp_api_github_repo, sha)
     return {"git_commit": sha, "deployed_seen": row["first_seen"],
             "commit_ts": info["ts"] if info else None, "author": info["author"] if info else None,
-            "found_in": found_in if info else None}
+            "found_in": info["found_in"] if info else None}
+
+
+def known_commit(source: str | None, repo: str, sha: str) -> dict | None:
+    """The date, author and source (the checkout or the GitHub repository) of commit `sha`, as far as is known now, or
+    None. A commit not looked up yet, or not found for a while, is looked up in the background."""
+    lookup_key = (source, repo, sha)
+    with _commit_lookups_lock:
+        looked_up_at, found = _commit_lookups.get(lookup_key, (None, None))
+        due = looked_up_at is None or (found is None and time.time() - looked_up_at > COMMIT_LOOKUP_RETRY_SECONDS)
+        if due and lookup_key not in _commits_looked_up_now:
+            _commits_looked_up_now.add(lookup_key)
+            threading.Thread(target=_look_up_commit, args=(lookup_key,), name="commit-lookup", daemon=True).start()
+    return found
+
+
+def _look_up_commit(lookup_key: tuple[str | None, str, str]) -> None:
+    """Find a commit's date and author in the checkout, else on GitHub, and keep what was found, even nothing."""
+    source, repo, sha = lookup_key
+    found = None
+    try:
+        if info := commit_info(source, sha):
+            found = {**info, "found_in": "checkout"}
+        elif info := github_commit_info(repo, sha):
+            found = {**info, "found_in": repo}
+    except Exception as e:  # kept as not found, so the lookup is tried again later and never stops the page
+        logger.warning("Senti could not look up the date and author of commit %s: %s", sha[:12], e)
+    finally:
+        with _commit_lookups_lock:
+            _commit_lookups[lookup_key] = (time.time(), found)
+            _commits_looked_up_now.discard(lookup_key)
 
 
 def environment_order(configs: list[Config]) -> dict[str, int]:
@@ -148,7 +185,7 @@ def github_commit_info(repo: str, sha: str) -> dict | None:
             _github[(repo, sha)] = {"ts": ts, "author": author["name"]}
         except urllib.error.HTTPError as e:
             if e.code not in (404, 422):
-                return None  # rate limited or down: not cached, try again next time
+                return None  # rate limited or down: known_commit asks again later
             _github[(repo, sha)] = None
         except (OSError, ValueError, KeyError):
             return None
@@ -177,6 +214,7 @@ def overview(store: Store, config: Config) -> dict:
         "fix_unavailable": fixer.unavailable_reason(config),
         "fix_waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
         "fix_paused": fixer.paused(),  # Pause queue: what is running finishes, nothing more starts
+        "fix_busy": fixer.busy(config),  # what the queue's worker is doing now, so the page does not promise too much
         "setup_notice": env_setup_notice(),  # the .env-only setup is deprecated
         "obp_api_source": config.obp_api_source,  # for the git commands a staged fix is committed with
         "fix_budget_usd": config.fix_budget_usd,
@@ -296,7 +334,7 @@ def code_findings(configs: list[Config], config: Config) -> dict:
     running = {}
     for c in siblings:
         store = Store(c.db_path)
-        try:  # only the commit: running_commit may also ask GitHub about it, too slow for each instance
+        try:  # only the commit: its date and author are not shown here, so running_commit is not needed
             row = store.db.execute("SELECT git_commit FROM deployments WHERE git_commit IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
             running[c.name] = row["git_commit"] if row else None
         finally:
@@ -407,6 +445,31 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
         def log_message(self, fmt, *args):
             logger.debug("%s %s", self.address_string(), fmt % args)
 
+        def do_GET(self):
+            self._timed(self._get)
+
+        def do_POST(self):
+            self._timed(self._post)
+
+        def _timed(self, answer) -> None:
+            """Answer the request, and say so in the log when that took long enough for the page to feel slow."""
+            started = time.monotonic()
+            try:
+                answer()
+            except Exception as e:  # answered as an error the page can show, with the details in the log
+                logger.exception("Senti's page could not answer %s %s", self.command, urlsplit(self.path).path)
+                try:
+                    self._json(HTTPStatus.INTERNAL_SERVER_ERROR,
+                               {"error": f"Senti could not answer, because of an error ({type(e).__name__}: {e}). "
+                                         f"Senti's log has the details."})
+                except Exception:  # the answer had already started, or the browser went away: the log has it
+                    pass
+            finally:
+                took = time.monotonic() - started
+                if took >= SLOW_REQUEST_SECONDS:
+                    logger.warning("Senti's page waited %.1f seconds for the answer to %s %s.", took, self.command,
+                                   urlsplit(self.path).path)
+
         def _send(self, status: int, body: bytes, content_type: str) -> None:
             try:
                 self._write(status, body, content_type)
@@ -453,7 +516,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             finally:
                 store.close()
 
-        def do_GET(self):
+        def _get(self):
             # The probes come before the Host check: a Kubernetes probe or a monitor names the pod's address, not one
             # the page is served at. They read nothing but check results, so they are safe to answer to anyone.
             if probe := probes.answer(urlsplit(self.path).path, self.headers.get("Accept"), configs):
@@ -581,7 +644,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     result = [{**f, "rank": preferences.rank(f, learned)} for f in result]
                 self._json(HTTPStatus.OK, result)
 
-        def do_POST(self):
+        def _post(self):
             if not self._trusted():
                 return self._json(HTTPStatus.FORBIDDEN, {"error": "Unexpected Host or Origin"})
             # A JSON body cannot be sent cross-site without a CORS preflight, which this server never answers
@@ -731,7 +794,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     if reason := fixer.unavailable_reason(config):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     act = {"stage": fixer.stage, "unstage": fixer.unstage, "commit": fixer.commit,
-                           "discard": fixer.take_back}[action.group(2)]
+                           "discard": fixer.take_back, "front": fixer.to_front}[action.group(2)]
                     finding_id = int(action.group(1))
                     try:
                         length = int(self.headers.get("Content-Length") or 0)
@@ -1025,7 +1088,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
 
         def _part_action(self, part_id: int, action: str):
-            """Stage, Unstage, Commit (with the person's edit of the message) or Discard a staged part."""
+            """Stage, Unstage, Commit (with the person's edit of the message) or Discard a staged part, or move a queued
+            one to the front of the queue."""
             config = self._instance()
             if config is None:
                 return
@@ -1040,7 +1104,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             try:
                 if action == "commit":
                     return self._json(HTTPStatus.OK, wanted.commit(config, part_id, message))
-                act = {"stage": wanted.stage, "unstage": wanted.unstage, "discard": wanted.take_back}[action]
+                act = {"stage": wanted.stage, "unstage": wanted.unstage, "discard": wanted.take_back, "front": wanted.to_front}[action]
                 return self._json(HTTPStatus.OK, act(config, part_id))
             except ValueError as e:
                 return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
@@ -1112,8 +1176,16 @@ def make_server(configs: list[Config], host: str, port: int, extra_hosts: tuple[
     """`extra_hosts` are other names the page is reached by (e.g. behind a proxy)."""
     allowed_hosts: set[str] = set()
     server = ThreadingHTTPServer((host, port), make_handler(configs, allowed_hosts, analysts, scanner))
-    for c in configs:
-        fixer.resume(c)  # findings queued for Fix this before Senti stopped
+
+    def resume() -> None:
+        for c in configs:
+            try:
+                fixer.resume(c)  # findings queued for Fix this before Senti stopped
+            except Exception:
+                logger.exception("Could not resume Fix this for %s", c.name)
+
+    # In a thread, so that the page answers at once instead of waiting for every instance's queue
+    threading.Thread(target=resume, name="fix-resume", daemon=True).start()
     port = server.server_address[1]
     names = {host, *extra_hosts} | ({"localhost", "127.0.0.1"} if host in ("127.0.0.1", "localhost") else set())
     allowed_hosts.update(f"{name}:{port}" for name in names)

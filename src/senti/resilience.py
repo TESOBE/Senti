@@ -472,9 +472,9 @@ def probe_prompt(config: Config, worktree: str, toolchain, known_classes: list[s
         "code, never quoting tool output, either\n"
         "Convention: <the rule the mistake breaks, as a sentence, e.g. The service reads request headers only "
         "through its shared helper, so that every endpoint treats them the same way.>\n"
-        "Mistake: <one sentence: what you changed, where, and what it would let happen, e.g. In the Delete IP "
-        "Penalty endpoint I changed the required Role from CanDeleteIpPenalty to CanGetIpPenalties, so someone who "
-        "may only see IP penalties could also lift them.>\n"
+        "Mistake: <one sentence, without I or we: what was changed, where, and what it would let happen, e.g. In "
+        "the Delete IP Penalty endpoint, the required Role was changed from CanDeleteIpPenalty to CanGetIpPenalties, "
+        "so someone who may only see IP penalties could also lift them.>\n"
         "Files: <the paths you changed, relative to the worktree, separated by commas>\n"
         "Caught: yes: <a sentence naming the test or check that failed and what it said>\n"
         "  or Caught: no: <a sentence naming the tests and checks you ran, all of which passed>\n"
@@ -573,12 +573,39 @@ def progress(instance: str, probe_id: int) -> dict | None:
 # --- suggesting guards and helpers --------------------------------------------------------------------------------
 
 def guard_request(found: dict) -> str:
-    return (f"Add a guard that catches this careless mistake, which Senti's Resilience probe made and no test or check "
-            f"caught. The convention: {found['convention']}. The mistake: {found['mistake']}"
-            + (f" (in {', '.join(found['files'])})" if found["files"] else "") + ". "
-            "Prefer a test that checks the whole codebase for the convention (as a lint or a guard test does) over a "
-            "test of one place, and a shared helper where the code repeats by hand what one should do. Keep any list "
-            "of exceptions short, and say in it why each is allowed.")
+    """A feature request (or a goal) for a guard against a probe's mistake that got through, in paragraphs a person
+    can read: what happened, the rule, the change, and what a good guard looks like."""
+    files = found["files"] if isinstance(found["files"], list) else json.loads(found["files"] or "[]")
+    return guard_text(found["convention"], found["mistake"], files)
+
+
+def guard_text(convention: str, mistake: str, files: list[str]) -> str:
+    def sentence(text: str) -> str:
+        return text.strip().rstrip(".") + "."
+
+    return ("Add a test or check that would catch this mistake.\n\n"
+            "Senti makes small, deliberate mistakes in its own copy of the code, to see whether the tests and checks "
+            "notice them. Nothing noticed this one, so the same mistake made for real could reach a release.\n\n"
+            f"The rule it broke: {sentence(convention)}\n\n"
+            f"What Senti changed: {sentence(mistake)}"
+            + (f"\n\nWhere: {', '.join(files)}" if files else "") + "\n\n"
+            "What a good guard looks like: one test that checks the whole codebase for this rule (as a lint or a "
+            "guard test does) is better than a test of this one place. Where the code repeats by hand what a shared "
+            "helper should do, add the helper. Keep any list of exceptions short, and say in it why each one is "
+            "allowed.")
+
+
+# The wording of guard requests before December 2026, as one dense paragraph: store.py rewrites it as guard_text
+OLD_GUARD = re.compile(
+    r"Add a guard that catches this careless mistake, which Senti's Resilience probe made and no test or check caught\. "
+    r"The convention: (?P<convention>.*?)\. The mistake: (?P<mistake>.*?)(?: \(in (?P<files>[^()]*)\))?\. "
+    r"Prefer a test that checks the whole codebase .*? say in it why each is allowed\.", re.S)
+
+
+def reword_old_guards(text: str) -> str:
+    """`text` with any guard request in the old wording rewritten in the new one."""
+    return OLD_GUARD.sub(lambda m: guard_text(m["convention"], m["mistake"],
+                                              [f.strip() for f in (m["files"] or "").split(",") if f.strip()]), text)
 
 
 def class_request(bug_class: str, count: int) -> str:

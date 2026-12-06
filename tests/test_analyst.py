@@ -210,3 +210,11 @@ def test_every_claude_run_is_told_to_write_in_plain_english(analyst_config, tmp_
     check_claude(analyst_config)
     args = (tmp_path / "args").read_text()
     assert "--append-system-prompt" in args and "UK plain English" in args
+
+
+def test_the_analysts_first_runs_are_spread_over_one_interval(config):
+    from senti.analyst import stagger
+    hourly = replace(config, analyse_minutes=60)
+    # 4 instances: at startup, then 15, 30 and 45 minutes later, so their hourly runs never meet
+    assert [stagger(position, 4, hourly) for position in range(4)] == [0, 900, 1800, 2700]
+    assert stagger(0, 0, hourly) == 0

@@ -234,3 +234,18 @@ def test_address_this_makes_a_feature_request_or_an_observation_once_per_issue(c
         store.close()
     with pytest.raises(ValueError):
         resilience.address(cfg, "probe:9", "email", "text")
+
+
+def test_a_guard_request_reads_as_paragraphs_and_old_ones_are_reworded():
+    old = ("Add a guard that catches this careless mistake, which Senti's Resilience probe made and no test or check "
+           "caught. The convention: Each management endpoint requires its own Role (deleting needs the delete Role, "
+           "not the read Role). The mistake: In the Delete IP Penalty endpoint, I changed the Role. "
+           "(in obp-api/src/A.scala, obp-api/src/B.scala). Prefer a test that checks the whole codebase for the "
+           "convention (as a lint or a guard test does) over a test of one place, and a shared helper where the code "
+           "repeats by hand what one should do. Keep any list of exceptions short, and say in it why each is allowed.")
+    new = resilience.reword_old_guards("A step towards this goal for the service: " + old)
+    assert new == "A step towards this goal for the service: " + resilience.guard_text(
+        "Each management endpoint requires its own Role (deleting needs the delete Role, not the read Role)",
+        "In the Delete IP Penalty endpoint, I changed the Role", ["obp-api/src/A.scala", "obp-api/src/B.scala"])
+    assert "\n\nThe rule it broke: Each management endpoint" in new and "Where: obp-api/src/A.scala, obp-api/src/B.scala" in new
+    assert resilience.reword_old_guards("Add a guard, as I wrote it") == "Add a guard, as I wrote it"

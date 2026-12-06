@@ -29,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import build, classes
+from . import build, classes, sonar
 from .analyst import run_claude
 from .config import Config
 from .home import in_home
@@ -64,6 +64,7 @@ PAUSE_MINUTES = 30  # at the plan's usage limit the queue waits, rather than fai
 WAIT_SECONDS = 30  # how often a queue waiting for the person to commit or discard a fix looks again
 AHEAD = 3  # fixes Senti prepares in the background while the person reviews the one staged in their working tree
 _workers: set[str] = set()  # instances whose queue is being worked through
+_current: dict[str, dict] = {}  # instance → what its worker is doing now: {what, id, started, waiting_for} (busy())
 _progress: dict[tuple[str, int], dict] = {}  # (instance, finding id) being fixed → its progress
 
 
@@ -162,6 +163,58 @@ def where_committed(source: str, sha: str, running: str | None) -> dict:
     return {"sha": sha, "pushed_to": pushed, "running": runs}
 
 
+DOCKERFILE = re.compile(r"(^|/)Dockerfile[^/]*$")
+
+
+def dockerfiles(worktree: str) -> tuple[str, ...]:
+    """The Dockerfiles git tracks in the worktree. A fix may change them as well as the toolchain's source, because a
+    base image finding (images.py) is fixed there, for example in .github/Dockerfile_PreBuild."""
+    listed = run_git(worktree, "ls-files").stdout.splitlines()
+    return tuple(path for path in listed if DOCKERFILE.search(path))
+
+
+def fix_paths(worktree: str, toolchain: Toolchain) -> tuple[str, ...]:
+    """What a fix may change: the toolchain's source folders, and the Dockerfiles."""
+    return toolchain.source_dirs + dockerfiles(worktree)
+
+
+def only_dockerfiles(porcelain: str) -> bool:
+    """Whether `git status --porcelain` lists changes to Dockerfiles only: nothing to compile or test then."""
+    # The path is the last word of each line (after "->" for a rename); git() strips the first line's leading space
+    paths = [line.split()[-1] for line in porcelain.splitlines() if line.strip()]
+    return bool(paths) and all(DOCKERFILE.search(path) for path in paths)
+
+
+NOSONAR_NOTE = (
+    "   This finding comes from SonarCloud, whose rules can be wrong. When you are sure the line is not a problem (for "
+    "example a made-up password in a test, an example value in the API documentation, or SQL that is right for the "
+    "database it runs on), do not change the code: add a comment at the end of that line, in the file's own comment "
+    "style (// in Scala, -- in SQL, # in Python, shell and YAML), saying NOSONAR, a dash and why the line is safe, "
+    "e.g. // NOSONAR — a made-up password for the test. SonarCloud then stops reporting it. Use it only for the "
+    "lines the finding names, never on a line with a real problem, and never for a security hotspot (SonarCloud does "
+    "not apply it to those: say Not an issue instead, and why, so that a person marks it Safe on SonarCloud). When "
+    "you only add NOSONAR comments, compile (step 4) but do not run tests (step 5), and reply Tests: not run: only "
+    "NOSONAR comments added.\n")
+# A trailing comment with NOSONAR, and any trailing comment, in the comment styles the note names
+NOSONAR_COMMENT = re.compile(r"\s*(//|--|#)\s*NOSONAR.*$")
+TRAILING_COMMENT = re.compile(r"\s*(//|--|#)[^\"']*$")
+
+
+def only_nosonar(worktree: str) -> bool:
+    """Whether the uncommitted change only adds NOSONAR comments to the end of lines (taking the place of a comment
+    that was there, if any): it changes no code, so there is nothing to test."""
+    diff = run_git(worktree, "diff", "-U0", "--no-color").stdout.splitlines()
+    removed = [line[1:] for line in diff if line.startswith("-") and not line.startswith("---")]
+    added = [line[1:] for line in diff if line.startswith("+") and not line.startswith("+++")]
+    if not added or len(added) != len(removed):
+        return False
+    for before, after in zip(removed, added):
+        code = NOSONAR_COMMENT.sub("", after)
+        if "NOSONAR" in before or code == after or code not in (before.rstrip(), TRAILING_COMMENT.sub("", before)):
+            return False
+    return True
+
+
 def git(cwd: str, *args: str) -> str:
     out = run_git(cwd, *args)
     if out.returncode != 0:
@@ -256,7 +309,7 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
         f"nothing and say so: if a commit since the finding was written fixed it (git -C {worktree} log -- <path>, then "
         "git show <commit>), it is Already fixed, else Not an issue.\n"
         "2. Make the smallest change that fixes it, in the style of the code around it, with Edit or Write, only in "
-        f"{', '.join(f'{worktree}/{d}' for d in toolchain.source_dirs)}. Give "
+        f"{', '.join(f'{worktree}/{d}' for d in fix_paths(worktree, toolchain))}. Give "
         "each block you add or change one short comment, in plain English, saying what it does and why: one line of "
         f"at most {COMMENT_MAX} characters, everyday words, no error names, no list of callers, no attack story "
         "(e.g. // only messages in this room). Do not comment a line the code already explains, and do not repeat a "
@@ -264,6 +317,11 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
         "something was wrong before.\n"
         + (f"3. In this code:\n{rules}\n" if rules else "3. Nothing more for this kind of code.\n")
         + f"   When the change touches cryptography: {CRYPTOGRAPHY}\n"
+        + (NOSONAR_NOTE if str(finding.get("key") or "").startswith(sonar.KEY_PREFIX) else "")
+        + "   A problem in the image's base (its operating system packages) is fixed in the Dockerfiles: for example, "
+        "add RUN apk upgrade --no-cache straight after an Alpine FROM line, or move FROM to a newer tag. When you change "
+        "only Dockerfiles, skip steps 4 and 5, because there is nothing to compile or test here: the image is built in "
+        "the cloud (CI) once it is pushed, so reply Tests: not run: only Dockerfiles changed.\n"
         + f"4. Compile: {compile_command}\n"
         "5. Add a test for each new check (the request it refuses, and the code and error message it returns), "
         "next to the tests of that code, "
@@ -300,6 +358,8 @@ def command(config: Config, text: str) -> list[str]:
     tools = ["Read", "Grep", "Glob", f"Bash({' '.join(toolchain.command(worktree))} *)"]
     tools += [f"Bash(python3 {worktree}/{script} *)" for script in toolchain.scripts]
     tools += [f"{tool}(/{worktree}/{d}/**)" for tool in ("Edit", "Write") for d in toolchain.source_dirs]
+    # A Dockerfile is a single file, so it is allowed by its own path
+    tools += [f"Edit(/{worktree}/{path})" for path in dockerfiles(worktree)]
     tools += [f"Bash(git -C {worktree} {c} *)" for c in GIT_READ_COMMANDS]
     return [
         config.claude_command, "-p", text,
@@ -311,7 +371,7 @@ def command(config: Config, text: str) -> list[str]:
 
 def queue(config: Config, finding_id: int, tests: bool = True, first: bool = False) -> dict:
     """Queue a finding for fixing, with or without running its tests, and make sure the queue is being worked
-    through. `first` (Urgent) puts it at the head of the queue, also when it was already queued."""
+    through. `first` (Urgent) puts it at the front of the queue, also when it was already queued."""
     store = Store(config.db_path)
     try:
         row = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()
@@ -319,17 +379,42 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
             raise ValueError(f"No finding {finding_id}")
         already = row["fix_status"] in ("queued", "running", "ready", "staging", "staged", "committed")  # pressed again: nothing to add
         if not already:
-            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_tests = ? "
-                             "WHERE id = ?", (0 if first else now(), int(tests), finding_id))
+            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = ?, "
+                             "fix_tests = ? WHERE id = ?", (now(), now() if first else None, int(tests), finding_id))
             store.commit()
         elif first and row["fix_status"] == "queued":
-            store.db.execute("UPDATE findings SET fix_at = 0 WHERE id = ?", (finding_id,))
+            store.db.execute("UPDATE findings SET fix_front = ? WHERE id = ?", (now(), finding_id))
             store.commit()
         status = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()[0]
     finally:
         store.close()
     start(config)
     return {"fix_status": status, "already": already}
+
+
+def to_front(config: Config, finding_id: int) -> dict:
+    """Move to front: the queued finding is fixed next, ahead of everything queued before, except a fix of a failing
+    build, which always goes first. Moved twice, the later one goes first."""
+    store = Store(config.db_path)
+    try:
+        row = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()
+        if not row:
+            raise ValueError(f"There is no finding {finding_id}")
+        if row["fix_status"] != "queued":
+            raise ValueError("Only a fix that is waiting in the queue can be moved to the front")
+        store.db.execute("UPDATE findings SET fix_front = ? WHERE id = ?", (now(), finding_id))
+        store.commit()
+    finally:
+        store.close()
+    start(config)
+    return {"moved": finding_id}
+
+
+# The order the queued findings are fixed in: a failing build first, then those moved to the front (Move to front,
+# Urgent, Fix the build, or paused at the usage limit), the most recently moved first, then by the person's rating,
+# then by priority, then in the order they were queued
+QUEUE_ORDER = (f"substr(key, 1, {len(build.KEY_PREFIX)}) = '{build.KEY_PREFIX}' DESC, fix_front IS NULL, fix_front DESC, "
+               "{rating} DESC, priority DESC, fix_at, id")
 
 
 # The latest rating a person gave a finding, as a number: Urgent 3, Important 2, Relevant 1, else 0 (also after a
@@ -360,8 +445,8 @@ def queue_rated(config: Config, rating: str, tests: bool = True) -> dict:
         ids = rated_to_fix(store, rating)
         ts = now()
         for finding_id in ids:
-            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_tests = ? "
-                             "WHERE id = ?", (ts, int(tests), finding_id))
+            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = NULL, "
+                             "fix_tests = ? WHERE id = ?", (ts, int(tests), finding_id))
         store.commit()
     finally:
         store.close()
@@ -379,9 +464,9 @@ def fix_the_build(config: Config) -> dict:
     try:
         finding_id = store.upsert_finding(build.as_finding(failed))
         status = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()[0]
-        if status not in ("running", "ready", "staging", "staged"):  # fix_at 0: at the head of the queue
-            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = 0, fix_tests = 1 "
-                             "WHERE id = ?", (finding_id,))
+        if status not in ("running", "ready", "staging", "staged"):  # a failing build is always fixed first
+            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = ?, "
+                             "fix_tests = 1 WHERE id = ?", (now(), now(), finding_id))
         store.commit()
     finally:
         store.close()
@@ -399,9 +484,9 @@ def fix_failing_builds(config: Config) -> list[int]:
             "SELECT id FROM findings WHERE substr(key, 1, ?) = ? AND status IN ('open', 'suggested', 'accepted') "
             "AND (fix_status IS NULL OR fix_status NOT IN ('queued', 'running', 'ready', 'staging', 'staged'))",
             (len(build.KEY_PREFIX), build.KEY_PREFIX))]
-        for finding_id in ids:  # fix_at 0: at the head of the queue
-            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = 0, fix_tests = 1 "
-                             "WHERE id = ?", (finding_id,))
+        for finding_id in ids:  # a failing build is always fixed first
+            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = ?, "
+                             "fix_tests = 1 WHERE id = ?", (now(), now(), finding_id))
         store.commit()
     finally:
         store.close()
@@ -458,9 +543,8 @@ def _next(config: Config) -> int | None:
     """The next finding to fix."""
     store = Store(config.db_path)
     try:
-        # A fix paused at the usage limit or rated Urgent (fix_at 0) first, then by rating, then the most important
         row = store.db.execute(f"SELECT id FROM findings WHERE fix_status = 'queued' "
-                               f"ORDER BY fix_at = 0 DESC, {RATING_RANK} DESC, priority DESC, fix_at, id LIMIT 1").fetchone()
+                               f"ORDER BY {QUEUE_ORDER.format(rating=RATING_RANK)} LIMIT 1").fetchone()
         return row[0] if row else None
     finally:
         store.close()
@@ -471,14 +555,33 @@ def _next_item(config: Config) -> tuple[str, int] | None:
     neither is, ("probe", id), a careless-edit probe for the Resilience score; then ("coverage", id), a measure of
     test coverage."""
     from . import covered, resilience, wanted  # all use this module
-    if (finding_id := _next(config)) is not None:
+    finding_id, part_id = _next(config), wanted.next_part(config)
+    # A feature request part moved to the front goes before the findings, unless one of them was moved there later
+    # or fixes a failing build
+    if part_id and finding_id is not None and _moved_later(config, part_id, finding_id):
+        return "part", part_id
+    if finding_id is not None:
         return "finding", finding_id
-    if part_id := wanted.next_part(config):
+    if part_id:
         return "part", part_id
     if probe_id := resilience.next_probe(config):
         return "probe", probe_id
     run_id = covered.next_run(config)
     return ("coverage", run_id) if run_id else None
+
+
+def _moved_later(config: Config, part_id: int, finding_id: int) -> bool:
+    """Whether the part was moved to the front after the finding was (or the finding never was), and the finding is
+    not a fix of a failing build."""
+    store = Store(config.db_path)
+    try:
+        part = store.db.execute("SELECT fix_front FROM wanted_parts WHERE id = ?", (part_id,)).fetchone()
+        finding = store.db.execute("SELECT key, fix_front FROM findings WHERE id = ?", (finding_id,)).fetchone()
+    finally:
+        store.close()
+    if not part["fix_front"] or finding["key"].startswith(build.KEY_PREFIX):
+        return False
+    return finding["fix_front"] is None or part["fix_front"] > finding["fix_front"]
 
 
 def _ready(config: Config) -> list[int]:
@@ -491,11 +594,11 @@ def _ready(config: Config) -> list[int]:
 
 
 def _first_queued(config: Config) -> bool:
-    """Whether a queued finding must go first (fix_at 0: Urgent, Fix the build, or paused at the usage limit): it is
-    fixed and staged before the fixes already prepared."""
+    """Whether a queued finding was moved to the front (Move to front, Urgent, Fix the build, or paused at the usage
+    limit): it is fixed and staged before the fixes already prepared."""
     store = Store(config.db_path)
     try:
-        return store.db.execute("SELECT 1 FROM findings WHERE fix_status = 'queued' AND fix_at = 0 LIMIT 1").fetchone() is not None
+        return store.db.execute("SELECT 1 FROM findings WHERE fix_status = 'queued' AND fix_front IS NOT NULL LIMIT 1").fetchone() is not None
     finally:
         store.close()
 
@@ -623,8 +726,17 @@ def _work(config: Config) -> None:
                 continue
             what, item_id = job
             Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
+            with _lock:
+                _current[config.name] = {"what": what, "id": item_id, "started": now(), "waiting_for": None}
             with open(in_home(LOCK_FILE), "w") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another instance or process is fixing
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    with _lock:
+                        _current[config.name]["waiting_for"] = _holder(config)
+                    fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another instance or process is fixing
+                with _lock:
+                    _current[config.name].update(started=now(), waiting_for=None)
                 if paused():  # paused while this waited for the other fix: it does not start
                     continue
                 try:
@@ -649,6 +761,28 @@ def _work(config: Config) -> None:
     finally:
         with _lock:
             _workers.discard(config.name)
+            _current.pop(config.name, None)
+
+
+def _holder(config: Config) -> str:
+    """Which other instance's worker holds the fix lock, in words, as far as this process knows."""
+    with _lock:
+        others = [name for name, job in _current.items() if name != config.name and job.get("waiting_for") is None]
+    return f"the work of {others[0]}" if others else "the work of another Senti process"
+
+
+BUSY_NAMES = {"finding": "fixing a finding", "prepare": "preparing a fix in the background", "stage": "moving a fix to To commit",
+              "part": "building a part of a feature request", "probe": "running a careless-edit probe",
+              "coverage": "measuring test coverage, which runs all the tests"}
+
+
+def busy(config: Config) -> dict | None:
+    """What this instance's worker is doing now, for the page: {what, id, started, said, waiting_for}, or None."""
+    with _lock:
+        job = dict(_current[config.name]) if config.name in _current else None
+    if job:
+        job["said"] = BUSY_NAMES.get(job["what"], job["what"])
+    return job
 
 
 def outcome(result: str | None) -> str | None:
@@ -671,14 +805,15 @@ def mark_fixed(config: Config, finding_id: int, comment: str) -> None:
 
 
 def _record(config: Config, finding_id: int, status: str, answer: str | None, comment: str | None = None,
-            at: int | None = None, **columns) -> None:
-    """`at` 0 puts a finding back at the head of the queue; `columns` are other fix_ columns to set; a `comment`
-    marks the finding fixed (Done), with it."""
+            front: bool = False, **columns) -> None:
+    """`front` puts a finding back at the front of the queue; `columns` are other fix_ columns to set; a `comment`
+    marks the finding fixed (Done), with it. A finding that leaves the queue is no longer at its front."""
     store = Store(config.db_path)
     try:
         sets = "".join(f", fix_{k} = ?" for k in columns)
-        store.db.execute(f"UPDATE findings SET fix_status = ?, fix = ?, fix_at = ?{sets} WHERE id = ?",
-                         (status, answer, now() if at is None else at, *columns.values(), finding_id))
+        store.db.execute(f"UPDATE findings SET fix_status = ?, fix = ?, fix_at = ?, "
+                         f"fix_front = CASE WHEN ? = 'queued' THEN COALESCE(?, fix_front) END{sets} WHERE id = ?",
+                         (status, answer, now(), status, now() if front else None, *columns.values(), finding_id))
         if comment:
             store.add_feedback(finding_id, "fixed", comment, config.snooze_days)  # committed: as Should be fixed now
         store.commit()
@@ -714,12 +849,16 @@ def hand_over(config: Config, log, again: str) -> tuple[str | None, str, list[st
 def checked_patch(config: Config, log) -> tuple[str | None, str, list[str]]:
     """Compile Claude's change in the worktree again and, if it compiles, take it as a patch; the worktree is clean after. Returns (why not or None, the patch, its files)."""
     worktree, toolchain = config.fix_worktree, toolchain_of(config)
-    log("sentinel", "Senti compiles the change again")
-    if broken := compiles(worktree, toolchain):
-        discard(worktree, toolchain)
-        log("sentinel", f"Does not compile, thrown away:\n{broken}")
-        return "Not staged: Senti's own compile of the change failed, so it was thrown away.", "", []
-    git(worktree, "add", "-A", "--", *(d for d in toolchain.source_dirs if (Path(worktree) / d).is_dir()))
+    # A change to Dockerfiles alone has nothing to compile
+    if only_dockerfiles(git(worktree, "status", "--porcelain")):
+        log("sentinel", "Only Dockerfiles changed, so there is nothing to compile")
+    else:
+        log("sentinel", "Senti compiles the change again")
+        if broken := compiles(worktree, toolchain):
+            discard(worktree, toolchain)
+            log("sentinel", f"Does not compile, thrown away:\n{broken}")
+            return "Not staged: Senti's own compile of the change failed, so it was thrown away.", "", []
+    git(worktree, "add", "-A", "--", *(d for d in fix_paths(worktree, toolchain) if (Path(worktree) / d).exists()))
     patch = run_git(worktree, "diff", "--cached", "--binary").stdout
     files = git(worktree, "diff", "--cached", "--name-only").splitlines()
     discard(worktree, toolchain)
@@ -814,12 +953,13 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
             discard(worktree, toolchain)
             again = time.strftime("%H:%M", time.localtime(now() + PAUSE_MINUTES * 60))
             log("sentinel", f"Claude's usage limit: paused until {again}")
-            _record(config, finding_id, "queued", f"Paused at Claude's usage limit; trying again at {again}.", at=0)
+            _record(config, finding_id, "queued", f"Paused at Claude's usage limit; trying again at {again}.", front=True)
             return "paused"
         answer = outcome(result)
-        changed = git(worktree, "status", "--porcelain", "--", *toolchain.source_dirs)
+        changed = git(worktree, "status", "--porcelain", "--", *fix_paths(worktree, toolchain))
         said = next((l for l in (answer or "").splitlines() if l.startswith("Tests:")), "")
-        if tests and answer and answer.startswith("Fixed:") and changed and not said.startswith("Tests: passed"):
+        # A change to Dockerfiles alone has no tests to pass (CI builds the image), nor one that only adds NOSONAR comments
+        if tests and not only_dockerfiles(changed) and not only_nosonar(worktree) and answer and answer.startswith("Fixed:") and changed and not said.startswith("Tests: passed"):
             discard(worktree, toolchain)  # never staged untested: the reason is kept with the finding, Try fixing again redoes it
             log("sentinel", "Not staged: the tests did not pass")
             _record(config, finding_id, "failed", f"Not staged, because the tests did not pass.\n{answer}"[:2000])
@@ -892,7 +1032,7 @@ def stage_ready(config: Config, finding_id: int) -> str:
             if problem:
                 log("sentinel", "Out of date: it goes back to the head of the queue to be fixed again")
                 _record(config, finding_id, "queued", "Senti prepared this fix against an older commit, and it no longer "
-                        "applies or compiles: it is being fixed again from your current code.", at=0, patch=None, base=None)
+                        "applies or compiles: it is being fixed again from your current code.", front=True, patch=None, base=None)
                 return "queued"
         if problem := stage_patch(config, log, patch, files, "Try fixing again"):
             _record(config, finding_id, "failed", f"{problem}\n{row['fix'] or ''}"[:2000], patch=None)

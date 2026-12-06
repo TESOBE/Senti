@@ -187,6 +187,14 @@ def head_commit(source: str) -> str:
 
 
 def blob_of(source: str, commit: str, path: str) -> str | None:
+    return _blob_at(source, commit, path) if FULL_SHA.fullmatch(commit) else _git(source, "rev-parse", f"{commit}:{path}")
+
+
+FULL_SHA = re.compile(r"[0-9a-f]{40}")  # a commit's content never changes, so what is read at one can be kept
+
+
+@lru_cache(maxsize=20000)
+def _blob_at(source: str, commit: str, path: str) -> str | None:
     return _git(source, "rev-parse", f"{commit}:{path}")
 
 
@@ -222,6 +230,19 @@ def function_code(text: str, name: str) -> list[str] | None:
 
 
 def mark_of(source: str, commit: str, unit: str, operation_id: str = "") -> tuple[str | None, str | None]:
+    """What says whether a unit read for an endpoint has changed, or why it cannot be recorded. Kept per commit: the
+    page's review progress asks it for every unit of every endpoint, each time it is opened."""
+    if FULL_SHA.fullmatch(commit):
+        return _mark_at(source, commit, unit, operation_id)
+    return _mark(source, commit, unit, operation_id)
+
+
+@lru_cache(maxsize=20000)
+def _mark_at(source: str, commit: str, unit: str, operation_id: str) -> tuple[str | None, str | None]:
+    return _mark(source, commit, unit, operation_id)
+
+
+def _mark(source: str, commit: str, unit: str, operation_id: str = "") -> tuple[str | None, str | None]:
     """What says whether a unit read for an endpoint has changed, or why it cannot be recorded.
 
     `path#function`: that function's code. A plain path: the file's git blob, except the file the endpoint
@@ -286,12 +307,13 @@ def reachable(configs: list[Config]) -> dict[str, dict]:
     return out
 
 
-def changed_files(reviews: Reviews, e: dict) -> list[str] | None:
-    """None if never reviewed; else the files read for it whose content is different now."""
+def changed_files(reviews: Reviews, e: dict, commit: str | None = None) -> list[str] | None:
+    """None if never reviewed; else the files read for it whose content is different now (at `commit`, by default the
+    checkout's HEAD)."""
     row = reviews.endpoint(e["operation_id"])
     if not row:
         return None
-    commit = head_commit(e["source"])
+    commit = commit or head_commit(e["source"])
     return [unit for unit, mark in json.loads(row["files"]).items()
             if mark_of(e["source"], commit, unit, e["operation_id"])[0] != mark]
 
@@ -300,9 +322,12 @@ def progress(configs: list[Config], reviews: Reviews, recent: int = 8) -> dict:
     """For the web page: how many endpoints are reviewed, overall and per tier, the latest reviews, and per
     instance what was scanned: its API versions, endpoints and how many Roles are held there."""
     tiers = [{"label": label, "total": 0, "reviewed": 0} for label in TIERS]
-    for e in reachable(configs).values():
+    heads: dict[str, str] = {}  # each checkout's HEAD, read once, not once per endpoint
+    for e in sorted(reachable(configs).values(), key=lambda e: e["operation_id"]):  # one version's files together
         tiers[e["tier"]]["total"] += 1
-        if changed_files(reviews, e) == []:
+        if e["source"] not in heads:
+            heads[e["source"]] = head_commit(e["source"])
+        if changed_files(reviews, e, heads[e["source"]]) == []:
             tiers[e["tier"]]["reviewed"] += 1
     rows = reviews.db.execute(
         "SELECT operation_id, git_commit, reviewed_at FROM reviewed_endpoints ORDER BY reviewed_at DESC LIMIT ?",
@@ -329,8 +354,11 @@ def next_endpoints(configs: list[Config], reviews: Reviews, n: int) -> tuple[lis
     """The next n endpoints to review, with how many endpoints there are and how many are reviewed."""
     endpoints = sorted(reachable(configs).values(), key=lambda e: (e["tier"], e["operation_id"]))
     picked, reviewed = [], 0
+    heads: dict[str, str] = {}
     for e in endpoints:
-        changed = changed_files(reviews, e)
+        if e["source"] not in heads:
+            heads[e["source"]] = head_commit(e["source"])
+        changed = changed_files(reviews, e, heads[e["source"]])
         if changed == []:
             reviewed += 1
             continue

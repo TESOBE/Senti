@@ -286,6 +286,13 @@ function partItem(part) {
     li.append(el('p', { className: 'part-state' + (part.fix_status === 'staged' ? ' staged' : ''), textContent: state }));
   }
   if (part.fix && part.fix_status !== 'queued') li.append(el('p', { className: 'report', textContent: part.fix }));
+  if (part.fix_status === 'queued') {  // Move to front: built next, ahead of the parts and fixes queued before it
+    li.append(el('div', { className: 'actions' }, [
+      button(part.fix_front ? 'Move to front again' : 'Move to front', () => api(`/api/wanted/parts/${part.id}/front`, {}),
+             'Build this part next, ahead of the parts and fixes queued before it. Only a fix for a failing build goes ahead of it.'),
+      el('span', { className: 'said status error' }),
+    ]));
+  }
   if (part.fix_status === 'staged') {
     // Each file opens the Changes page of the service's checkout with that file's changes shown
     const files = part.fix_files.flatMap((name, n) => [...(n ? [', '] : []), el('a', { textContent: name, title: `See the changes of ${name}`,

@@ -1,3 +1,4 @@
+from pathlib import Path
 import os
 import subprocess
 from dataclasses import replace
@@ -235,7 +236,7 @@ def test_at_the_usage_limit_the_finding_goes_back_to_the_head_of_the_queue(cfg, 
     assert fixer.fix(cfg, fid) == "paused"
     assert (worktree / "obp-api/src/A.scala").read_text() == "broken\n"
     f = row(cfg, fid)
-    assert f["fix_status"] == "queued" and f["fix"].startswith("Paused at Claude's usage limit") and f["fix_at"] == 0
+    assert f["fix_status"] == "queued" and f["fix"].startswith("Paused at Claude's usage limit") and f["fix_front"]
 
 
 def test_the_queue_waits_while_the_person_has_staged_changes(cfg, trees):
@@ -331,6 +332,23 @@ def test_the_claude_command_may_only_edit_the_worktree_source(config, cfg, trees
     assert not any(t.startswith("Bash(git") and (" commit" in t or " push" in t) for t in tools)
     assert fixer.unavailable_reason(replace(config, obp_api_source="")) is not None
     assert fixer.unavailable_reason(cfg) is None
+
+
+def test_a_fix_may_change_the_dockerfiles_and_needs_no_tests_when_it_changes_only_them(cfg, trees):
+    _, worktree = trees
+    (Path(worktree) / ".github").mkdir(exist_ok=True)
+    (Path(worktree) / ".github" / "Dockerfile_PreBuild").write_text("FROM eclipse-temurin:25-jre-alpine\n")
+    (Path(worktree) / ".github" / "workflow.yml").write_text("x\n")
+    fixer.git(worktree, "add", ".github")
+    cmd = fixer.command(cfg, "prompt")
+    tools = cmd[cmd.index("--allowedTools") + 1:cmd.index("--add-dir")]
+    # The Dockerfile by its own path, and nothing else under .github
+    assert f"Edit(/{worktree}/.github/Dockerfile_PreBuild)" in tools
+    assert not any("workflow" in t or t.endswith("/.github/**)") for t in tools)
+    assert ".github/Dockerfile_PreBuild" in fixer.fix_paths(worktree, fixer.toolchain_of(cfg))
+    assert fixer.only_dockerfiles("M .github/Dockerfile_PreBuild\n M development/docker/Dockerfile")
+    assert not fixer.only_dockerfiles(" M .github/Dockerfile_PreBuild\n M obp-api/src/A.scala")
+    assert not fixer.only_dockerfiles("")
 
 
 def test_a_checkout_git_refuses_is_unavailable_with_the_reason(config, tmp_path):
@@ -748,7 +766,7 @@ def test_a_prepared_fix_that_no_longer_applies_is_fixed_again_first(cfg, trees, 
     fixer.git(str(source), "commit", "-qm", "The first fix")
     assert fixer.stage_ready(cfg, second) == "queued"
     f = row(cfg, second)
-    assert f["fix_at"] == 0 and f["fix_patch"] is None and "fixed again" in f["fix"]
+    assert f["fix_front"] and f["fix_patch"] is None and "fixed again" in f["fix"]
     assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""  # nothing staged
     assert fixer.git(str(worktree), "status", "--porcelain") == ""  # Senti's worktree is clean again
 
@@ -784,3 +802,72 @@ def test_a_prepared_fix_can_be_thrown_away_to_queue_it_again(cfg, trees, monkeyp
     fixer.fix(cfg, fid, stage=False)
     fixer.unprepare(cfg, fid)
     assert fixer.queue(cfg, fid) == {"fix_status": "queued", "already": False}
+
+
+def test_move_to_front_puts_a_queued_item_next_but_never_ahead_of_a_failing_build(cfg, monkeypatch):
+    from senti import wanted
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    first, second, third = findings(cfg, 3)
+    for finding_id in (first, second, third):
+        fixer.queue(cfg, finding_id)
+    store = Store(cfg.db_path)
+    try:
+        build_id = finding(store, key="build:ci.yml")
+        store.db.execute("INSERT INTO wanted (id, ts, text) VALUES (1, 0, 'A feature')")
+        store.db.execute("INSERT INTO wanted_parts (id, wanted_id, position, title, detail, fix_status, fix_at) "
+                         "VALUES (1, 1, 1, 'Part one', 'd', 'queued', 1)")
+        store.commit()
+    finally:
+        store.close()
+    times = iter(range(1000, 2000))
+    monkeypatch.setattr(fixer, "now", lambda: next(times))
+    monkeypatch.setattr(wanted, "now", lambda: next(times))
+    assert fixer._next_item(cfg) == ("finding", first)  # queued first, all else being equal
+    fixer.to_front(cfg, third)
+    fixer.to_front(cfg, second)  # moved later, so it goes first
+    assert fixer._next_item(cfg) == ("finding", second)
+    wanted.to_front(cfg, 1)  # a feature request part moved later still goes before the findings
+    assert fixer._next_item(cfg) == ("part", 1)
+    fixer.queue(cfg, build_id)  # a failing build always goes first, whatever was moved after it
+    store = Store(cfg.db_path)
+    store.db.execute("UPDATE findings SET fix_front = NULL WHERE id = ?", (build_id,))
+    store.commit()
+    store.close()
+    fixer.to_front(cfg, third)
+    assert fixer._next_item(cfg) == ("finding", build_id)
+    with pytest.raises(ValueError, match="Only a fix that is waiting in the queue"):
+        fixer.to_front(cfg, findings(cfg, 4)[3])
+
+
+def test_the_page_is_told_what_the_queue_is_busy_with(cfg):
+    assert fixer.busy(cfg) is None
+    with fixer._lock:
+        fixer._current[cfg.name] = {"what": "coverage", "id": 1, "started": 1000, "waiting_for": None}
+    try:
+        assert fixer.busy(cfg)["said"] == "measuring test coverage, which runs all the tests"
+    finally:
+        fixer._current.pop(cfg.name, None)
+
+
+def test_a_sonarcloud_false_positive_may_be_marked_nosonar_without_running_tests(tmp_path):
+    finding = {"title": "t", "evidence": "e", "hypothesis": "h", "files": "[]", "suggested_fix": "f"}
+    toolchain = TOOLCHAIN
+    # Only a SonarCloud finding is told about NOSONAR
+    assert "NOSONAR" in fixer.prompt({**finding, "key": "sonar:abc"}, "/w", toolchain)
+    assert "NOSONAR" not in fixer.prompt({**finding, "key": "log:abc"}, "/w", toolchain)
+    repo = tmp_path / "r"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "a.scala").write_text('val p = "123456"\nval q = "weak" // too short\nval r = 1\n')
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "x"], check=True)
+
+    def change(text: str) -> bool:
+        (repo / "a.scala").write_text(text)
+        return fixer.only_nosonar(str(repo))
+
+    assert change('val p = "123456" // NOSONAR — a made-up password for the test\n'
+                  'val q = "weak" // NOSONAR — a made-up password that is too short\nval r = 1\n')
+    assert not change('val p = "654321" // NOSONAR — a made-up password for the test\nval q = "weak" // too short\nval r = 1\n')
+    assert not change('val p = "123456" // a made-up password\nval q = "weak" // too short\nval r = 1\n')
+    assert not change('val p = "123456"\nval q = "weak" // too short\nval r = 2\n')

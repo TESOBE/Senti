@@ -48,11 +48,12 @@ checks, even where the logs show nothing wrong.
 - **SonarCloud** (`SONARCLOUD_PROJECT`, e.g. `OpenBankProject_OBP-API`): every hour Senti reads SonarCloud's
   analysis of OBP-API, which needs no login for a public project. SonarCloud lists thousands of issues, nearly all
   about style, so Senti keeps only security issues of medium severity or above, security hotspots still to
-  review, reliability issues of high severity or above, and every issue of medium severity or above that is new on
+  review, reliability issues of high severity or above, every bug and vulnerability (because those set SonarCloud's
+  Reliability and Security ratings, whatever their impact), and every issue of medium severity or above that is new on
   the pull request for the branch your checkout is on. It leaves out test code. The issues of one rule in one file
   make one finding, with a link to each issue on SonarCloud. A finding SonarCloud no longer reports is marked fixed,
-  unless you acted on it or dismissed it. `senti sonar` reads it now. Senti never changes anything on SonarCloud.
-- **Container image** (`image` on a service in senti.toml, e.g. `docker.io/openbankproject/obp-api:latest`): Senti asks the registry every hour whether the image has changed, and scans it with [Trivy](https://trivy.dev) when it has, or once a day. Trivy reads the image straight from the registry, so Senti needs no Docker. It tells the base image (the operating system packages the image is built on) apart from the app (the libraries the service ships). Senti keeps the high and critical vulnerabilities that have a fix: those of the base image make one finding, those of the app one finding per library. A finding the scan no longer reports is marked fixed. `senti image` scans now and prints the counts of both parts, at every severity; `senti image --last` prints the last scan. Install Trivy where Senti runs (or set `SENTINEL_TRIVY_COMMAND`); its first scan downloads its vulnerability database, a few GB in its cache.
+  unless you acted on it or dismissed it. When Fix this finds that a SonarCloud issue is not a problem (a made-up password in a test, say), it changes no code: it adds a `NOSONAR` comment with the reason at the end of the line, so SonarCloud stops reporting it, and runs no tests for a change that only adds such comments. It never does this for a security hotspot, which a person marks Safe on SonarCloud. `senti sonar` reads it now. Senti never changes anything on SonarCloud.
+- **Container image** (`image` on a service in senti.toml, e.g. `docker.io/openbankproject/obp-api:latest`): Senti asks the registry every hour whether the image has changed, and scans it with [Trivy](https://trivy.dev) when it has, or once a day. Trivy reads the image straight from the registry, so Senti needs no Docker. It tells the base image (the operating system packages the image is built on) apart from the app (the libraries the service ships). Senti keeps the high and critical vulnerabilities that have a fix: those of the base image make one finding, those of the app one finding per library. A finding the scan no longer reports is marked fixed. Fix this may change the Dockerfiles git tracks in the checkout (only those files, not the rest of `.github`), so it can fix a base image finding itself, for example by adding `RUN apk upgrade --no-cache` after an Alpine `FROM`. A change to Dockerfiles alone is not compiled or tested, because CI builds the image once it is pushed. `senti image` scans now and prints the counts of both parts, at every severity; `senti image --last` prints the last scan. Install Trivy where Senti runs (or set `SENTINEL_TRIVY_COMMAND`); its first scan downloads its vulnerability database, a few GB in its cache.
 - **Build** (GitHub Actions): for each service with a checkout, Senti reads the GitHub Actions of the repository
   the checkout pushes to, on the branch it pushes to (git's `@{push}`, else `origin` and the current branch). The
   latest run of each workflow counts; with `workflows = [...]` in the service's entry in `senti.toml`, only those
@@ -91,6 +92,8 @@ Towards a running OBP-API instance Senti is read-only: it does not change log le
 It changes OBP-API's source only when you ask it to. When you press Fix this (or Fix all), Claude edits your
 OBP-API checkout and stages the change for you to check. Senti commits only when you press Commit, and it
 never branches, pushes or opens pull requests.
+
+Fix this works through one queue per instance, one item at a time, in this order: a fix for a failing build first, then anything moved to the front (the most recently moved first), then the other findings by your rating and priority, then the parts of feature requests, then careless-edit probes and test coverage measures. Move to front, on a queued finding or a queued part of a feature request, puts it next; rating a finding Urgent does the same. While a fix waits for your working tree, Senti carries on in the background: it prepares the next fixes, and runs probes and coverage measures, so the queue is never held up by you. A prepared fix moves to To commit once you have committed or discarded the one before and Senti has finished what it is doing. The page always says what Senti is doing and since when, so a long wait is explained.
 
 ## Configuration: senti.toml and .env
 
@@ -260,7 +263,9 @@ uv run senti ui                      # only the web page
 ```
 
 `run`, `collect` and `ui` also schedule the analyst (`--no-analyst` to leave it out). It runs headless
-(`claude -p --agent senti-analyst`) once at startup, then every `SENTINEL_ANALYSE_MINUTES` (60),
+(`claude -p --agent senti-analyst`) once soon after startup, then every `SENTINEL_ANALYSE_MINUTES` (60). The instances'
+first runs are spread evenly over that interval (with 4 instances: at startup, then 15, 30 and 45 minutes later), so
+the analysts never all start at once,
 but only when it is worth the tokens:
 
 - at least `SENTINEL_ANALYSE_MIN_WATCH_HOURS` (2) watched in the last 6h; until then it checks every minute;

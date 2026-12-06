@@ -510,6 +510,7 @@ footer.from a { color: inherit; }
           <div class="act" id="fix-off-row" hidden><span class="desc full" id="fix-off"></span></div>
           <div class="act" id="fix-row"><button type="button" class="primary" id="fix-btn" title="Claude fixes and tests it; Senti stages it in your working tree">Fix this</button></div>
           <div class="act" id="fix-fast-row"><button type="button" id="fix-fast-btn" title="The same without running tests; CI runs them once you push">Fix this without tests</button></div>
+          <div class="act" id="fix-front-row" hidden><button type="button" id="fix-front-btn" data-testid="fix-front-btn" title="Fix this one next, ahead of everything queued before it. Only a fix for a failing build goes ahead of it.">Move to front</button></div>
           <!-- What the latest fix came to: moved under Fix this or Fix this without tests, whichever made it -->
           <div class="outcome" id="fix-outcome" hidden>
             <p class="now" id="d-fix-now" data-testid="fix-now" hidden></p>
@@ -803,8 +804,11 @@ function withFindingLinks(text) {
 
 // The order Fix this works through its queue: paused at the usage limit or Urgent first, then by rating, then priority
 const RATING_RANK = { urgent: 3, important: 2, relevant: 1 };
-const fixOrder = (a, b) => (b.fix_at === 0) - (a.fix_at === 0) || (RATING_RANK[b.rating] || 0) - (RATING_RANK[a.rating] || 0)
-  || b.priority - a.priority;
+// The order Fix this works through the queue (fixer.QUEUE_ORDER): a failing build first, then what was moved to the
+// front, the most recently moved first, then by your rating, then by priority, then in the order they were queued
+const isBuild = (f) => (f.key || '').startsWith('build:');
+const fixOrder = (a, b) => isBuild(b) - isBuild(a) || (b.fix_front != null) - (a.fix_front != null) || (b.fix_front || 0) - (a.fix_front || 0)
+  || (RATING_RANK[b.rating] || 0) - (RATING_RANK[a.rating] || 0) || b.priority - a.priority || a.fix_at - b.fix_at || a.id - b.id;
 
 const RATING_NAME = { urgent: 'Urgent', important: 'Important', relevant: 'Relevant' };
 const toFix = (rating) => state.findings.filter((f) => f.to_fix && f.rating === rating).length;
@@ -1311,6 +1315,11 @@ function renderFix(f) {
     btn.title = 'Claude fixes and tests it; Senti stages it in your working tree';
     fast.title = 'The same without running tests; CI runs them once you push';
   }
+  // Move to front: for a queued fix that is not next already
+  const next = state.findings.filter((x) => x.fix_status === 'queued').sort(fixOrder)[0];
+  $('fix-front-row').hidden = Boolean(why) || f.fix_status !== 'queued' || (next && next.id === f.id);
+  $('fix-front-btn').disabled = false;
+  $('fix-front-btn').textContent = 'Move to front';
 }
 // What the Fix this button says while the finding's fix is under way or done, when it cannot be pressed
 const FIX_HELD = { queued: '✓ Queued', running: 'Being fixed…', ready: '✓ Fix prepared', staging: 'Moving to To commit…', staged: '✓ Fix staged', committed: '✓ Fix committed' };
@@ -1420,6 +1429,28 @@ document.querySelectorAll('.fix-action').forEach((button) => button.addEventList
 }));
 
 // The Fix this queue across all tabs: which finding is being fixed, how many wait, and how the others ended
+// A prepared fix, your working tree free: when it moves to To commit. Within half a minute when the queue's worker is
+// free; otherwise after what it is doing, said with when that started
+function preparedLine(f, named) {
+  const busy = state.overview && state.overview.fix_busy;
+  if (busy && busy.waiting_for) return [`Prepared, and moves to To commit once ${busy.waiting_for} is done: `, ...named(f)];
+  if (!busy || busy.what === 'stage') return ['Moving to To commit within half a minute: ', ...named(f)];
+  const since = new Date(busy.started * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return [`Prepared, and moves to To commit as soon as Senti has finished ${busy.said} (started at ${since}): `, ...named(f)];
+}
+
+// What the queue's worker is busy with when it is not a finding (those are shown above): a part of a feature request,
+// a probe, a coverage measure, or waiting for another instance's work. Said with when it started, so a long wait
+// is explained.
+function otherWork() {
+  const busy = state.overview && state.overview.fix_busy;
+  if (!busy) return null;
+  const since = new Date(busy.started * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (busy.waiting_for) return `Senti is waiting for ${busy.waiting_for} to finish before it goes on (since ${since}).`;
+  if (['finding', 'prepare', 'stage'].includes(busy.what)) return null;
+  return `Senti is ${busy.said} (started at ${since}). Everything else in the queue waits until it has finished.`;
+}
+
 function renderFixQueue() {
   const fs = state.findings.filter((f) => f.fix_status);
   const of = (s) => fs.filter((f) => f.fix_status === s);
@@ -1438,7 +1469,7 @@ function renderFixQueue() {
                          ...(held ? ['; the queue pauses after it'] : [])]
     : staged ? ['Staged in your working tree, Commit or Discard it to go on: ', ...named(staged)]
     : held ? ['nothing being fixed']  // the paused banner above says why
-    : ready.length && !waiting ? ['Moving to To commit within half a minute: ', ...named(ready[0])]
+    : ready.length && !waiting ? preparedLine(ready[0], named)
     : paused ? [`Paused at Claude's usage limit; next: `, ...named(paused)]
     : waiting ? ['Waiting: ', ...withFindingLinks(waiting)] : null;
   const ended = [
@@ -1453,6 +1484,7 @@ function renderFixQueue() {
     ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused: no fix or feature part starts until you press Resume queue'])] : []),
     el('p', {}, [el('b', { textContent: 'Fix this: ' }), ...(now || ['nothing being fixed']), pauseQueueButton(held)]),
     ...(moving && running ? [el('p', {}, moving)] : []),
+    ...(otherWork() ? [el('p', { className: 'sub' }, [otherWork()])] : []),
     ...(ready.length ? [el('p', {}, [`Prepared, staged one at a time when your working tree is free (${ready.length}): `,
                                      ...withFindingLinks(ready.map((f) => `#${f.id}`).join(', '))])] : []),
     ...(queued.length ? [el('p', {}, [`Queued (${queued.length}, ${queuedTests(queued)}), in this order: `,
@@ -1552,6 +1584,23 @@ function queueTestsButton(label, tests, already) {
 }
 
 $('fix-btn').addEventListener('click', () => queueFix($('fix-btn'), true));
+$('fix-front-btn').addEventListener('click', async () => {
+  const id = state.selected, btn = $('fix-front-btn');
+  btn.disabled = true;
+  btn.textContent = 'Moving…';
+  try {
+    await api(`/api/findings/${id}/fix/front`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const f = state.findings.find((x) => x.id === id);
+    if (f) f.fix_front = Math.floor(Date.now() / 1000);
+    setStatus(`#${id} moved to the front of the queue: it is fixed next${state.findings.some((x) => isBuild(x) && x.fix_status === 'queued' && x.id !== id) ? ', after the fix for the failing build' : ''}.`);
+    if (state.tab !== 'queued') state.kept = id;
+    renderUnlessTyping();
+  } catch (e) {
+    setStatus(`Could not move it to the front: ${e.message}`, true);
+    btn.disabled = false;
+    btn.textContent = 'Move to front';
+  }
+});
 $('fix-fast-btn').addEventListener('click', () => queueFix($('fix-fast-btn'), false));
 
 // Fix this, with its tests run here or (tests false) left to CI
@@ -2254,9 +2303,17 @@ async function refresh() {
   await loadActivity();
   try {
     [state.overview, state.findings] = await Promise.all([api('/api/overview'), api('/api/findings')]);
+    if (state.loadFailed) { state.loadFailed = false; setStatus(''); }
     renderHeader();
     renderUnlessTyping();
-  } catch (e) { /* the activity section already says so */ }
+  } catch (e) {
+    // The page server answered (the activity section loaded) but not with the suggestions: say why, rather than
+    // showing an empty list as if there were nothing to suggest
+    if (activityLoadedAt && Date.now() / 1000 - activityLoadedAt < 60) {
+      state.loadFailed = true;
+      setStatus(`Senti could not load the suggestions, so the list below may be empty or out of date: ${e.message}`, true);
+    }
+  }
 }
 
 setInterval(renderActivity, 1000);

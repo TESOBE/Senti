@@ -102,3 +102,18 @@ def test_suggests_the_file_sonarcloud_reads_with_tests_as_tests_and_scripts_left
     assert "# why\nsonar.issue.ignore.multicriteria=e1" in s["suggested"]  # kept, with its comment
     assert [e["counts"]["vulnerabilities"] for e in s["effects"]] == [24, 7]
     assert "reads .sonarcloud.properties, not sonar-project.properties" in s["notes"][0]
+
+
+def test_the_bugs_and_vulnerabilities_that_set_the_ratings_are_kept_whatever_their_impact(monkeypatch):
+    bug = {**issue("g", "s:7", MAIN, 30, "RELIABILITY", "MEDIUM", "All branches are the same. Remove it."),
+           "type": "BUG", "severity": "MAJOR"}
+    secret = {**issue("k", "s:8", MAIN, 40, "SECURITY", "LOW", "Revoke this API key. Now."),
+              "type": "VULNERABILITY", "severity": "BLOCKER"}
+    in_test = {**issue("t", "s:9", "obp-api/src/test/scala/code/ApiTest.scala", 1, "SECURITY", "MEDIUM"),
+               "type": "VULNERABILITY", "severity": "MAJOR"}
+    fake(monkeypatch, [bug, secret, in_test])
+    kept, _ = sonar.fetch(PROJECT)
+    # A MAJOR bug makes Reliability C and a BLOCKER vulnerability Security E, although their impacts are lower
+    assert [(k["rule"], k["quality"], k["severity"]) for k in kept] == [("s:7", "RELIABILITY", "MEDIUM"),
+                                                                       ("s:8", "SECURITY", "BLOCKER")]
+    assert "sets SonarCloud's Security rating" in kept[1]["where"]

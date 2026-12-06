@@ -257,7 +257,8 @@ CREATE TABLE IF NOT EXISTS wanted_parts (
     fix_at      INTEGER,
     fix_message TEXT,
     fix_files   TEXT,
-    fix_patch   TEXT
+    fix_patch   TEXT,
+    fix_front   INTEGER                    -- when it was moved to the front of the queue (Move to front, paused at the usage limit)
 );
 CREATE INDEX IF NOT EXISTS wanted_parts_wanted ON wanted_parts(wanted_id);
 
@@ -387,10 +388,14 @@ class Store:
                  "needs_id": "INTEGER", "fix_tests": "INTEGER", "in_focus": "INTEGER",
                  "reply": "TEXT", "reply_to": "TEXT", "reply_status": "TEXT", "replied_at": "INTEGER",
                  "origin": "TEXT",
-                 "fix_base": "TEXT"}  # after the first databases were made; fix_base: the commit a fix was made against
+                 "fix_base": "TEXT",
+                 "fix_front": "INTEGER"}  # after the first databases were made; fix_base: the commit a fix was made against
         for column, kind in added.items():
             if column not in have:
                 self.db.execute(f"ALTER TABLE findings ADD COLUMN {column} {kind}")
+        if "fix_front" not in have:  # before it, fix_at 0 meant the front of the queue
+            self.db.execute("UPDATE findings SET fix_front = 1, fix_at = 1 WHERE fix_status = 'queued' AND fix_at = 0")
+            self.db.commit()
         if "introduced_commit" not in have:  # split the answers Trace history gave before these columns
             for r in self.db.execute("SELECT id, introduced FROM findings WHERE introduced IS NOT NULL").fetchall():
                 self.db.execute("UPDATE findings SET introduced_commit = ?, introduced_when = ?, introduced_who = ?, "
@@ -401,6 +406,24 @@ class Store:
             self.db.execute("ALTER TABLE wanted ADD COLUMN goal_id INTEGER")  # the goal it is a step towards, if any
         if "summary" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
             self.db.execute("ALTER TABLE wanted_parts ADD COLUMN summary TEXT")  # parts planned before it have none
+        if "fix_front" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
+            self.db.execute("ALTER TABLE wanted_parts ADD COLUMN fix_front INTEGER")  # when it was moved to the front
+            # Before it, fix_at 0 meant the front of the queue
+            self.db.execute("UPDATE wanted_parts SET fix_front = 1, fix_at = 1 WHERE fix_status = 'queued' AND fix_at = 0")
+            self.db.commit()
+        self._reword_old_guards()
+
+    def _reword_old_guards(self) -> None:
+        """Rewrite goals and feature requests that hold a guard request in its old, dense wording (resilience.py)."""
+        from .resilience import reword_old_guards  # here, because resilience.py uses the store
+        old = "Add a guard that catches this careless mistake%"
+        for table in ("goals", "wanted"):
+            rows = self.db.execute(f"SELECT id, text FROM {table} WHERE text LIKE ?", ("%" + old,)).fetchall()
+            for row in rows:
+                if (text := reword_old_guards(row[1])) != row[1]:
+                    self.db.execute(f"UPDATE {table} SET text = ? WHERE id = ?", (text, row[0]))
+        if self.db.in_transaction:
+            self.db.commit()
 
     def open_goals(self) -> list[str]:
         """The open goals' texts, oldest first: what every AI run on the service is told (context.py)."""

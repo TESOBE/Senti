@@ -302,8 +302,9 @@ def check_claude(config: Config) -> dict:
 
 
 class Analyst:
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, first_delay: int = 0):
         self.config = config
+        self.first_delay = first_delay  # seconds from startup to the first scheduled check (see stagger)
         self.process: subprocess.Popen | None = None
         self._stop = threading.Event()
 
@@ -379,9 +380,10 @@ class Analyst:
             self.run(("At startup: " if startup else "") + reason)
 
     def schedule_forever(self) -> None:
-        """At startup, then every `analyse_minutes`. While waiting for enough data, look again every minute."""
+        """First after `first_delay`, then every `analyse_minutes`. While waiting for enough data, look again every
+        minute."""
         interval = self.config.analyse_minutes * 60
-        due, startup = time.time(), True
+        due, startup = time.time() + self.first_delay, True
         while not self._stop.is_set():
             if time.time() >= due:
                 try:
@@ -396,7 +398,9 @@ class Analyst:
                     store.commit()
                 finally:
                     store.close()
-                due = time.time() + (CHECK_EVERY_SECONDS if waiting else interval)
+                # The next run keeps its place in the stagger (`due` + interval), and never comes sooner than a minute
+                # from now, even after a run that took longer than the interval
+                due = time.time() + CHECK_EVERY_SECONDS if waiting else max(due + interval, time.time() + CHECK_EVERY_SECONDS)
                 startup = False
             self._stop.wait(CHECK_EVERY_SECONDS)
 
@@ -413,13 +417,20 @@ class Analyst:
             process.terminate()
 
 
-def start_scheduler(config: Config) -> Analyst | None:
-    """Start the analyst's schedule in the background, or log why it cannot run."""
+def stagger(position: int, count: int, config: Config) -> int:
+    """Seconds from startup to the first scheduled check of the instance at `position` of `count`: spread evenly over
+    one interval, so that the analysts do not all start at once, and their runs stay spread out after that."""
+    return round(position * config.analyse_minutes * 60 / max(count, 1))
+
+
+def start_scheduler(config: Config, first_delay: int = 0, analyst: Analyst | None = None) -> Analyst | None:
+    """Start the analyst's schedule in the background, or log why it cannot run. `analyst` is the one the page
+    already holds, if any, so that its runs and the scheduled ones are the same analyst's."""
     with about(config.obp_base_url):
-        return _start_scheduler(config)
+        return _start_scheduler(config, first_delay, analyst)
 
 
-def _start_scheduler(config: Config) -> Analyst | None:
+def _start_scheduler(config: Config, first_delay: int = 0, analyst: Analyst | None = None) -> Analyst | None:
     reason = unavailable_reason(config)
     store = Store(config.db_path)
     try:
@@ -430,7 +441,15 @@ def _start_scheduler(config: Config) -> Analyst | None:
     if reason:
         logger.warning("Analyst not scheduled: %s", reason)
         return None
-    analyst = Analyst(config)
+    analyst = analyst or Analyst(config)
+    analyst.first_delay = first_delay
+    store = Store(config.db_path)
+    try:
+        store.set_state("analysis_next", int(time.time()) + first_delay)  # the page shows when the first run is
+        store.commit()
+    finally:
+        store.close()
     analyst.start()
-    logger.info("Analyst scheduled: at startup, then every %s min", config.analyse_minutes)
+    first = "at startup" if not first_delay else f"first in {round(first_delay / 60)} min"
+    logger.info("Analyst scheduled: %s, then every %s min", first, config.analyse_minutes)
     return analyst
