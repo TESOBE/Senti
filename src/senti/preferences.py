@@ -47,6 +47,7 @@ def _responses(path: str) -> list[dict]:
         columns = {r[1] for r in db.execute("PRAGMA table_info(feedback)")}
         if "from_sentinel" not in columns:  # a database not yet opened by this version
             return []
+        has_kind = "kind" in {r[1] for r in db.execute("PRAGMA table_info(findings)")}  # feature requests' rows not learnt from
         row = db.execute("SELECT value FROM state WHERE key = ?", (LEARN_SINCE,)).fetchone()
         since = int(row["value"]) if row else 0
         verdicts = (*ACTED_ON, *DISMISSED)
@@ -56,7 +57,7 @@ def _responses(path: str) -> list[dict]:
                 JOIN (SELECT finding_id, MAX(id) AS id FROM feedback
                       WHERE from_sentinel = 0 AND verdict IN ({marks}) AND ts > ? GROUP BY finding_id) l
                   ON l.id = fb.id
-                JOIN findings f ON f.id = fb.finding_id""",
+                JOIN findings f ON f.id = fb.finding_id""" + (" WHERE f.kind = 'finding'" if has_kind else ""),
             (*verdicts, since),
         ).fetchall()
         return [dict(r) for r in rows]

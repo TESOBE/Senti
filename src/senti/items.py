@@ -54,6 +54,7 @@ def _delete(config: Config, kind: str, item_id: int) -> None:
     try:
         if kind == "noticed":
             store.db.execute("DELETE FROM noticed WHERE id = ?", (item_id,))
+            store.drop_item_finding("observation", item_id)
         elif kind == "goal":
             store.db.execute("DELETE FROM goals WHERE id = ?", (item_id,))
             store.db.execute("UPDATE wanted SET goal_id = NULL WHERE goal_id = ?", (item_id,))

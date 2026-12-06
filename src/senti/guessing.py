@@ -26,7 +26,8 @@ def unjudged(config: Config, limit: int = PER_CHECK) -> list[int]:
     store = Store(config.db_path)
     try:
         return [r[0] for r in store.db.execute(
-            "SELECT id FROM findings WHERE needs_id IS NULL AND status NOT IN ('fixed', 'acted', 'accepted', 'dismissed') "
+            "SELECT id FROM findings WHERE needs_id IS NULL AND kind = 'finding' "
+            "AND status NOT IN ('fixed', 'acted', 'accepted', 'dismissed') "
             "ORDER BY priority DESC, id LIMIT ?", (limit,))]
     finally:
         store.close()

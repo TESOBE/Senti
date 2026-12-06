@@ -5,6 +5,18 @@ import re
 import sqlite3
 import time
 
+from . import numbers
+
+# What a row of findings is: a finding Senti made, or a feature request or observation a person (or Claude) added,
+# which shares its number and place on the page (wanted, noticed). Everything that suggests, scores, learns or fixes
+# reads only 'finding'.
+KINDS = ("finding", "feature", "observation")
+ITEM_KIND = {"wanted": "feature", "noticed": "observation"}
+KIND_CATEGORY = {"feature": "feature request", "observation": "observation"}
+GOAL_STEP = "goal step"  # what a feature request made towards a goal (wanted.goal_id) is called, as its category
+TITLE_CHARS = 200
+SUMMARY_CHARS = 1000
+
 SCHEMA = """
 -- One row per poll of one source, so we know how long and how well we have been watching.
 CREATE TABLE IF NOT EXISTS polls (
@@ -127,7 +139,8 @@ CREATE TABLE IF NOT EXISTS findings (
     fix           TEXT,                    -- Fix this: the commit, or why not, and Claude's one line
     fix_at        INTEGER,
     fix_message   TEXT,                    -- the commit message Claude suggests, for a person to edit
-    fix_files     TEXT,                    -- JSON list of the files the staged fix changes
+    fix_files     TEXT,                    -- JSON list of the files the staged fix changes, and its by-hand script's
+    -- fix_by_hand (added later): a script for the person to run, for the files Senti may not change (fixer.BY_HAND)
     fix_patch     TEXT,                    -- the staged fix, to take it back out (Discard)
     bug_class     TEXT,                    -- the kind of bug, for counting what was fixed (classes.py)
     fix_tests     INTEGER,                 -- 0: Fix this without tests (the tests are left to CI); else they are run
@@ -358,6 +371,19 @@ def priority_of(impact: int, confidence: float, effort: int, trend: str, needs_i
                  * (FOCUS_WEIGHT if in_focus else 1), 3)
 
 
+# Where a finding came from, for the page's From filter and Fix all from: read from its key's prefix (sonar.py,
+# build.py, images.py) or its origin (held.CODE), else the analyst, who reads the instance's logs and metrics
+SOURCES = ("sonarcloud", "build", "image", "code", "analyst", "feature", "observation")
+
+
+def source_of(key: str, origin: str | None) -> str:
+    for prefix, source in (("sonar:", "sonarcloud"), ("build:", "build"), ("image:", "image"),
+                           ("feature:", "feature"), ("observation:", "observation")):
+        if key.startswith(prefix):
+            return source
+    return "code" if origin == "code" else "analyst"
+
+
 class Store:
     def __init__(self, path: str):
         self.db = sqlite3.connect(path)
@@ -388,7 +414,7 @@ class Store:
                  "needs_id": "INTEGER", "fix_tests": "INTEGER", "in_focus": "INTEGER",
                  "reply": "TEXT", "reply_to": "TEXT", "reply_status": "TEXT", "replied_at": "INTEGER",
                  "origin": "TEXT",
-                 "fix_base": "TEXT",
+                 "fix_base": "TEXT", "fix_by_hand": "TEXT",
                  "fix_front": "INTEGER"}  # after the first databases were made; fix_base: the commit a fix was made against
         for column, kind in added.items():
             if column not in have:
@@ -404,6 +430,11 @@ class Store:
 
         if "goal_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}:
             self.db.execute("ALTER TABLE wanted ADD COLUMN goal_id INTEGER")  # the goal it is a step towards, if any
+        if "asked_by" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}:
+            # Who asked: NULL for the person, 'claude' for a request Claude posted to the API from this machine
+            self.db.execute("ALTER TABLE wanted ADD COLUMN asked_by TEXT")
+        if "fix_by_hand" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
+            self.db.execute("ALTER TABLE wanted_parts ADD COLUMN fix_by_hand TEXT")  # fixer.BY_HAND
         if "summary" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
             self.db.execute("ALTER TABLE wanted_parts ADD COLUMN summary TEXT")  # parts planned before it have none
         if "fix_front" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
@@ -411,7 +442,73 @@ class Store:
             # Before it, fix_at 0 meant the front of the queue
             self.db.execute("UPDATE wanted_parts SET fix_front = 1, fix_at = 1 WHERE fix_status = 'queued' AND fix_at = 0")
             self.db.commit()
+        if "kind" not in {r[1] for r in self.db.execute("PRAGMA table_info(findings)")}:
+            self.db.execute("ALTER TABLE findings ADD COLUMN kind TEXT NOT NULL DEFAULT 'finding'")  # KINDS
+            self.db.commit()
+            self._make_items_findings(path)
+        # A feature request towards a goal is a goal step: named so wherever it is shown
+        self.db.execute(f"UPDATE findings SET category = ? WHERE kind = 'feature' AND category != ? AND id IN "
+                        f"(SELECT id FROM wanted WHERE goal_id IS NOT NULL)", (GOAL_STEP, GOAL_STEP))
+        self.db.execute(f"UPDATE findings SET category = ? WHERE kind = 'feature' AND category = ? AND id IN "
+                        f"(SELECT id FROM wanted WHERE goal_id IS NULL)", (KIND_CATEGORY["feature"], GOAL_STEP))
+        self.db.commit()
         self._reword_old_guards()
+
+    def _make_items_findings(self, path: str) -> None:
+        """Once: give each feature request and observation made before kinds a findings row (its number, kind and
+        place on the page), after a new number from the shared counter, because its old one may be a finding's too.
+        What points at the old number (parts, probes, what Senti noted it made) points at the new one. A copy of the
+        database from before is kept next to it."""
+        old = {"wanted": [r[0] for r in self.db.execute("SELECT id FROM wanted ORDER BY id")],
+               "noticed": [r[0] for r in self.db.execute("SELECT id FROM noticed ORDER BY id")]}
+        if not old["wanted"] and not old["noticed"]:
+            return
+        if path != ":memory:":
+            backup = sqlite3.connect(f"{path}.before-kinds.bak")
+            self.db.backup(backup)
+            backup.close()
+        self.db.execute("PRAGMA foreign_keys=OFF")  # the parts move with their request, one statement at a time
+        moved: dict[tuple[str, int], int] = {}
+        for table, ids in old.items():
+            for item_id in ids:
+                number = numbers.take(self._highest())
+                self.db.execute(f"UPDATE {table} SET id = ? WHERE id = ?", (number, item_id))
+                if table == "wanted":
+                    self.db.execute("UPDATE wanted_parts SET wanted_id = ? WHERE wanted_id = ?", (number, item_id))
+                    self.db.execute("UPDATE probes SET wanted_id = ? WHERE wanted_id = ?", (number, item_id))
+                row = self.db.execute(f"SELECT text, ts FROM {table} WHERE id = ?", (number,)).fetchone()
+                self.add_item_finding(ITEM_KIND[table], number, row["text"], row["ts"])
+                moved[(table, item_id)] = number
+        for r in self.db.execute("SELECT key, value FROM state").fetchall():  # what Senti noted it made
+            value = json.loads(r["value"])
+            if r["key"].startswith("resilience-suggested:") and isinstance(value, int) and ("wanted", value) in moved:
+                self.set_state(r["key"], moved[("wanted", value)])
+            elif isinstance(value, dict) and (value.get("kind"), value.get("id")) in moved:
+                self.set_state(r["key"], {**value, "id": moved[(value["kind"], value["id"])]})
+        self.db.commit()
+        self.db.execute("PRAGMA foreign_keys=ON")
+
+    def _highest(self) -> int:
+        """The highest number in this database: a new one from the shared counter goes above it (numbers.py)."""
+        return max(self.db.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table}").fetchone()[0]
+                   for table in ("findings", "wanted", "noticed"))
+
+    def add_item_finding(self, kind: str, number: int, text: str, ts: int | None = None, category: str | None = None) -> None:
+        """A feature request's or observation's row among the findings, with its number: where the page shows it
+        (To review first). It is never suggested, scored, learnt from or fixed with Fix this: those read only kind
+        'finding'."""
+        ts = ts or now()
+        first = (text.strip().splitlines() or [""])[0][:TITLE_CHARS]
+        self.db.execute(
+            """INSERT INTO findings (id, key, created_at, updated_at, title, summary, category, signature_ids, evidence,
+               hypothesis, files, suggested_fix, impact, confidence, effort, trend, priority, status, kind)
+               VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '', '', '[]', '', 0, 0, 0, 'new', 0, 'suggested', ?)""",
+            (number, f"{kind}:{number}", ts, ts, first, text.strip()[:SUMMARY_CHARS], category or KIND_CATEGORY[kind], kind))
+
+    def drop_item_finding(self, kind: str, number: int) -> None:
+        """Take a feature request's or observation's row out of the findings, with what hangs on it."""
+        self.db.execute("DELETE FROM feedback WHERE finding_id = ?", (number,))
+        self.db.execute("DELETE FROM findings WHERE id = ? AND kind = ?", (number, kind))
 
     def _reword_old_guards(self) -> None:
         """Rewrite goals and feature requests that hold a guard request in its old, dense wording (resilience.py)."""
@@ -547,13 +644,15 @@ class Store:
                 (ts, *fields, origin, existing["id"]),
             )
             return existing["id"]
-        cur = self.db.execute(
-            """INSERT INTO findings (key, created_at, updated_at, title, summary, category, signature_ids, evidence,
+        # Its number, from the counter all instances share (numbers.py)
+        number = numbers.take(self._highest())
+        self.db.execute(
+            """INSERT INTO findings (id, key, created_at, updated_at, title, summary, category, signature_ids, evidence,
                hypothesis, files, suggested_fix, impact, confidence, effort, trend, needs_id, in_focus, priority, origin)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (f["key"], ts, ts, *fields, origin),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (number, f["key"], ts, ts, *fields, origin),
         )
-        return cur.lastrowid
+        return number
 
     def set_needs_id(self, finding_id: int, needs_id: bool) -> None:
         """Record whether using the problem needs a guessed id, and work its priority out again."""
@@ -569,13 +668,15 @@ class Store:
                             (priority_of(f["impact"], f["confidence"], f["effort"], f["trend"], bool(f["needs_id"])),
                              f["id"]))
 
-    def findings(self, statuses: tuple[str, ...] | None = None) -> list[sqlite3.Row]:
+    def findings(self, statuses: tuple[str, ...] | None = None, every_kind: bool = False) -> list[sqlite3.Row]:
+        """Senti's findings (with `every_kind`, the feature requests' and observations' rows too)."""
+        kind = "" if every_kind else "kind = 'finding'"
         if statuses:
             marks = ",".join("?" * len(statuses))
             return self.db.execute(
-                f"SELECT * FROM findings WHERE status IN ({marks}) ORDER BY priority DESC", statuses
-            ).fetchall()
-        return self.db.execute("SELECT * FROM findings ORDER BY priority DESC").fetchall()
+                f"SELECT * FROM findings WHERE status IN ({marks}) {'AND ' + kind if kind else ''} ORDER BY priority DESC",
+                statuses).fetchall()
+        return self.db.execute(f"SELECT * FROM findings {'WHERE ' + kind if kind else ''} ORDER BY priority DESC").fetchall()
 
     def add_feedback(self, finding_id: int, verdict: str, comment: str | None, snooze_days: int,
                      from_sentinel: bool = False) -> None:
@@ -605,9 +706,11 @@ class Store:
         """Record an observation from a person. The analyst looks into it on its next run."""
         if not text.strip():
             raise ValueError("Say what you noticed")
-        cur = self.db.execute("INSERT INTO noticed (ts, text, attachment_name, attachment) VALUES (?, ?, ?, ?)",
-                              (now(), text.strip(), attachment_name or None, attachment or None))
-        return cur.lastrowid
+        number = numbers.take(self._highest())  # one set of numbers with findings and feature requests
+        self.db.execute("INSERT INTO noticed (id, ts, text, attachment_name, attachment) VALUES (?, ?, ?, ?, ?)",
+                        (number, now(), text.strip(), attachment_name or None, attachment or None))
+        self.add_item_finding("observation", number, text)
+        return number
 
     def noticed(self, unanswered_only: bool = False, limit: int = 50) -> list[sqlite3.Row]:
         """Observations from people, newest first, without their attachments (see noticed_one)."""
@@ -630,7 +733,7 @@ class Store:
             raise ValueError("Say what you found")
         finding_id = None
         if finding:
-            row = self.db.execute("SELECT id FROM findings WHERE id = ? OR key = ?",
+            row = self.db.execute("SELECT id FROM findings WHERE kind = 'finding' AND (id = ? OR key = ?)",
                                   (int(finding) if finding.isdigit() else -1, finding)).fetchone()
             if not row:
                 raise ValueError(f"No finding {finding}")

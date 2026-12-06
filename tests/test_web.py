@@ -348,6 +348,11 @@ def test_fix_the_rated_findings_from_the_page(server, config, monkeypatch):
     assert status == 200 and json.loads(data) == {"queued": 1}
     item = json.loads(request(server, "GET", "/api/findings")[1])[0]
     assert (item["fix_status"], item["to_fix"]) == ("queued", False)
+    assert item["source"] == "analyst"  # the page's From filter
+    status, data = request(server, "POST", "/api/fix-queue/fix-all-rated", {"source": "elsewhere"}, json_headers)
+    assert status == 400
+    status, data = request(server, "POST", "/api/fix-queue/fix-all-rated", {"source": "sonarcloud"}, json_headers)
+    assert status == 200 and json.loads(data) == {"queued": 0}  # Fix all from: none from SonarCloud here
 
 
 def serving(configs):

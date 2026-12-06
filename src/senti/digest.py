@@ -120,7 +120,7 @@ WAITING = f"(fix_status IS NULL OR fix_status NOT IN ({', '.join(repr(s) for s i
 
 def in_review(store: Store) -> int:
     """How many findings To review holds: suggested, with no fix under way."""
-    return store.db.execute(f"SELECT COUNT(*) FROM findings WHERE status = 'suggested' AND {WAITING}").fetchone()[0]
+    return store.db.execute(f"SELECT COUNT(*) FROM findings WHERE status = 'suggested' AND kind = 'finding' AND {WAITING}").fetchone()[0]
 
 
 def top_up(store: Store, config: Config, learned: dict | None = None) -> list[int]:

@@ -12,6 +12,7 @@ from senti.config import Config
 def senti_home(tmp_path, monkeypatch):
     """Each test has its own Senti folder, as `senti` sets SENTI_HOME for itself and what it starts."""
     monkeypatch.setenv("SENTI_HOME", str(tmp_path))
+    monkeypatch.setenv("SENTINEL_FIRST_NUMBER", "1")  # findings and feature requests numbered from 1 (numbers.py)
     return tmp_path
 
 

@@ -15,6 +15,7 @@ import threading
 from .analyst import GIT_READ_COMMANDS, run_claude
 from .config import Config
 from .history import FILE_REF, read_at
+from . import work
 from .store import Store, now
 
 logger = logging.getLogger(__name__)
@@ -23,8 +24,7 @@ BUDGET_USD = 3
 STILL_OPEN = ("open", "suggested", "accepted", "later")  # statuses Look again may change to fixed
 TIMEOUT_MINUTES = 10
 SEEN_HOURS = 24
-_running: dict[tuple[str, int], dict] = {}  # (instance, finding id) being looked at again → its progress
-_lock = threading.Lock()
+LOOK_WORK = "look-again"  # in work.py, by instance and finding, while it is looked at again: its progress
 
 
 def _has_commit(source: str, sha: str) -> bool:
@@ -96,17 +96,15 @@ def command(config: Config, text: str) -> list[str]:
 
 def _start(config: Config, finding_id: int) -> str | None:
     """Mark a finding as being looked at again and return the prompt, or None if that is already going."""
-    key, starting = (config.name, finding_id), False
+    starting = False
     store = Store(config.db_path)
     try:
         row = store.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             raise ValueError(f"No finding {finding_id}")
         finding = dict(row)
-        with _lock:
-            starting = key not in _running
-            if starting:
-                _running[key] = {"started": now(), "steps": 0, "step": "Reading the finding and the commits since"}
+        starting = work.begin(LOOK_WORK, config.name, finding_id, started=now(), steps=0,
+                              step="Reading the finding and the commits since")
         if not starting:
             return None
         source = config.obp_api_source
@@ -119,8 +117,7 @@ def _start(config: Config, finding_id: int) -> str | None:
         return text
     except BaseException:
         if starting:
-            with _lock:
-                _running.pop(key, None)
+            work.end(LOOK_WORK, config.name, finding_id)
         raise
     finally:
         store.close()
@@ -140,10 +137,8 @@ def _look(config: Config, finding_id: int, text: str) -> str | None:
         def on_step(kind: str, step: str) -> None:
             if kind == "tool":
                 logger.info("Looking again at finding %s (%s): %s", finding_id, config.name, step)
-                with _lock:
-                    shown = _running[(config.name, finding_id)]
-                    shown["steps"] += 1
-                    shown["step"] = step.replace(f"git -C {config.obp_api_source} ", "git ")[:200]
+                work.update(LOOK_WORK, config.name, finding_id, add={"steps": 1},
+                            step=step.replace(f"git -C {config.obp_api_source} ", "git ")[:200])
 
         error, cost, result, _ = run_claude(command(config, text), {}, TIMEOUT_MINUTES, on_step, threading.Event())
         answer = (result or "").strip().splitlines()[0][:600] if not error and result else None
@@ -160,42 +155,38 @@ def _look(config: Config, finding_id: int, text: str) -> str | None:
         logger.info("Looked again at finding %s (%s) for $%.2f", finding_id, config.name, cost or 0)
         return answer
     finally:
-        with _lock:
-            _running.pop((config.name, finding_id), None)
+        work.end(LOOK_WORK, config.name, finding_id)
 
 
 def is_running(instance: str, finding_id: int) -> bool:
-    with _lock:
-        return (instance, finding_id) in _running
+    return work.get(LOOK_WORK, instance, finding_id) is not None
 
 
 def progress(instance: str, finding_id: int) -> dict | None:
     """When it started, how many commands Claude has run, and the latest one; None if not looking."""
-    with _lock:
-        shown = _running.get((instance, finding_id))
-        return dict(shown) if shown else None
+    return work.get(LOOK_WORK, instance, finding_id)
 
 
 # --- Look again at all security findings to review ---------------------------------------------------------------
 
-_sweeps: dict[str, dict] = {}  # instance → progress of its sweep
+SWEEP_WORK = "security-sweep"  # in work.py, by instance: the progress of its sweep, kept once it has finished
 
 
 def sweep(config: Config) -> dict:
     """Look again, one at a time in the background, at each security finding to review (suggested). One that Claude
     finds fixed is marked fixed (Done on the page), with Claude's answer as the comment. Returns the progress."""
-    with _lock:
-        if (going := _sweeps.get(config.name)) and going["running"]:
-            return dict(going)
+    if (going := sweep_progress(config.name)) and going["running"]:
+        return going
     store = Store(config.db_path)
     try:
         ids = [r[0] for r in store.db.execute(
-            "SELECT id FROM findings WHERE category = 'security' AND status = 'suggested' ORDER BY priority DESC")]
+            "SELECT id FROM findings WHERE category = 'security' AND status = 'suggested' AND kind = 'finding' "
+            "ORDER BY priority DESC")]
     finally:
         store.close()
     shown = {"running": True, "started": now(), "total": len(ids), "done": 0, "fixed": 0}
-    with _lock:
-        _sweeps[config.name] = shown
+    if not work.begin(SWEEP_WORK, config.name, **shown):  # started by another request meanwhile
+        return sweep_progress(config.name) or shown
     threading.Thread(target=_sweep, args=(config, ids), daemon=True, name=f"sweep-{config.name}").start()
     return dict(shown)
 
@@ -233,21 +224,17 @@ def look_and_mark(config: Config, finding_id: int) -> bool:
 
 
 def _sweep(config: Config, ids: list[int]) -> None:
-    shown = _sweeps[config.name]
     try:
         for finding_id in ids:
-            if look_and_mark(config, finding_id):
-                with _lock:
-                    shown["fixed"] += 1
-            with _lock:
-                shown["done"] += 1
+            fixed = look_and_mark(config, finding_id)
+            work.update(SWEEP_WORK, config.name, add={"done": 1, "fixed": int(fixed)})
     finally:
-        with _lock:
-            shown["running"] = False
-            shown["finished"] = now()
+        shown = work.get(SWEEP_WORK, config.name) or {}
+        work.end(SWEEP_WORK, config.name, **{**shown, "running": False, "finished": now()})
 
 
 def sweep_progress(instance: str) -> dict | None:
-    with _lock:
-        shown = _sweeps.get(instance)
-        return dict(shown) if shown else None
+    """The progress of the instance's latest sweep, running or finished; None if there has been none. One that was
+    running when its Senti process stopped shows as not running."""
+    found = work.last(SWEEP_WORK, instance)
+    return {**found["progress"], "running": found["running"]} if found else None

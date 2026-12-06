@@ -7,6 +7,7 @@ to OBP-API. A running commit missing from the checkout is looked up on GitHub (O
 open in the same browser cannot use it (DNS rebinding, cross-site POSTs).
 """
 
+import ipaddress
 import json
 from datetime import datetime
 import logging
@@ -33,7 +34,7 @@ from .health import health
 from .packs.obp import help as obp_help
 from .scanner import Scanner
 from .source import Reviews, progress
-from .store import COMMENT, GRADES, VERDICTS, Store, now
+from .store import SOURCES, source_of, COMMENT, GRADES, VERDICTS, Store, now
 from .summary import api_usage, coverage, signature_rows
 
 logger = logging.getLogger(__name__)
@@ -160,7 +161,7 @@ def instance_status(store: Store, config: Config, environments: dict[str, int] |
     review."""
     h = health(store, config)
     to_review = store.db.execute(
-        "SELECT COUNT(*) FROM findings WHERE status = 'suggested' "  # the page's To review tab
+        "SELECT COUNT(*) FROM findings WHERE status = 'suggested' AND kind = 'finding' "  # the page's To review tab
         "AND COALESCE(fix_status, '') NOT IN ('queued', 'running', 'ready', 'staging', 'staged')").fetchone()[0]
     return {"name": config.name, "parent": config.parent, "obp_base_url": config.obp_base_url + config.monitoring_path,
             "service": config.service, "kind": config.kind, "environment": config.environment,
@@ -275,7 +276,7 @@ def analysis(store: Store, config: Config) -> dict:
     def run_info(r) -> dict:
         run = dict(r)
         run["findings_updated"] = store.db.execute(
-            "SELECT COUNT(*) FROM findings WHERE updated_at >= ? AND updated_at <= ?",
+            "SELECT COUNT(*) FROM findings WHERE updated_at >= ? AND updated_at <= ? AND kind = 'finding'",
             (run["started_at"], run["ended_at"] or now()),
         ).fetchone()[0]
         run["steps_total"] = store.db.execute(
@@ -383,11 +384,12 @@ def findings(store: Store, config: Config) -> list[dict]:
     claimed = signal_channels.claims()  # what other Sentis are working on: a warning on the finding, nothing more
     asked = signal_channels.asks()  # messages with other Sentis about a finding (Ask Linked Sentis), shown on it
     result = []
-    for f in store.findings():
+    for f in store.findings(every_kind=True):  # with the feature requests' and observations' rows (step 2 shows them)
         item = dict(f)
         item["files"] = json.loads(item["files"])
         item["signature_ids"] = json.loads(item["signature_ids"])
         item["history"] = json.loads(item["history"]) if item.get("history") else None
+        item["source"] = source_of(f["key"], f["origin"])  # where it came from: the page's From filter
         if item.get("trace_status") == "running" and not history.is_running(config.name, f["id"]):
             item["trace_status"] = "failed"  # Senti stopped while judging
         if item.get("recheck_status") == "running" and not recheck.is_running(config.name, f["id"]):
@@ -407,6 +409,8 @@ def findings(store: Store, config: Config) -> list[dict]:
                 and (sha := COMMIT_HASH.match(item.get("fix") or "")):
             item["fix_now"] = fixer.where_committed(config.obp_api_source, sha.group(0), running)  # pushed, running
         item.pop("fix_patch", None)  # kept for Discard, not shown
+        if item.get("fix_by_hand"):  # the script for the person to run, and where Senti saved it
+            item["by_hand_path"] = fixer.by_hand_path(config, "finding", f["id"])
         item["first_suggested"] = first_suggested.get(f["id"])
         item["noticed"] = noticed.get(f["id"], [])
         item["comments"] = fixer.comments_of(store, f["id"])  # what people wrote; Fix this follows them
@@ -420,6 +424,33 @@ def findings(store: Store, config: Config) -> list[dict]:
         item["peer_claim"] = signal_channels.claim_on(item, config.service, claimed) if claimed else None
         item["peer_asks"] = signal_channels.asks_on(item, config.service, asked) if asked else []
         result.append(item)
+    return placed_items(store, config, result)
+
+
+# Where a feature request is on the board, by its state (wanted.state_of): To review until it is started, then with its
+# current part through Queued, Being fixed and To commit, and Done when every part is
+FEATURE_PLACE = {"planning": ("suggested", None), "planned": ("suggested", None), "failed": ("suggested", None),
+                 "stopped": ("suggested", None), "waiting": ("suggested", "staged"), "done": ("fixed", None)}
+
+
+def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]:
+    """The feature requests' and observations' rows among `result`, with what the page shows of them (the request, its
+    plan and parts; the observation and the analyst's answer) and their place on the board."""
+    if not any(item["kind"] != "finding" for item in result):
+        return result
+    requests = {r["id"]: r for r in wanted.requests(config)} if any(i["kind"] == "feature" for i in result) else {}
+    observed = {n["id"]: dict(n) for n in store.noticed(limit=100_000)}
+    for item in result:
+        if item["kind"] == "feature" and (request := requests.get(item["id"])):
+            item["request"] = request
+            place = FEATURE_PLACE.get(request["state"])
+            if request["state"] == "building":  # its current part, queued or being built
+                part = next((p for p in request["parts"] if p["fix_status"] in ("queued", "running")), None)
+                place = ("suggested", part["fix_status"] if part else None)
+            item["status"], item["fix_status"] = place or (item["status"], None)
+        elif item["kind"] == "observation" and (seen := observed.get(item["id"])):
+            item["observation"] = seen
+            item["status"] = "acted" if seen["answered_at"] else "suggested"  # Done once the analyst looked into it
     return result
 
 
@@ -736,17 +767,19 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     try:
                         length = int(self.headers.get("Content-Length") or 0)
                         body = json.loads(self.rfile.read(min(length, MAX_BODY_BYTES)) or b"{}")
-                        rating, tests = body.get("rating"), body.get("tests", True)
+                        rating, tests, source = body.get("rating"), body.get("tests", True), body.get("source")
                     except (json.JSONDecodeError, AttributeError):
-                        rating, tests = None, True
-                    if rating not in fixer.RATED:
+                        rating, tests, source = None, True, None
+                    if source is not None and source not in SOURCES:
+                        return self._json(HTTPStatus.BAD_REQUEST, {"error": f"Unknown source: say one of {', '.join(SOURCES)}."})
+                    if rating not in fixer.RATED and not (rating is None and source):  # no rating: Fix all from
                         return self._json(HTTPStatus.BAD_REQUEST,
-                                          {"error": "Say which rating to fix: relevant, important or urgent."})
+                                          {"error": "Say which rating to fix (relevant, important or urgent), or which source."})
                     if not isinstance(tests, bool):
                         return self._json(HTTPStatus.BAD_REQUEST, {"error": "tests must be true or false."})
                     if reason := fixer.unavailable_reason(config) or unavailable_reason(config, scheduled=False):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
-                    return self._json(HTTPStatus.OK, fixer.queue_rated(config, rating, tests))
+                    return self._json(HTTPStatus.OK, fixer.queue_rated(config, rating, tests, source))
                 return
             if pause := QUEUE_PAUSE_PATH.match(path):
                 if config := self._instance():
@@ -1049,6 +1082,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if body is None:
                 return
             text, name, attachment, tests = body.get("text"), body.get("attachment_name"), body.get("attachment"), body.get("tests", True)
+            asked_by = body.get("asked_by")
+            if asked_by is not None:
+                if asked_by not in wanted.ASKERS:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": f"asked_by must be one of: {', '.join(wanted.ASKERS)}."})
+                # Claude may ask only from this machine, whatever address the page listens on
+                if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Claude may post feature requests only from this machine."})
             if not isinstance(text, str) or not text.strip():
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": "Say what the feature should do"})
             if not isinstance(name, (str, type(None))) or not isinstance(attachment, (str, type(None))):
@@ -1058,7 +1098,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                                   {"error": f"The file is too large: send at most {ATTACHMENT_MAX_CHARS:,} characters"})
             if not isinstance(tests, bool):
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": "tests must be true or false."})
-            wanted_id = wanted.add(config, text, (name or "").strip()[:200] or None, attachment, tests)
+            wanted_id = wanted.add(config, text, (name or "").strip()[:200] or None, attachment, tests, asked_by=asked_by)
             self._json(HTTPStatus.OK, {"id": wanted_id, **wanted.start_planning(config, wanted_id)})
 
         def _wanted_action(self, wanted_id: int, action: str):

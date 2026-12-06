@@ -59,7 +59,7 @@ def test_each_part_is_built_staged_and_committed_before_the_next(cfg, trees, mon
     assert kind == "part" and wanted.build(cfg, part_id) == "staged"
     assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"
     assert request(cfg, wanted_id)["state"] == "waiting"
-    assert fixer.waiting(cfg).startswith(f"part 1 of feature request {wanted_id} is staged")
+    assert fixer.waiting(cfg).startswith(f"part 1 of feature request #{wanted_id} is staged")
     assert fixer._next_item(cfg) is None  # part 2 waits until part 1 is committed
     assert wanted.commit(cfg, part_id)["fix_status"] == "committed"
     assert fixer.git(str(source), "log", "-1", "--format=%s") == "Export the findings as CSV"
@@ -212,6 +212,52 @@ def test_the_page_adds_plans_and_starts_a_request(cfg, trees, monkeypatch):
         assert status == 200 and json.loads(data) == {"queued": 1}
         status, data = http(port, "POST", f"/api/wanted/{wanted_id}/remove", {}, json_headers)
         assert status == 409 and "queued" in json.loads(data)["error"]
+        # Claude may post one through the API from this machine; it is planned, and built only after Start
+        status, data = http(port, "POST", "/api/wanted", {"text": "Fix the flaky test", "asked_by": "someone"}, json_headers)
+        assert status == 400
+        status, data = http(port, "POST", "/api/wanted", {"text": "Fix the flaky test", "asked_by": "claude"}, json_headers)
+        assert status == 200
+        claude_id = json.loads(data)["id"]
+        for _ in range(50):
+            if request(cfg, claude_id)["state"] == "planned":
+                break
+            threading.Event().wait(0.05)
+        shown = next(r for r in json.loads(http(port, "GET", "/api/wanted", headers={"Host": f"127.0.0.1:{port}"})[1])["requests"]
+                     if r["id"] == claude_id)
+        assert shown["asked_by"] == "claude" and all(p["fix_status"] is None for p in shown["parts"])
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_a_part_that_needs_a_file_senti_may_not_change_comes_with_a_script_for_the_person(cfg, trees, monkeypatch):
+    source, worktree = trees
+    wanted_id = planned(cfg, monkeypatch)
+
+    def run(cmd, *args, **kwargs):  # Claude changes nothing it may change, and writes the script for the rest
+        assert "by-hand.sh" in cmd[2] and f"Write(/{worktree.resolve()}/{fixer.BY_HAND})" in cmd
+        (worktree / fixer.BY_HAND).write_text("# Add SonarCloud's settings\nprintf 'sonar.sources=.\\n' > .sonarcloud.properties\n"
+                                              "# Remove the file SonarCloud does not read\ngit rm -q sonar-project.properties\n")
+        return None, 0.5, ("Built: SonarCloud reads its settings.\nBy hand: .sonarcloud.properties sonar-project.properties\n"
+                           "Tests: passed: nothing to test.\nCommit: Give SonarCloud the settings file it reads"), None
+    monkeypatch.setattr(wanted, "run_claude", run)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    (source / "sonar-project.properties").write_text("old\n")
+    git(source, "add", "sonar-project.properties")
+    git(source, "commit", "-qm", "SonarCloud settings")
+    wanted.go(cfg, wanted_id)
+    _, part_id = fixer._next_item(cfg)
+    assert wanted.build(cfg, part_id) == "staged"
+    assert not (worktree / fixer.BY_HAND).exists()  # taken out of the worktree
+    part = request(cfg, wanted_id)["parts"][0]
+    assert part["fix_files"] == [".sonarcloud.properties", "sonar-project.properties"]
+    script = part["fix_by_hand"]
+    assert script.startswith("#!/usr/bin/env bash\n# Written by Claude for Senti: part 1 of feature request")
+    assert f"cd '{source}'" in script and "for path in '.sonarcloud.properties' 'sonar-project.properties'; do" in script
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""  # Senti ran nothing
+    import subprocess
+    subprocess.run(["bash", part["by_hand_path"]], check=True)  # the person runs it
+    assert wanted.commit(cfg, part_id)["fix_status"] == "committed"
+    assert fixer.git(str(source), "show", "--name-only", "--format=", "HEAD").splitlines() == [
+        ".sonarcloud.properties", "sonar-project.properties"]

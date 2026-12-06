@@ -112,15 +112,25 @@ def _steps(requests: list[dict], goal_id: int) -> list[dict]:
     return sorted((r for r in requests if r.get("goal_id") == goal_id), key=lambda r: r["id"])
 
 
-def step_text(goal: dict, steps: list[dict]) -> str:
-    done = [s for s in steps if s["state"] == "done"]
-    return (f"A step towards this goal for the service: {goal['text']}\n\n"
-            + (f"Where it stands now: {goal['progress']}.\n\n" if goal.get("progress") else "")
-            + (("Steps done so far:\n" + "\n".join(f"- {s['text'].splitlines()[0][:300]}" for s in done) + "\n\n")
-               if done else "")
+def step_text(goal: dict) -> str:
+    """What the person reads on a step Senti suggested: one line. How to plan it goes to the planner (step_brief)."""
+    return f"Next step towards the goal: {goal['text']}"
+
+
+def step_brief(config: Config, goal_id: int, wanted_id: int) -> str:
+    """For the planner of a step towards a goal: where the goal stands, the steps done, and to plan only the next one,
+    with no questions and no summary (Senti suggested the step; nobody waits to answer)."""
+    store = Store(config.db_path)
+    try:
+        goal = _goal(store, goal_id)
+    finally:
+        store.close()
+    done = [s for s in _steps(wanted.requests(config), goal_id) if s["state"] == "done" and s["id"] != wanted_id]
+    progress = (goal.get("progress") or "").strip().rstrip(".")
+    return ((f"Where it stands now: {progress}.\n" if progress else "")
+            + ("Steps done so far:\n" + "".join(f"- {s['text'].splitlines()[0][:300]}\n" for s in done) if done else "")
             + "Plan only the next step: the change that moves furthest towards the goal while fitting in one to three "
-              "commits, each leaving the service working. Do not try to reach the whole goal in this request: Senti "
-              "suggests the next step once this one is done.")
+              "commits, each leaving the service working. Senti suggests the step after once this one is done.")
 
 
 def suggest_step(config: Config, goal_id: int) -> int:
@@ -135,7 +145,7 @@ def suggest_step(config: Config, goal_id: int) -> int:
         steps = _steps(requests, goal_id)
         if pending := next((s for s in steps if s["state"] != "done"), None):
             raise ValueError(f"Feature request {pending['id']}, a step towards it, is not done yet")
-        wanted_id = wanted.add(config, step_text(goal, steps), goal_id=goal_id)
+        wanted_id = wanted.add(config, step_text(goal), goal_id=goal_id)
         store.db.execute("UPDATE goals SET step_at = ? WHERE id = ?", (now(), goal_id))
         store.commit()
     finally:

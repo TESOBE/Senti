@@ -80,6 +80,11 @@ footer.from a { color: inherit; }
     analyst reads it and will not raise that kind of finding again.</li>
   <li>The <strong>Your ratings</strong> tabs list the findings you gave each rating that are not done yet. On the Urgent,
     Important and Relevant tabs, <strong>Fix all</strong> queues Fix this, with tests, for each of them. <strong>Fix all without tests</strong> does the same without running tests; CI runs them once you push.</li>
+  <li><strong>From</strong>, above the tabs, shows only the findings from one source, on every tab: SonarCloud, the
+    build, the container image, the source scanner's code review or the analyst. Each button counts the findings
+    from there that are not done. With one picked, <strong>Fix all from</strong> queues Fix this for each finding
+    from there that Fix this has not been tried on, rated or not, and Fix all on a ratings tab queues only those from
+    there. <strong>Show its findings</strong> in the SonarCloud settings box picks SonarCloud.</li>
 </ul>
 <h3>History</h3>
 <ul>
@@ -103,6 +108,10 @@ footer.from a { color: inherit; }
     ready as soon as you are. If your code has moved on since one was prepared, Senti checks it still applies and
     compiles, and fixes it again if not. While a prepared fix is on its way into your working tree, it shows as
     <strong>Moving to To commit</strong>.</li>
+  <li>Fix this and feature requests may change only the service's code. When a change also needs a file outside it
+    (at the root of the repository, in <code>.github/</code> or in <code>scripts/</code>), Claude writes that part as
+    a script. Senti never runs it: To commit shows it, with the command to run it. Read it, run it, then Commit. The
+    script stages what it changes, so it goes in the same commit.</li>
   <li><strong>Fix this without tests</strong> is the same, but faster. Claude adds the test scenarios and compiles,
     but runs no tests; they run in the cloud (CI) once you push. The fix is marked "tests not run" until then.</li>
   <li><strong>Should be fixed now</strong> says you think it is fixed. The finding moves to Done, and the analyst
@@ -146,7 +155,8 @@ footer.from a { color: inherit; }
 </ul>
 <p>A probe that gets through, or a kind of bug fixed three times, becomes a feature request for a guard, which Senti builds only when you press Start. Each issue the page notes has an Address this button, which makes it a goal, a feature request or an observation, with text you can edit first.</p>
 <h3>Goals</h3>
-<p>The <a href="/goals">Goals</a> page keeps medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals, and findings that stand in the way of one come sooner. At most once a day, Senti suggests the next step towards a goal as a feature request, which it builds only when you press Start; you can also ask for a step on the page. A goal made from a Resilience issue is marked met when the issue is gone. You can close a goal, and open it again.</p>
+<p>The <a href="/goals">Goals</a> page keeps medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals, and findings that stand in the way of one come sooner. At most once a day, Senti suggests the next step towards a goal as a goal step: a feature request made for the goal, shown with the findings as Goal step, which Senti builds only when you press Start. You can also ask for a step on the page. A goal made from a Resilience issue is marked met when the issue is gone. You can close a goal, and open it again.</p>
+<p>Feature requests and observations are shown with the findings, with the same kind of number. One you add goes to To review on the main page, which opens it. A feature request stays there until you press Start, then moves through Queued, Being fixed and To commit with its current part, and to Done when every part is committed; its detail has Start, Plan again, and Stage, Commit and Discard for a staged part. An observation stays in To review until the analyst has looked into it, then goes to Done with the answer. Neither is suggested in a digest, scored, learnt from or fixed with Fix this. The From row picks out either kind.</p>
 <p>Observations, feature requests and goals can each be deleted, or moved to one of the other two with the same text, from their pages. What was made of the old one, such as the analyst's answer or Claude's plan, is not kept; commits stay in git.</p>
 <p>Everything Senti numbers has its own link. A finding is <code>/#&lt;instance&gt;/&lt;number&gt;</code>, such as <code>/#local/57</code>, and the address bar follows the finding shown, so you can copy it. Feature requests, goals and observations are their page with <code>#&lt;number&gt;</code>, such as <code>/features?instance=local#12</code>, which marks that one and scrolls to it. Wherever Senti mentions #57, feature request 12, goal 3 or observation 5, it links there. To open a finding by its number, whichever tab it is in, type it into Go to finding above the tabs.</p>
 </section>

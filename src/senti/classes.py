@@ -61,7 +61,7 @@ def unclassified(config: Config, limit: int = PER_CHECK) -> list[int]:
     store = Store(config.db_path)
     try:
         return [r[0] for r in store.db.execute(
-            f"SELECT id FROM findings WHERE bug_class IS NULL AND status IN ({','.join('?' * len(DONE))}) "
+            f"SELECT id FROM findings WHERE bug_class IS NULL AND kind = 'finding' AND status IN ({','.join('?' * len(DONE))}) "
             "ORDER BY id DESC LIMIT ?", (*DONE, limit))]
     finally:
         store.close()

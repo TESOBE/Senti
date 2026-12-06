@@ -120,7 +120,7 @@ def cmd_status(args, config: Config, store: Store) -> None:
     counts = store.db.execute(
         "SELECT (SELECT COUNT(*) FROM signatures) AS signatures, "
         "(SELECT COUNT(*) FROM signatures WHERE status = 'dismissed') AS dismissed, "
-        "(SELECT COUNT(*) FROM findings) AS findings, "
+        "(SELECT COUNT(*) FROM findings WHERE kind = 'finding') AS findings, "
         "(SELECT MAX(ts) FROM polls WHERE ok = 1) AS last_poll"
     ).fetchone()
     print(f"Last 24h: watched {c['watched_hours']}h, {c['polls']} polls, {c['failed_polls']} failed, "

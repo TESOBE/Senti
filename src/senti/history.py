@@ -15,7 +15,8 @@ import threading
 from .analyst import GIT_READ_COMMANDS, run_claude, unavailable_reason
 from .config import Config
 from .kinds import kind_of
-from .store import Store, introduced_parts
+from . import work
+from .store import Store, introduced_parts, now
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +28,7 @@ BUDGET_USD = 2
 TIMEOUT_MINUTES = 10
 AUTO_EVERY_SECONDS = 600  # Trace history runs by itself this often, for a few findings never traced
 AUTO_PER_CHECK = 3  # one at a time, up to BUDGET_USD each: a backlog of findings is traced over some hours
-_running: set[tuple[str, int]] = set()  # (instance, finding id) whose judgement is being made
-_lock = threading.Lock()
+TRACE_WORK = "trace-history"  # in work.py, by instance and finding, while its judgement is being made
 
 
 def line_history(source: str, ref: str, commit: str = "HEAD") -> dict:
@@ -117,11 +117,7 @@ def trace(config: Config, finding_id: int, background: bool = True) -> dict:
             raise ValueError(f"No finding {finding_id}")
         finding = dict(row)
         history = history_of(config, json.loads(finding["files"]), finding["evidence"])
-        key = (config.name, finding_id)
-        with _lock:
-            judging = key not in _running and any(h["commits"] for h in history)
-            if judging:
-                _running.add(key)
+        judging = any(h["commits"] for h in history) and work.begin(TRACE_WORK, config.name, finding_id, started=now())
         store.db.execute("UPDATE findings SET history = ?, trace_status = ? WHERE id = ?",
                          (json.dumps(history), "running" if judging else finding.get("trace_status"), finding_id))
         store.commit()
@@ -156,13 +152,11 @@ def _judge(config: Config, finding_id: int, finding: dict, history: list[dict]) 
             store.close()
         logger.info("Traced the history of finding %s (%s) for $%.2f", finding_id, config.name, cost or 0)
     finally:
-        with _lock:
-            _running.discard((config.name, finding_id))
+        work.end(TRACE_WORK, config.name, finding_id)
 
 
 def is_running(instance: str, finding_id: int) -> bool:
-    with _lock:
-        return (instance, finding_id) in _running
+    return work.get(TRACE_WORK, instance, finding_id) is not None
 
 
 def untraced(config: Config, limit: int = AUTO_PER_CHECK) -> list[int]:
@@ -170,7 +164,8 @@ def untraced(config: Config, limit: int = AUTO_PER_CHECK) -> list[int]:
     store = Store(config.db_path)
     try:
         return [r[0] for r in store.db.execute(
-            "SELECT id FROM findings WHERE trace_status IS NULL AND introduced IS NULL ORDER BY priority DESC, id LIMIT ?",
+            "SELECT id FROM findings WHERE trace_status IS NULL AND introduced IS NULL AND kind = 'finding' "
+            "ORDER BY priority DESC, id LIMIT ?",
             (limit,))]
     finally:
         store.close()

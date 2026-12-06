@@ -219,7 +219,7 @@ const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/
 const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
 const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
 const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Its plan is not kept; commits made for it stay.',
-  goal: 'Its steps stay as feature requests; its measure is not kept.' };
+  goal: 'Its goal steps become ordinary feature requests; its measure is not kept.' };
 function itemActions(kind, item, instanceName, afterDelete) {
   const said = el('span', { className: 'said' });
   const act = (label, title, ask, action, body, then) => {
@@ -299,6 +299,12 @@ function partItem(part) {
       href: `/changes?service=${encodeURIComponent($('service').value)}&path=${encodeURIComponent(name)}` })]);
     li.append(el('p', { className: 'meta' }, ['Files: ', ...files,
       part.index === 'unstaged' ? ' (unstaged: press Stage before Commit)' : part.index === 'partly' ? ' (partly staged)' : '']));
+    if (part.fix_by_hand) {  // part of the change is in files Senti may not change: a script for the person to run
+      li.append(el('p', { className: 'meta' }, ['Run this script yourself before you commit. Senti never runs it. It stages what it changes: ',
+                                                 el('code', { textContent: `bash ${part.by_hand_path}` })]),
+                el('details', { className: 'builder' }, [el('summary', { textContent: 'The script' }),
+                                                         el('pre', { className: 'detail', textContent: part.fix_by_hand })]));
+    }
     const message = el('input', { type: 'text', value: part.fix_message || part.title, 'aria-label': 'Commit message' });
     li.append(el('label', { textContent: 'Commit message' }), message,
       el('div', { className: 'actions' }, [
@@ -351,11 +357,13 @@ const done = (part) => part.fix_status === 'committed' || part.fix_status === 's
 
 function requestItem(request) {
   const item = el('div', { className: 'item' }, [
-    el('p', { className: 'meta', textContent: `Feature request ${request.id} · ${fmt(request.ts)} · ${STATES[request.state] || request.state}` + (request.tests ? '' : ' · without tests')
+    el('p', { className: 'meta', textContent: `${request.goal_id ? 'Goal step' : 'Feature request'} #${request.id} · ${fmt(request.ts)} · ${STATES[request.state] || request.state}` + (request.tests ? '' : ' · without tests')
       + (request.attachment_chars ? ` · attached ${request.attachment_name || 'a file'}` : '') }),
-    el('p', { className: 'detail', textContent: request.text }),
+    // A step towards a goal shows only its first line: older steps also held how to plan them
+    el('p', { className: 'detail', textContent: request.goal_id ? request.text.split('\n')[0] : request.text }),
   ]);
   markTarget(item, request.id);
+  if (request.asked_by === 'claude') item.append(el('p', { className: 'meta', textContent: 'Suggested by Claude, through Senti\'s API. Nothing is built until you press Start.' }));
   if (request.goal_id) item.append(el('p', { className: 'meta' }, ['A step towards ',
     el('a', { href: '/goals?instance=' + encodeURIComponent(instance()) + '#' + request.goal_id, textContent: `goal ${request.goal_id}` })]));
   for (const note of request.notes) item.append(el('p', { className: 'detail meta', textContent: 'Added: ' + note }));
@@ -443,7 +451,9 @@ $('form').addEventListener('submit', async (event) => {
   $('send').disabled = true;
   $('status').textContent = 'Sending…';
   try {
-    await api('/api/wanted', { text, attachment_name: attachment?.name ?? null, attachment: attachment?.text ?? null, tests: $('tests').checked });
+    const made = await api('/api/wanted', { text, attachment_name: attachment?.name ?? null, attachment: attachment?.text ?? null, tests: $('tests').checked });
+    // To the place it was put: To review on the main page, where its plan shows when it is ready
+    location.href = '/#' + encodeURIComponent(instance()) + '/' + made.id;
     $('status').textContent = 'Claude is reading the code and planning it. The plan shows below when it is ready, usually in a few minutes.';
     $('text').value = ''; $('file').value = ''; attachment = null; $('file-note').hidden = true;
     show();

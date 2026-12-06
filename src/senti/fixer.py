@@ -29,13 +29,13 @@ import threading
 import time
 from pathlib import Path
 
-from . import build, classes, sonar
+from . import build, classes, sonar, work
 from .analyst import run_claude
 from .config import Config
 from .home import in_home
 from .kinds import Toolchain, kind_of
 from .context import CRYPTOGRAPHY
-from .store import Store, now
+from .store import Store, now, source_of
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,6 @@ COMPILE_TIMEOUT_SECONDS = 1200
 GIT_READ_COMMANDS = ("status", "diff", "log", "show", "grep")
 LOCK_FILE = "work/fixer.lock"  # one fix at a time across Senti processes: they share the worktree
 PAUSED_FILE = "work/fix-queue-paused"  # while it is there, no fix or part starts, in any instance or Senti process
-_lock = threading.Lock()  # and across this process's instances
 COMMENT_MAX = 80  # a code comment a fix adds: one plain line
 COMMIT_MAX = 72  # the commit message: one short line in plain English, starting "Fix: "
 NOTICED_ATTACHMENT_MAX = 20_000  # of a file added to an observation, the end (the newest log lines) goes in the prompt
@@ -63,9 +62,10 @@ STILL_OPEN = ("open", "suggested", "accepted", "later")  # statuses Already fixe
 PAUSE_MINUTES = 30  # at the plan's usage limit the queue waits, rather than failing every finding left in it
 WAIT_SECONDS = 30  # how often a queue waiting for the person to commit or discard a fix looks again
 AHEAD = 3  # fixes Senti prepares in the background while the person reviews the one staged in their working tree
-_workers: set[str] = set()  # instances whose queue is being worked through
-_current: dict[str, dict] = {}  # instance → what its worker is doing now: {what, id, started, waiting_for} (busy())
-_progress: dict[tuple[str, int], dict] = {}  # (instance, finding id) being fixed → its progress
+# Kept in work.py, so that any Senti process can see them: QUEUE_WORK, by instance, while its queue is being worked
+# through, with what its worker is doing now ({what, id, started, waiting_for}, busy()); FIX_WORK, by instance and
+# finding, while that finding is being fixed, with its progress
+QUEUE_WORK, FIX_WORK = "fix-queue", "fix"
 
 
 def toolchain_of(config: Config) -> Toolchain | None:
@@ -173,6 +173,67 @@ def dockerfiles(worktree: str) -> tuple[str, ...]:
     return tuple(path for path in listed if DOCKERFILE.search(path))
 
 
+# For a change a fix or part also needs outside the files Senti may change (the repository's root, .github/, scripts):
+# Claude writes it as a bash script here in the worktree, Senti keeps it with the fix, saves it in its home and shows
+# it, and the person reads and runs it in their checkout. Senti never runs it.
+BY_HAND = ".senti/by-hand.sh"
+BY_HAND_MAX = 20_000  # characters
+BY_HAND_LINE = "By hand:"  # the reply line listing the files the script changes
+
+
+def by_hand_note(worktree: str, allowed: str) -> str:
+    """What every fix and part is told about changes outside the files it may change."""
+    return (f"   You may change files only in {allowed}. If the change also needs a file outside them (for example at the "
+            "root of the repository, in .github/ or in scripts/), do not try to change it: write a bash script with "
+            f"Write to {worktree}/{BY_HAND} that makes just those changes, for the person to read and run in their own "
+            "checkout, from the root of the repository. Use plain commands (mkdir -p, cat with a quoted here-document, "
+            "sed -i, git mv, git rm), each after a one-line comment saying what it does; no set lines and no cd, Senti "
+            "adds those. Do not run it. Then add a line to your reply after the first: "
+            f"{BY_HAND_LINE} <the files the script creates, changes or deletes, separated by spaces>. A change made "
+            "only by the script is fine: reply as if you made it, and compile and test only what you changed yourself.\n")
+
+
+def take_by_hand(worktree: str, source: str, answer: str | None, what: str) -> tuple[str | None, list[str]]:
+    """The by-hand script Claude wrote, made ready to run (or None), and the files it changes from the reply's By hand:
+    line; the worktree's copy is removed. `what` names the fix or part in the script's first comment."""
+    path = Path(worktree) / BY_HAND
+    if not path.exists():
+        return None, []
+    body = path.read_text(errors="replace")[:BY_HAND_MAX].strip()
+    path.unlink()
+    line = next((l for l in (answer or "").splitlines() if l.startswith(BY_HAND_LINE)), "")
+    files = [f.strip().strip(",") for f in line[len(BY_HAND_LINE):].split() if f.strip().strip(",")]
+    files = [f for f in files if not f.startswith(("/", "../")) and ".." not in f.split("/")]
+    if not body:
+        return None, []
+    quoted = "'" + source.replace("'", "'\\''") + "'"
+    staged = " ".join("'" + f.replace("'", "'\\''") + "'" for f in files)
+    script = ("#!/usr/bin/env bash\n"
+              f"# Written by Claude for Senti: {what}.\n"
+              "# It changes files Senti may not change itself. Read it before you run it.\n"
+              "# It stages what it changes, so that Commit on Senti's page commits it with the rest.\n"
+              "set -euo pipefail\n"
+              f"cd {quoted}\n\n{body}\n"
+              # git add refuses a path that is gone from both the files and the index (removed with git rm)
+              + (f"\n# Stage what it changed\nfor path in {staged}; do\n"
+                 '  if [[ -e "$path" ]] || git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then\n'
+                 '    git add -A -- "$path"\n  fi\ndone\n' if files else ""))
+    return script, files
+
+
+def save_by_hand(config, kind: str, item_id: int, script: str) -> str:
+    """Save a by-hand script in Senti's home, ready to run: `kind` is finding or part. Returns its path."""
+    path = Path(in_home(f"work/by-hand/{config.name}-{kind}-{item_id}.sh"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(script)
+    path.chmod(0o755)
+    return str(path)
+
+
+def by_hand_path(config, kind: str, item_id: int) -> str:
+    return str(Path(in_home(f"work/by-hand/{config.name}-{kind}-{item_id}.sh")))
+
+
 def fix_paths(worktree: str, toolchain: Toolchain) -> tuple[str, ...]:
     """What a fix may change: the toolchain's source folders, and the Dockerfiles."""
     return toolchain.source_dirs + dockerfiles(worktree)
@@ -228,6 +289,7 @@ def discard(worktree: str, toolchain: Toolchain) -> None:
     git(worktree, "reset", "-q")
     git(worktree, "checkout", "-q", "--", ".")
     git(worktree, "clean", "-fdq", "--", *toolchain.source_dirs)
+    (Path(worktree) / BY_HAND).unlink(missing_ok=True)
 
 
 def prepared(worktree: str, toolchain: Toolchain) -> tuple[str, str | None] | None:
@@ -315,6 +377,7 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
         "(e.g. // only messages in this room). Do not comment a line the code already explains, and do not repeat a "
         "comment you wrote elsewhere. Use the comment style of the file. Say what the code does now, never that "
         "something was wrong before.\n"
+        + by_hand_note(worktree, ", ".join(f"{worktree}/{d}" for d in fix_paths(worktree, toolchain)))
         + (f"3. In this code:\n{rules}\n" if rules else "3. Nothing more for this kind of code.\n")
         + f"   When the change touches cryptography: {CRYPTOGRAPHY}\n"
         + (NOSONAR_NOTE if str(finding.get("key") or "").startswith(sonar.KEY_PREFIX) else "")
@@ -358,6 +421,7 @@ def command(config: Config, text: str) -> list[str]:
     tools = ["Read", "Grep", "Glob", f"Bash({' '.join(toolchain.command(worktree))} *)"]
     tools += [f"Bash(python3 {worktree}/{script} *)" for script in toolchain.scripts]
     tools += [f"{tool}(/{worktree}/{d}/**)" for tool in ("Edit", "Write") for d in toolchain.source_dirs]
+    tools += [f"Write(/{worktree}/{BY_HAND})"]  # changes outside them, for the person to run (by_hand_note)
     # A Dockerfile is a single file, so it is allowed by its own path
     tools += [f"Edit(/{worktree}/{path})" for path in dockerfiles(worktree)]
     tools += [f"Bash(git -C {worktree} {c} *)" for c in GIT_READ_COMMANDS]
@@ -374,9 +438,11 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
     through. `first` (Urgent) puts it at the front of the queue, also when it was already queued."""
     store = Store(config.db_path)
     try:
-        row = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()
+        row = store.db.execute("SELECT fix_status, kind FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             raise ValueError(f"No finding {finding_id}")
+        if row["kind"] != "finding":  # a feature request is built part by part; an observation goes to the analyst
+            raise ValueError(f"#{finding_id} is a {row['kind'].replace('feature', 'feature request')}, not a finding: Fix this does not apply")
         already = row["fix_status"] in ("queued", "running", "ready", "staging", "staged", "committed")  # pressed again: nothing to add
         if not already:
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = ?, "
@@ -428,21 +494,33 @@ RATING_RANK = """COALESCE((SELECT CASE fb.verdict WHEN 'urgent' THEN 3 WHEN 'imp
 RATED = {"relevant": 1, "important": 2, "urgent": 3}
 
 
-def rated_to_fix(store: Store, rating: str | None = None) -> list[int]:
+def rated_to_fix(store: Store, rating: str | None = None, source: str | None = None) -> list[int]:
     """Findings rated `rating` (or any of Relevant, Important and Urgent) that Fix this has never been tried on, and
-    that are not fixed or dismissed: what Fix all Relevant, Important or Urgent queues, most urgent first."""
+    that are not fixed or dismissed: what Fix all Relevant, Important or Urgent queues, most urgent first. With
+    `source` (the page's From filter), only those from there."""
     which = f"= {RATED[rating]}" if rating else "> 0"
-    return [r[0] for r in store.db.execute(
-        f"SELECT id FROM findings WHERE {RATING_RANK} {which} AND fix_status IS NULL "
-        f"AND status NOT IN ('fixed', 'dismissed') ORDER BY {RATING_RANK} DESC, priority DESC")]
+    return [r["id"] for r in store.db.execute(
+        f"SELECT id, key, origin FROM findings WHERE {RATING_RANK} {which} AND fix_status IS NULL AND kind = 'finding' "
+        f"AND status NOT IN ('fixed', 'dismissed') ORDER BY {RATING_RANK} DESC, priority DESC")
+        if not source or source_of(r["key"], r["origin"]) == source]
 
 
-def queue_rated(config: Config, rating: str, tests: bool = True) -> dict:
+def from_to_fix(store: Store, source: str) -> list[int]:
+    """Findings from `source` (SonarCloud, the build, ...) that Fix this has never been tried on, and that are not
+    fixed or dismissed, whether rated or not: what Fix all from queues, highest priority first."""
+    return [r["id"] for r in store.db.execute(
+        "SELECT id, key, origin FROM findings WHERE fix_status IS NULL AND status NOT IN ('fixed', 'dismissed') "
+        "AND kind = 'finding' "
+        "ORDER BY priority DESC, id") if source_of(r["key"], r["origin"]) == source]
+
+
+def queue_rated(config: Config, rating: str | None, tests: bool = True, source: str | None = None) -> dict:
     """Fix all Relevant, Important or Urgent: queue each finding rated `rating` in `rated_to_fix`, with or without
-    tests. Returns how many were queued."""
+    tests; with `source`, only those from there. Without a rating, Fix all from: each finding from `source` in
+    `from_to_fix`. Returns how many were queued."""
     store = Store(config.db_path)
     try:
-        ids = rated_to_fix(store, rating)
+        ids = rated_to_fix(store, rating, source) if rating else from_to_fix(store, source or "")
         ts = now()
         for finding_id in ids:
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = NULL, "
@@ -532,10 +610,8 @@ def resume(config: Config) -> None:
 
 def start(config: Config) -> None:
     """Work through the instance's queue in the background, unless that is already going."""
-    with _lock:
-        if config.name in _workers:
-            return
-        _workers.add(config.name)
+    if not work.begin(QUEUE_WORK, config.name):
+        return
     threading.Thread(target=_work, args=(config,), daemon=True, name=f"fixer-{config.name}").start()
 
 
@@ -688,8 +764,8 @@ def waiting(config: Config) -> str | None:
     if row:
         return f"#{row[0]} is staged in your working tree: Commit or Discard it first"
     if part := wanted.staged_part(config):
-        return (f"part {part['position']} of feature request {part['wanted_id']} is staged in your working tree: "
-                "Commit or Discard it on the Feature requests page first")
+        return (f"part {part['position']} of {part.get('name', 'feature request')} #{part['wanted_id']} is staged in "
+                "your working tree: Commit or Discard it first")
     if git(config.obp_api_source, "diff", "--cached", "--name-only"):
         return "your working tree has staged changes: commit or unstage them first"
     return None
@@ -726,17 +802,14 @@ def _work(config: Config) -> None:
                 continue
             what, item_id = job
             Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
-            with _lock:
-                _current[config.name] = {"what": what, "id": item_id, "started": now(), "waiting_for": None}
+            work.update(QUEUE_WORK, config.name, what=what, id=item_id, started=now(), waiting_for=None)
             with open(in_home(LOCK_FILE), "w") as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    with _lock:
-                        _current[config.name]["waiting_for"] = _holder(config)
+                    work.update(QUEUE_WORK, config.name, waiting_for=_holder(config))
                     fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another instance or process is fixing
-                with _lock:
-                    _current[config.name].update(started=now(), waiting_for=None)
+                work.update(QUEUE_WORK, config.name, started=now(), waiting_for=None)
                 if paused():  # paused while this waited for the other fix: it does not start
                     continue
                 try:
@@ -759,15 +832,13 @@ def _work(config: Config) -> None:
             if status == "paused":
                 time.sleep(PAUSE_MINUTES * 60)
     finally:
-        with _lock:
-            _workers.discard(config.name)
-            _current.pop(config.name, None)
+        work.end(QUEUE_WORK, config.name)
 
 
 def _holder(config: Config) -> str:
-    """Which other instance's worker holds the fix lock, in words, as far as this process knows."""
-    with _lock:
-        others = [name for name, job in _current.items() if name != config.name and job.get("waiting_for") is None]
+    """Which other instance's worker holds the fix lock, in words, as far as Senti knows."""
+    others = [name for (name, _), job in work.running(QUEUE_WORK).items()
+              if name != config.name and job.get("what") and job.get("waiting_for") is None]
     return f"the work of {others[0]}" if others else "the work of another Senti process"
 
 
@@ -778,10 +849,10 @@ BUSY_NAMES = {"finding": "fixing a finding", "prepare": "preparing a fix in the 
 
 def busy(config: Config) -> dict | None:
     """What this instance's worker is doing now, for the page: {what, id, started, said, waiting_for}, or None."""
-    with _lock:
-        job = dict(_current[config.name]) if config.name in _current else None
-    if job:
-        job["said"] = BUSY_NAMES.get(job["what"], job["what"])
+    job = work.get(QUEUE_WORK, config.name)
+    if not job or not job.get("what"):  # its worker has started, but not on anything yet
+        return None
+    job["said"] = BUSY_NAMES.get(job["what"], job["what"])
     return job
 
 
@@ -828,6 +899,7 @@ def ready_worktree(config: Config, log) -> str | None:
         make_worktree(config)
         log("sentinel", f"Senti made its worktree {worktree}, with copies of the ignored files its build needs")
     discard(worktree, toolchain)  # whatever an interrupted fix left behind
+    (Path(worktree) / BY_HAND).parent.mkdir(exist_ok=True)  # where Claude may write a by-hand script
     head = git(source, "rev-parse", "HEAD")
     git(worktree, "checkout", "-q", "--detach", head)
     log("sentinel", f"Senti set its worktree to {head[:12]}, the commit your working tree is at")
@@ -871,6 +943,9 @@ def stage_patch(config: Config, log, patch: str, files: list[str], again: str) -
     if why := waiting(config):
         log("sentinel", f"Not staged: {why}")
         return f"Not staged: {why}."
+    if not patch:  # the by-hand script makes the whole change, when the person runs it
+        log("sentinel", "Nothing for Senti to stage: run the by-hand script, which stages its changes")
+        return None
     applied = run_git(source, "apply", "--index", "-", data=patch)
     if applied.returncode != 0:
         log("sentinel", f"Does not apply to your working tree:\n{applied.stderr.strip()[:1000]}")
@@ -920,9 +995,7 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
     store.db.execute("UPDATE findings SET fix_status = 'running', fix_at = ? WHERE id = ?", (now(), finding_id))
     store.db.execute("DELETE FROM fix_steps WHERE finding_id = ?", (finding_id,))  # the log is of the latest fix
     store.commit()
-    key = (config.name, finding_id)
-    with _lock:
-        _progress[key] = {"started": now(), "steps": 0, "step": "Starting"}
+    work.begin(FIX_WORK, config.name, finding_id, started=now(), steps=0, step="Starting")
 
     def log(kind: str, text: str) -> None:
         store.db.execute("INSERT INTO fix_steps (finding_id, ts, kind, text) VALUES (?, ?, ?, ?)",
@@ -930,9 +1003,8 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
         store.commit()
         if kind in ("tool", "sentinel"):
             logger.info("Fixing finding %s (%s): %s", finding_id, config.name, text.splitlines()[0][:200])
-            with _lock:
-                _progress[key]["steps"] += kind == "tool"
-                _progress[key]["step"] = text.splitlines()[0].replace(f"{Path(worktree).resolve()}/", "")[:200]
+            work.update(FIX_WORK, config.name, finding_id, add={"steps": int(kind == "tool")},
+                        step=text.splitlines()[0].replace(f"{Path(worktree).resolve()}/", "")[:200])
 
     try:
         if problem := ready_worktree(config, log):
@@ -956,6 +1028,9 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
             _record(config, finding_id, "queued", f"Paused at Claude's usage limit; trying again at {again}.", front=True)
             return "paused"
         answer = outcome(result)
+        by_hand, by_hand_files = take_by_hand(worktree, config.obp_api_source, answer, f"the fix of finding #{finding_id}")
+        if by_hand:
+            log("sentinel", f"Claude wrote a script for you to run, for what Senti may not change: {', '.join(by_hand_files) or 'its files'}")
         changed = git(worktree, "status", "--porcelain", "--", *fix_paths(worktree, toolchain))
         said = next((l for l in (answer or "").splitlines() if l.startswith("Tests:")), "")
         # A change to Dockerfiles alone has no tests to pass (CI builds the image), nor one that only adds NOSONAR comments
@@ -970,13 +1045,16 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
             _record(config, finding_id, "skipped", answer)
             mark_fixed(config, finding_id, f"Fix this: {answer}")
             return "skipped"
-        if error or not answer or not answer.startswith("Fixed:") or not changed:
+        if error or not answer or not answer.startswith("Fixed:") or not (changed or by_hand):
             discard(worktree, toolchain)
             status = "skipped" if answer and answer.startswith("Not an issue:") else "failed"
             log("sentinel", f"Nothing to stage: {answer or error or 'no answer'}")
             _record(config, finding_id, status, answer or error or "No answer")
             return status
-        problem, patch, files = checked_patch(config, log)
+        problem, patch, files = checked_patch(config, log) if changed else (None, "", [])
+        files = files + [f for f in by_hand_files if f not in files]  # Commit may commit what the script stages
+        if by_hand:
+            log("sentinel", f"Saved the script for you to run: {save_by_hand(config, 'finding', finding_id, by_hand)}")
         if not problem and stage and not waiting(config):
             problem = stage_patch(config, log, patch, files, "Try fixing again")
             status = "staged"
@@ -987,14 +1065,14 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
             _record(config, finding_id, "failed", f"{problem}\n{answer}"[:2000])
             return "failed"
         message = commit_message(result, finding)
-        _record(config, finding_id, status, answer, message=message, files=json.dumps(files), patch=patch, base=base)
+        _record(config, finding_id, status, answer, message=message, files=json.dumps(files), patch=patch, base=base,
+                by_hand=by_hand)
         if bug_class := classes.parse(result):
             store.db.execute("UPDATE findings SET bug_class = ? WHERE id = ?", (bug_class, finding_id))
             store.commit()
         return status
     finally:
-        with _lock:
-            _progress.pop(key, None)
+        work.end(FIX_WORK, config.name, finding_id)
         store.close()
 
 
@@ -1023,10 +1101,12 @@ def stage_ready(config: Config, finding_id: int) -> str:
             if problem := ready_worktree(config, log):
                 _record(config, finding_id, "failed", f"Not staged: {problem}"[:2000], patch=None)
                 return "failed"
-            applied = run_git(worktree, "apply", "--index", "-", data=patch)
-            problem = None if applied.returncode == 0 else "it no longer applies"
-            if not problem:
-                problem, patch, files = checked_patch(config, log)
+            applied = run_git(worktree, "apply", "--index", "-", data=patch) if patch else None
+            problem = None if applied is None or applied.returncode == 0 else "it no longer applies"
+            if not problem and patch:
+                checked, patch, checked_files = checked_patch(config, log)
+                problem = checked
+                files = checked_files + [f for f in files if f not in checked_files]  # with the script's
             else:
                 discard(worktree, toolchain)
             if problem:
@@ -1059,10 +1139,12 @@ def take_back(config: Config, finding_id: int) -> dict:
         row = _staged(store, finding_id)
     finally:
         store.close()
-    out = run_git(config.obp_api_source, "apply", "-R", "--index", "-", data=row["fix_patch"])
-    if out.returncode != 0:
-        raise ValueError("Could not take it back out: the files changed since it was staged. Undo it in your IDE, "
-                         f"then Discard again. {out.stderr.strip()[:300]}")
+    if row["fix_patch"]:
+        out = run_git(config.obp_api_source, "apply", "-R", "--index", "-", data=row["fix_patch"])
+        if out.returncode != 0:
+            raise ValueError("Could not take it back out: the files changed since it was staged. Undo it in your IDE, "
+                             f"then Discard again. {out.stderr.strip()[:300]}")
+    # What the by-hand script did, if the person ran it, is theirs to undo
     _record(config, finding_id, "discarded", row["fix"], patch=None)
     start(config)
     return {"fix_status": "discarded"}
@@ -1134,12 +1216,9 @@ def log_of(store: Store, finding_id: int) -> list[dict]:
 
 
 def is_running(instance: str, finding_id: int) -> bool:
-    with _lock:
-        return (instance, finding_id) in _progress
+    return work.get(FIX_WORK, instance, finding_id) is not None
 
 
 def progress(instance: str, finding_id: int) -> dict | None:
     """When it started, how many commands Claude has run, and the latest one; None if not fixing."""
-    with _lock:
-        shown = _progress.get((instance, finding_id))
-        return dict(shown) if shown else None
+    return work.get(FIX_WORK, instance, finding_id)

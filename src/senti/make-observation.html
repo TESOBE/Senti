@@ -233,6 +233,8 @@ $('form').addEventListener('submit', async (event) => {
       body: JSON.stringify({ text, attachment_name: attachment?.name ?? null, attachment: attachment?.text ?? null }) });
     const answer = await r.json();
     if (!r.ok) throw new Error(answer.error || r.statusText);
+    // To the place it was put: To review on the main page, where the analyst's answer shows when it is ready
+    location.href = '/#' + encodeURIComponent(name) + '/' + answer.id;
     $('status').textContent = answer.not_started ? `Added. The analyst could not start now: ${answer.not_started}. It looks into it when it next runs.`
       : answer.run_id ? 'Added. The analyst is looking into it now; its answer shows below when it has finished.'
       : 'Added. An analysis is already running; the analyst looks into it straight after.';

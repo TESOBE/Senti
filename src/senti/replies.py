@@ -14,7 +14,7 @@ import json
 import logging
 import threading
 
-from . import fixer, preferences, recheck
+from . import fixer, preferences, recheck, work
 from .analyst import GIT_READ_COMMANDS, run_claude
 from .config import Config
 from .context import service_context
@@ -27,9 +27,9 @@ TIMEOUT_MINUTES = 10
 PATCH_SHOWN = 6000  # characters of a staged fix shown to Claude
 ACTIONS = ("none", "relevant", "important", "urgent", "later", "dismissed", "fixed", "rescan", "fix again",
            "fix again without tests")
-_running: dict[tuple[str, int], dict] = {}  # (instance, finding id) being answered → its progress
-_again: set[tuple[str, int]] = set()  # a newer comment came while answering: answer again after
-_lock = threading.Lock()
+# In work.py, by instance and finding, while a comment on it is being answered: its progress, with "again" set when a
+# newer comment came meanwhile, to be answered after
+REPLY_WORK = "reply"
 
 
 def latest_comment(store: Store, finding_id: int) -> str | None:
@@ -146,35 +146,37 @@ def act(config: Config, finding_id: int, action: str) -> str | None:
 
 
 def start(config: Config, finding_id: int) -> dict:
-    """Answer the latest comment on a finding in the background; if one is being answered, answer again after."""
-    key = (config.name, finding_id)
-    with _lock:
-        if key in _running:
-            _again.add(key)
-            return {"reply_status": "running"}
-        _running[key] = {"started": now(), "steps": 0, "step": "Reading the finding and your comment"}
+    """Answer the latest comment on a finding in the background; if one is being answered, answer again after. A feature
+    request's or observation's comment is not answered: it goes to its planner or the analyst instead."""
+    store = Store(config.db_path)
+    try:
+        row = store.db.execute("SELECT kind FROM findings WHERE id = ?", (finding_id,)).fetchone()
+    finally:
+        store.close()
+    if row and row["kind"] != "finding":
+        return {"reply_status": None}
+    if not work.begin(REPLY_WORK, config.name, finding_id, started=now(), steps=0,
+                      step="Reading the finding and your comment", again=False):
+        work.update(REPLY_WORK, config.name, finding_id, again=True)
+        return {"reply_status": "running"}
     threading.Thread(target=_answer_until_current, args=(config, finding_id), daemon=True,
                      name=f"reply-{config.name}-{finding_id}").start()
     return {"reply_status": "running"}
 
 
 def _answer_until_current(config: Config, finding_id: int) -> None:
-    key = (config.name, finding_id)
+    ended = False
     try:
-        while True:
+        while not ended:
             answer(config, finding_id)
-            with _lock:
-                if key not in _again:
-                    break
-                _again.discard(key)
+            ended = work.end_unless(REPLY_WORK, config.name, finding_id, "again")
     finally:
-        with _lock:
-            _running.pop(key, None)
+        if not ended:  # answering failed
+            work.end(REPLY_WORK, config.name, finding_id)
 
 
 def answer(config: Config, finding_id: int) -> str | None:
     """Answer the latest comment now, act on it, and keep the answer with the finding. Returns the reply."""
-    key = (config.name, finding_id)
     store = Store(config.db_path)
     try:
         finding = dict(store.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone())
@@ -193,10 +195,8 @@ def answer(config: Config, finding_id: int) -> str | None:
 
     def on_step(kind: str, step: str) -> None:
         if kind == "tool":
-            with _lock:
-                if shown := _running.get(key):
-                    shown["steps"] += 1
-                    shown["step"] = step.replace(f"git -C {config.obp_api_source} ", "git ")[:200]
+            work.update(REPLY_WORK, config.name, finding_id, add={"steps": 1},
+                        step=step.replace(f"git -C {config.obp_api_source} ", "git ")[:200])
 
     error, cost, result, _ = run_claude(
         command(config, prompt(finding, comments, rating and rating[0], config.obp_api_source, at, service_context(config))), {},
@@ -218,6 +218,5 @@ def answer(config: Config, finding_id: int) -> str | None:
 
 
 def progress(instance: str, finding_id: int) -> dict | None:
-    with _lock:
-        shown = _running.get((instance, finding_id))
-        return dict(shown) if shown else None
+    shown = work.get(REPLY_WORK, instance, finding_id)
+    return {k: v for k, v in shown.items() if k != "again"} if shown else None

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -5,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from senti import work
 from senti import fixer
 from senti.store import Store
 from test_history import git
@@ -307,7 +309,7 @@ def test_queueing_works_through_the_queue_in_the_background(cfg, monkeypatch):
     assert fixer.queue(cfg, fid) == {"fix_status": "queued", "already": False}
     assert fixer.queue(cfg, fid) == {"fix_status": "queued", "already": True}  # once is enough, and the page says so
     assert len(started) == 1
-    fixer._workers.clear()
+    work.end(fixer.QUEUE_WORK, cfg.name)
 
 
 def test_all_queued_fixes_switch_to_and_from_without_tests_keeping_their_place(cfg, monkeypatch):
@@ -436,9 +438,9 @@ def test_claude_follows_the_comments_people_saved_on_the_finding(cfg, trees, mon
 def test_fix_this_without_tests_stages_a_fix_whose_tests_were_not_run(cfg, trees, monkeypatch):
     source, worktree = trees
     fid = new_finding(cfg)
-    fixer._workers.add(cfg.name)  # no worker thread: the fix is made here
+    work.begin(fixer.QUEUE_WORK, cfg.name)  # no worker thread: the fix is made here
     fixer.queue(cfg, fid, tests=False)
-    fixer._workers.clear()
+    work.end(fixer.QUEUE_WORK, cfg.name)
     prompts = []
     answer = "Fixed: it checks.\nTests: not run: CustomerTest, a new scenario for CI.\nCommit: Fix: Make sure that it checks"
     def run(*args, **kwargs):
@@ -841,12 +843,9 @@ def test_move_to_front_puts_a_queued_item_next_but_never_ahead_of_a_failing_buil
 
 def test_the_page_is_told_what_the_queue_is_busy_with(cfg):
     assert fixer.busy(cfg) is None
-    with fixer._lock:
-        fixer._current[cfg.name] = {"what": "coverage", "id": 1, "started": 1000, "waiting_for": None}
-    try:
-        assert fixer.busy(cfg)["said"] == "measuring test coverage, which runs all the tests"
-    finally:
-        fixer._current.pop(cfg.name, None)
+    work.begin(fixer.QUEUE_WORK, cfg.name, what="coverage", id=1, started=1000, waiting_for=None)
+    assert fixer.busy(cfg)["said"] == "measuring test coverage, which runs all the tests"
+    work.end(fixer.QUEUE_WORK, cfg.name)
 
 
 def test_a_sonarcloud_false_positive_may_be_marked_nosonar_without_running_tests(tmp_path):
@@ -871,3 +870,22 @@ def test_a_sonarcloud_false_positive_may_be_marked_nosonar_without_running_tests
     assert not change('val p = "654321" // NOSONAR — a made-up password for the test\nval q = "weak" // too short\nval r = 1\n')
     assert not change('val p = "123456" // a made-up password\nval q = "weak" // too short\nval r = 1\n')
     assert not change('val p = "123456"\nval q = "weak" // too short\nval r = 2\n')
+
+
+def test_a_fix_can_come_with_a_script_for_what_senti_may_not_change(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    (finding_id,) = findings(cfg, 1)
+
+    def run(*args, **kwargs):
+        (worktree / "obp-api/src/A.scala").write_text("fixed\n")
+        (worktree / fixer.BY_HAND).write_text("# Pin the action to a commit\nprintf 'pinned\\n' > pinned.txt\n")
+        return None, 0.5, FIXED.replace("\nTests:", "\nBy hand: pinned.txt\nTests:"), None
+    monkeypatch.setattr(fixer, "run_claude", run)
+    assert fixer.fix(cfg, finding_id) == "staged"
+    f = row(cfg, finding_id)
+    assert json.loads(f["fix_files"]) == ["obp-api/src/A.scala", "pinned.txt"]
+    assert "printf 'pinned" in f["fix_by_hand"] and "the fix of finding" in f["fix_by_hand"]
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"  # the script is not run
+    subprocess.run(["bash", fixer.by_hand_path(cfg, "finding", finding_id)], check=True)
+    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == ["obp-api/src/A.scala", "pinned.txt"]

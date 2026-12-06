@@ -82,7 +82,7 @@ button:disabled { opacity: .6; cursor: default; }
 </header>
 <main>
 <h1>Goals</h1>
-<p class="lead">Medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals and ranks first what stands in their way. Senti suggests the next step towards one, as a feature request, at most once a day, and builds it only when you press Start on the step.</p>
+<p class="lead">Medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals and ranks first what stands in their way. Senti suggests the next step towards one, a goal step, at most once a day, and builds it only when you press Start on it.</p>
 <form id="form">
   <label for="service">Service</label>
   <select id="service" required></select>
@@ -105,7 +105,7 @@ const el = (tag, props, children = []) => { const e = Object.assign(document.cre
 const $ = (id) => document.getElementById(id);
 const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString() : '';
 const STATES = { open: 'Open', met: 'Met', closed: 'Closed' };
-const STEP_STATES = { planning: 'Senti is planning it', failed: 'Senti could not plan it: see its feature request',
+const STEP_STATES = { planning: 'Senti is planning it', failed: 'Senti could not plan it: open it to see why',
   planned: 'planned, and waiting for you to press Start', building: 'Senti is building it',
   waiting: 'waiting for you: a part is staged in your working tree', stopped: 'stopped, until you press Carry on', done: 'done' };
 // What a step is, in a line: its plan's summary, or else its request without the words every step starts with
@@ -148,7 +148,7 @@ const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/
 const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
 const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
 const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Its plan is not kept; commits made for it stay.',
-  goal: 'Its steps stay as feature requests; its measure is not kept.' };
+  goal: 'Its goal steps become ordinary feature requests; its measure is not kept.' };
 function itemActions(kind, item, instanceName, afterDelete) {
   const said = el('span', { className: 'said' });
   const act = (label, title, ask, action, body, then) => {
@@ -188,7 +188,6 @@ function button(label, act, title) {
 }
 
 function goalItem(goal, answer) {
-  const features = '/features?instance=' + encodeURIComponent(instance());
   const pending = goal.steps.find((s) => s.state !== 'done');
   const item = el('article', { className: 'item' + (goal.status === 'open' ? '' : ' done') }, [
     el('p', { className: 'meta' }, [`Goal ${goal.id} · `, el('span', { className: `state ${goal.status}`, textContent: STATES[goal.status] }),
@@ -201,19 +200,19 @@ function goalItem(goal, answer) {
       + (goal.progress ? `: ${goal.progress} now` : '') + '. Senti marks it met when the issue is gone.' }));
   if (goal.steps.length)
     item.append(el('h3', { textContent: 'Steps' }), el('ol', { className: 'steps' }, goal.steps.map((s) => el('li', {}, [
-      el('a', { href: features + '#' + s.id, textContent: `Feature request ${s.id}` }),
+      el('a', { href: '/#' + encodeURIComponent(instance()) + '/' + s.id, textContent: `Goal step #${s.id}` }),
       ` is ${STEP_STATES[s.state] || s.state}. ${stepLine(s)} `,
-      // Start and Carry on here too, so the step can be built without going to the Feature requests page
+      // Start and Carry on here too, so the step can be built without going to the main page
       ...(['planned', 'stopped'].includes(s.state) ? [button(s.state === 'planned' ? 'Start' : 'Carry on',
         () => api(`/api/wanted/${s.id}/start`, { note: '' }), 'Senti builds it part by part and stages each part for you to commit'),
         el('span', { className: 'said' })] : [])]))));
   const buttons = [];
   if (goal.status === 'open') {
     const step = button('Suggest the next step', () => api(`/api/goals/${goal.id}/step`, {}),
-      'Add the next step towards the goal as a feature request now, and plan it');
+      'Add the next goal step now, and plan it');
     if (pending || answer.unavailable) {
       step.disabled = true;
-      step.title = pending ? `Feature request ${pending.id}, the step before, is not done yet` : answer.unavailable;
+      step.title = pending ? `Goal step #${pending.id}, the step before, is not done yet` : answer.unavailable;
     }
     buttons.push(step, button('Close', () => api(`/api/goals/${goal.id}/close`, {}), 'Senti stops working towards it'));
   } else {

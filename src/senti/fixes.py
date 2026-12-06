@@ -10,7 +10,7 @@ import json
 import logging
 import threading
 
-from . import recheck
+from . import recheck, work
 from .config import Config
 from .store import Store, now
 from .summary import watched_seconds
@@ -19,8 +19,7 @@ logger = logging.getLogger(__name__)
 
 QUIET_HOURS = 24
 LOOKS_PER_CHECK = 3  # Look again costs up to recheck.BUDGET_USD each: a few per hour drains a backlog slowly
-_checking: set[str] = set()  # instances whose quiet findings are being looked at again
-_lock = threading.Lock()
+QUIET_WORK = "quiet-check"  # in work.py, by instance, while its quiet findings are being looked at again
 
 
 def quiet(store: Store, config: Config) -> list[dict]:
@@ -29,7 +28,7 @@ def quiet(store: Store, config: Config) -> list[dict]:
     deployments = store.db.execute(
         "SELECT git_commit, first_seen FROM deployments WHERE git_commit IS NOT NULL ORDER BY first_seen").fetchall()
     result = []
-    for f in store.db.execute("SELECT * FROM findings WHERE status NOT IN ('fixed', 'dismissed')"):
+    for f in store.db.execute("SELECT * FROM findings WHERE status NOT IN ('fixed', 'dismissed') AND kind = 'finding'"):
         ids = json.loads(f["signature_ids"])
         if not ids:
             continue  # found by reading the code: no logs to go quiet
@@ -56,7 +55,7 @@ def fixed(store: Store) -> list[dict]:
     rows = store.db.execute(
         """SELECT f.id, f.title, f.summary, f.category, f.created_at, b.ts AS fixed_at, b.comment
            FROM findings f JOIN feedback b ON b.id = (SELECT MAX(id) FROM feedback WHERE finding_id = f.id)
-           WHERE f.status = 'fixed' ORDER BY b.ts DESC""").fetchall()
+           WHERE f.status = 'fixed' AND f.kind = 'finding' ORDER BY b.ts DESC""").fetchall()
     return [{**dict(r), "by": "Look again" if (r["comment"] or "").startswith("Look again:") else "by hand"}
             for r in rows]
 
@@ -69,10 +68,8 @@ def overview(store: Store, config: Config) -> dict:
 def check(config: Config) -> None:
     """Look again, in the background, at a few quiet findings not looked at since they went quiet. Those Claude
     finds fixed are marked fixed. One check at a time per instance."""
-    with _lock:
-        if config.name in _checking:
-            return
-        _checking.add(config.name)
+    if not work.begin(QUIET_WORK, config.name):
+        return
     try:
         store = Store(config.db_path)
         try:
@@ -80,8 +77,7 @@ def check(config: Config) -> None:
         finally:
             store.close()
     except BaseException:
-        with _lock:
-            _checking.discard(config.name)
+        work.end(QUIET_WORK, config.name)
         raise
     threading.Thread(target=_look, args=(config, ids), daemon=True, name=f"fixes-{config.name}").start()
 
@@ -92,5 +88,4 @@ def _look(config: Config, ids: list[int]) -> None:
             if recheck.look_and_mark(config, finding_id):
                 logger.info("Finding %s (%s) went quiet and Look again found it fixed", finding_id, config.name)
     finally:
-        with _lock:
-            _checking.discard(config.name)
+        work.end(QUIET_WORK, config.name)

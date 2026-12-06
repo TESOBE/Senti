@@ -105,6 +105,16 @@ nav .rated-label { align-self: center; margin-left: 12px; padding-left: 16px; bo
 nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 .cats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: -12px 0 12px; font-size: 14px; color: var(--muted); }
 .cats[hidden] { display: none; }
+.froms { margin: 0 0 12px; }
+/* A feature request or observation (kind) shows its own detail (#d-item) in place of a finding's */
+#detail.item .finding-only { display: none !important; }
+#detail:not(.item) #d-item { display: none; }
+#d-item .text { white-space: pre-wrap; }
+#d-item ol.parts { padding-left: 20px; }
+#d-item ol.parts li { margin: 0 0 12px; }
+#d-item .part-title { font-weight: 600; }
+#d-item textarea, #d-item input[type=text] { width: 100%; box-sizing: border-box; font: inherit; }
+#d-item .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .cats button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; }
 .cats button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
 .cats .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; color: var(--muted); }
@@ -430,6 +440,12 @@ footer.from a { color: inherit; }
   <div class="fix-queue" id="fix-queue" hidden></div>
   <form class="jump" id="jump" title="Open a finding by its number, whichever tab it is in"><label for="jump-to">Go to finding</label>
     <input id="jump-to" inputmode="numeric" autocomplete="off" placeholder="#57" size="7" aria-describedby="status"><button type="submit">Go</button></form>
+  <div class="cats froms" id="froms" data-testid="froms" role="group" aria-label="Show only the findings from one source" hidden></div>
+  <div class="sweep" id="fix-from" data-testid="fix-from" hidden>
+    <button type="button" id="fix-from-btn" data-testid="fix-from-btn">Fix all</button>
+    <button type="button" id="fix-from-fast-btn" data-testid="fix-from-fast-btn">Fix all without tests</button>
+    <span class="sub" id="fix-from-state"></span>
+  </div>
   <nav aria-label="Filter suggestions" id="tabs"></nav>
   <div class="cats" id="cats" data-testid="cats" role="group" aria-label="Put one kind of finding first" hidden></div>
   <p class="sub" id="bug-classes" hidden></p>
@@ -448,7 +464,7 @@ footer.from a { color: inherit; }
   <div class="cols">
     <section class="list" aria-label="Suggestions" id="list"></section>
     <article id="detail" hidden>
-      <div class="head"><span class="cat" id="d-cat"></span><span class="key" id="d-key"></span><span id="d-state"></span><span id="d-when"></span><span id="d-class"></span><button type="button" class="ask-peers" id="ask-peers-btn" data-testid="ask-peers-btn" hidden>Ask Linked Sentis</button><span class="num" id="d-num"></span></div>
+      <div class="head"><span class="cat" id="d-cat"></span><span class="key" id="d-from"></span><span class="key finding-only" id="d-key"></span><span id="d-state"></span><span id="d-when"></span><span id="d-class"></span><button type="button" class="ask-peers" id="ask-peers-btn" data-testid="ask-peers-btn" hidden>Ask Linked Sentis</button><span class="num" id="d-num"></span></div>
       <div class="ask-box" id="ask-box" data-testid="ask-box" hidden>
         <label for="ask-text" id="ask-to"></label>
         <textarea id="ask-text" maxlength="2000"></textarea>
@@ -456,7 +472,7 @@ footer.from a { color: inherit; }
       </div>
       <div class="titlebar">
         <h2 id="d-title"></h2>
-        <button type="button" id="copy-btn" class="icon" aria-label="Copy for the agent">
+        <button type="button" id="copy-btn" class="icon finding-only" aria-label="Copy for the agent">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>
@@ -465,7 +481,8 @@ footer.from a { color: inherit; }
       </div>
       <p class="summary" id="d-summary" hidden></p>
       <div class="d-cols">
-      <div class="d-main">
+      <div class="d-main" id="d-item" data-testid="item-detail"></div>
+      <div class="d-main finding-only">
       <div class="scores">
         <div class="p"><small>Priority</small><b id="d-priority"></b></div>
         <div><small>Impact</small><b id="d-impact"></b></div>
@@ -489,7 +506,7 @@ footer.from a { color: inherit; }
       </div>
       </div>
       <aside class="d-side" aria-label="Status and actions">
-      <div class="grades" role="group" aria-label="How much this matters to you">
+      <div class="grades finding-only" role="group" aria-label="How much this matters to you">
         <button type="button" autocomplete="off" data-verdict="relevant" data-testid="grade-relevant" title="Worth fixing">Relevant</button>
         <button type="button" autocomplete="off" data-verdict="important" data-testid="grade-important" title="Worth fixing soon; counts twice in what Senti learns">Important</button>
         <button type="button" autocomplete="off" data-verdict="urgent" data-testid="grade-urgent" title="Fix first: also puts it at the head of the Fix this queue">Urgent</button>
@@ -497,6 +514,7 @@ footer.from a { color: inherit; }
         <button type="button" autocomplete="off" data-verdict="dismissed" data-testid="grade-dismissed" title="Hides it and its log messages for good">Dismiss</button>
       </div>
       <div class="respond">
+        <div class="finding-only">
         <p class="previous" id="d-previous" hidden></p>
         <div class="exchange" id="d-exchange" hidden data-testid="reply">
           <p><b>You: </b><span id="d-reply-to"></span></p>
@@ -519,6 +537,12 @@ footer.from a { color: inherit; }
               <h3>The fix's files</h3>
               <ul class="files" id="d-staged-files"></ul>
               <p class="desc">Review it in your IDE, then Stage and Commit. Senti commits only when you press Commit.</p>
+              <div id="d-by-hand" data-testid="by-hand" hidden>
+                <h3>Run this script yourself, before you commit</h3>
+                <p class="desc">Part of the change is in files Senti may not change, so Claude wrote it as a script. Senti never runs it. Read it, then run <code id="d-by-hand-run"></code> in a terminal. It stages what it changes, so Commit commits it with the rest.</p>
+                <pre class="commands" id="d-by-hand-script"></pre>
+                <div class="act"><button type="button" id="copy-by-hand-btn">Copy the command</button></div>
+              </div>
               <label for="d-commit-msg">Commit message <span>(edit it before you press Commit)</span></label>
               <textarea id="d-commit-msg" data-testid="commit-message" rows="2" maxlength="500" spellcheck="true"></textarea>
               <pre class="commands" id="d-commands" data-testid="fix-commands"></pre>
@@ -541,6 +565,7 @@ footer.from a { color: inherit; }
           <div class="outcome" id="recheck-outcome" hidden><p class="previous" id="d-recheck"></p></div>
         </div>
         <p class="desc"><a href="/help#buttons">What these buttons do</a></p>
+        </div>
         <p class="status" role="status" id="status"></p>
       </div>
       </aside>
@@ -625,6 +650,7 @@ footer.from a { color: inherit; }
     <div class="pulse-row">
       <span class="pulse"><span id="sonar-title">SonarCloud settings</span></span>
       <span class="sub" id="sonar-when"></span>
+      <button type="button" class="run-now" id="sonar-show" title="Show only the findings Senti made from SonarCloud's issues, at the top of the page">Show its findings</button>
     </div>
     <details class="more" id="sonar-more">
     <summary>Suggested settings file</summary>
@@ -656,9 +682,19 @@ const TABS = [
 const RATED_TABS = [['urgent', 'Urgent'], ['important', 'Important'], ['relevant', 'Relevant'],
                     ['later', 'Skipped'], ['dismissed', 'Dismissed']].map(([rating, label]) => [`rated-${rating}`, label, rating]);
 const RATED_LABEL = { urgent: 'Urgent', important: 'Important', relevant: 'Relevant', later: 'Skipped for now', dismissed: 'Dismissed' };
-const inTab = (f, tab) => tab.startsWith('rated-')
+// Where a finding came from (store.source_of): the From filter above the tabs shows only one source's findings
+const SOURCES = [['sonarcloud', 'SonarCloud', "SonarCloud's security and reliability issues in the code"],
+                 ['build', 'Build', 'A failing GitHub Actions run'],
+                 ['image', 'Container image', "Known vulnerabilities in the service's container image (Trivy)"],
+                 ['code', 'Code review', "The source scanner's review of the code"],
+                 ['analyst', 'Analyst', "The analyst, from the instance's logs, metrics and what people noticed"],
+                 ['feature', 'Feature requests', 'What a person (or Claude) asked the service to do, built part by part'],
+                 ['observation', 'Observations', 'What a person noticed, for the analyst to look into']];
+const SOURCE_NAME = Object.fromEntries(SOURCES.map(([source, label]) => [source, label]));
+const fromShown = (f) => !state.from || f.source === state.from;
+const inTab = (f, tab) => fromShown(f) && (tab.startsWith('rated-')
   ? `rated-${f.rating}` === tab && (f.rating === 'dismissed' || tabOf(f) !== 'done')  // done: in Done, not under its rating
-  : tabOf(f) === tab;
+  : tabOf(f) === tab);
 const FIX_TABS = { queued: 'queued', running: 'fixing', ready: 'queued', staging: 'queued', staged: 'commit' };
 const tabOf = (f) => FIX_TABS[f.fix_status] || (TABS.find((t) => t[2].includes(f.status)) || TABS[0])[0];
 // A suggested finding says when Senti first suggested it (put it in a digest), e.g. Suggested to you on 15 Nov
@@ -670,11 +706,14 @@ const STATUS = { suggested: 'Suggested to you', open: 'Not suggested yet', later
                  fixed: 'Fixed', dismissed: 'Dismissed' };
 const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', ready: 'Fix prepared, waiting its turn', staging: 'Moving to To commit', staged: 'Fix staged', committed: 'Fix committed',
                      skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix discarded' };
+function savedFrom() {
+  try { return localStorage.getItem('sentinel-from') || null; } catch { return null; }
+}
 const CAT_COLOR = { bug: 'var(--danger)', reliability: 'var(--danger)', security: 'var(--danger)' };
 // The kinds a finding can be (store.CATEGORIES), in the order their buttons appear above the list
 const CATEGORIES = [['security', 'Security'], ['bug', 'Bug'], ['reliability', 'Reliability'], ['performance', 'Performance'],
                     ['api-contract', 'API contract'], ['readability', 'Readability']];
-const state = { instance: null, instances: [], checkouts: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
+const state = { from: savedFrom(), instance: null, instances: [], checkouts: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
@@ -772,7 +811,7 @@ function parseHash() {
 function goToFinding(id) {
   const f = state.findings.find((x) => x.id === id);
   if (f) {
-    Object.assign(state, { tab: tabOf(f), selected: f.id, kept: null });
+    Object.assign(state, { from: fromShown(f) ? state.from : null, tab: tabOf(f), selected: f.id, kept: null });
     setStatus('');
     render();
     $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -811,7 +850,7 @@ const fixOrder = (a, b) => isBuild(b) - isBuild(a) || (b.fix_front != null) - (a
   || (RATING_RANK[b.rating] || 0) - (RATING_RANK[a.rating] || 0) || b.priority - a.priority || a.fix_at - b.fix_at || a.id - b.id;
 
 const RATING_NAME = { urgent: 'Urgent', important: 'Important', relevant: 'Relevant' };
-const toFix = (rating) => state.findings.filter((f) => f.to_fix && f.rating === rating).length;
+const toFix = (rating) => state.findings.filter((f) => f.to_fix && f.rating === rating && fromShown(f)).length;
 
 // On the Urgent, Important or Relevant tab: the rating it shows, else null
 const tabRating = () => (state.tab.match(/^rated-(urgent|important|relevant)$/) || [])[1] || null;
@@ -829,9 +868,10 @@ function renderFixRated() {
   $('fix-rated-none').hidden = !none || Boolean($('fix-rated-state').textContent);
   $('fix-rated-none').textContent = none;
   if (off || !n) return;
-  $('fix-rated-btn').textContent = `Fix all ${n} ${RATING_NAME[rating]}`;
+  const from = state.from ? ` from ${SOURCE_NAME[state.from]}` : '';
+  $('fix-rated-btn').textContent = `Fix all ${n} ${RATING_NAME[rating]}${from}`;
   $('fix-rated-btn').title = `Queues Fix this, with tests, for each finding rated ${RATING_NAME[rating]} that Fix this has not been tried on.`;
-  $('fix-rated-fast-btn').textContent = `Fix all ${n} ${RATING_NAME[rating]} without tests`;
+  $('fix-rated-fast-btn').textContent = `Fix all ${n} ${RATING_NAME[rating]}${from} without tests`;
   $('fix-rated-fast-btn').title = 'The same without running tests; CI runs them once you push.';
 }
 
@@ -839,11 +879,12 @@ async function fixAllRated(tests) {
   const rating = tabRating();
   const n = toFix(rating);
   const how = tests ? 'with tests' : 'without tests';
-  if (!confirm(`Queue Fix this, ${how}, for ${n} finding${n === 1 ? '' : 's'} rated ${RATING_NAME[rating]}?`)) return;
+  const from = state.from ? ` from ${SOURCE_NAME[state.from]}` : '';
+  if (!confirm(`Queue Fix this, ${how}, for ${n} finding${n === 1 ? '' : 's'} rated ${RATING_NAME[rating]}${from}?`)) return;
   const buttons = [$('fix-rated-btn'), $('fix-rated-fast-btn')];
   buttons.forEach((b) => { b.disabled = true; });
   try {
-    const done = await api('/api/fix-queue/fix-all-rated', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating, tests }) });
+    const done = await api('/api/fix-queue/fix-all-rated', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating, tests, source: state.from }) });
     state.findings = await api('/api/findings');
     render();
     $('fix-rated-state').textContent = `${done.queued} ${RATING_NAME[rating]} queued ${how}; see the Queued tab.`;
@@ -859,6 +900,80 @@ async function fixAllRated(tests) {
 $('fix-rated-btn').addEventListener('click', () => fixAllRated(true));
 $('fix-rated-fast-btn').addEventListener('click', () => fixAllRated(false));
 
+// Above the tabs: All, then one button per source with its findings not yet done; pressing one shows only those, on
+// every tab, until All. With one picked, Fix all from queues each of its findings Fix this has not been tried on.
+const notDone = (f) => tabOf(f) !== 'done';
+const fromToFix = (source) => state.findings.filter((f) => f.source === source && !f.fix_status
+                                                      && !['fixed', 'dismissed'].includes(f.status));
+function pickFrom(source) {
+  state.from = source;
+  try { if (source) localStorage.setItem('sentinel-from', source); else localStorage.removeItem('sentinel-from'); } catch {}
+  // A tab with something from there, if the open one has nothing
+  if (!state.findings.some((f) => inTab(f, state.tab))) {
+    const tab = TABS.find(([id]) => state.findings.some((f) => inTab(f, id)));
+    if (tab) state.tab = tab[0];
+  }
+  Object.assign(state, { selected: null, kept: null });
+  $('fix-from-state').textContent = '';
+  render();
+}
+function renderFroms() {
+  const count = (source) => state.findings.filter((f) => f.source === source && notDone(f)).length;
+  const sources = SOURCES.filter(([source]) => count(source) || source === state.from);
+  $('froms').hidden = !state.from && sources.length < 2;
+  const button = (source, label, title, n) => {
+    const b = el('button', { type: 'button', title }, [label, el('span', { className: 'n', textContent: n })]);
+    b.dataset.source = source || 'all';
+    b.setAttribute('aria-pressed', String(state.from === source));
+    b.onclick = () => pickFrom(source);
+    return b;
+  };
+  $('froms').replaceChildren(el('span', { textContent: 'From:' }),
+    button(null, 'All', 'Findings from every source', state.findings.filter(notDone).length),
+    ...sources.map(([source, label, title]) => button(source, label, `${title}: show only these, on every tab`, count(source))));
+  const off = !state.overview || state.overview.fix_unavailable;
+  const n = state.from && !ITEM_KINDS[state.from] ? fromToFix(state.from).length : 0;
+  $('fix-from').hidden = !state.from || tabRating() !== null || (!n && !$('fix-from-state').textContent);
+  $('fix-from-btn').hidden = $('fix-from-fast-btn').hidden = Boolean(off) || !n;
+  if (!state.from) return;
+  const name = SOURCE_NAME[state.from];
+  $('fix-from-btn').textContent = `Fix all ${n} from ${name}`;
+  $('fix-from-btn').title = `Queues Fix this, with tests, for each finding from ${name} that Fix this has not been tried on and that is not fixed or dismissed, on any tab.`;
+  $('fix-from-fast-btn').textContent = `Fix all ${n} from ${name} without tests`;
+  $('fix-from-fast-btn').title = 'The same without running tests; CI runs them once you push.';
+}
+async function fixAllFrom(tests) {
+  const source = state.from;
+  const n = fromToFix(source).length;
+  const how = tests ? 'with tests' : 'without tests';
+  if (!confirm(`Queue Fix this, ${how}, for ${n} finding${n === 1 ? '' : 's'} from ${SOURCE_NAME[source]}?`)) return;
+  const buttons = [$('fix-from-btn'), $('fix-from-fast-btn')];
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const done = await api('/api/fix-queue/fix-all-rated', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                             body: JSON.stringify({ rating: null, source, tests }) });
+    state.findings = await api('/api/findings');
+    $('fix-from-state').textContent = `${done.queued} from ${SOURCE_NAME[source]} queued ${how}; see the Queued tab.`;
+    render();
+    const next = state.findings.find((x) => x.fix_status === 'queued');
+    if (next) pollWhileRunning(next.id, 'fix_status');
+  } catch (e) {
+    $('fix-from-state').textContent = `Could not queue: ${e.message}`;
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+$('copy-by-hand-btn').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('d-by-hand-run').textContent);
+    setStatus('Copied the command that runs the script.');
+  } catch (e) {
+    setStatus(`Could not copy: ${e.message}`, true);
+  }
+});
+$('fix-from-btn').addEventListener('click', () => fixAllFrom(true));
+$('fix-from-fast-btn').addEventListener('click', () => fixAllFrom(false));
+
 function visible() {
   // A finding just queued with Fix this stays where it was until you pick another or change tab, so the page does not jump to a different finding under your cursor
   const shown = state.findings.filter((f) => inTab(f, state.tab) || f.id === state.kept);
@@ -867,7 +982,9 @@ function visible() {
   // The kind picked above the list goes first, each part still in its own order
   const firstKind = (a, b) => state.first ? (b.category === state.first) - (a.category === state.first) : 0;
   if (state.tab === 'queued') return shown.sort((a, b) => firstKind(a, b) || fixOrder(a, b));
-  return shown.sort((a, b) => firstKind(a, b) || (b.rank ?? b.priority) - (a.rank ?? a.priority));
+  // Feature requests and observations first, newest first: a person put them there to act on
+  const items = (a, b) => isItem(b) - isItem(a) || (isItem(a) && isItem(b) ? b.id - a.id : 0);
+  return shown.sort((a, b) => items(a, b) || firstKind(a, b) || (b.rank ?? b.priority) - (a.rank ?? a.priority));
 }
 
 // Above the list: one button per kind of finding in the open tab, with how many; pressing one puts that kind first, pressing it again undoes it
@@ -911,6 +1028,7 @@ function render() {
   $('tabs').replaceChildren(...shown(TABS).map(tab),
     ...(rated.length ? [el('span', { className: 'rated-label', textContent: 'Your ratings:' }), ...rated.map(tab)] : []));
 
+  renderFroms();
   renderCats();
   renderSweep();
   renderFixRated();
@@ -933,11 +1051,12 @@ function render() {
     const b = el('div', { className: 'item', tabIndex: 0 }, [
       el('div', { className: 'top' }, [
         el('span', { className: 'cat', textContent: f.category }),
-        el('span', { className: 'prio', textContent: `P ${f.priority.toFixed(2)}` }),
+        ...(isItem(f) ? [] : [el('span', { className: 'prio', textContent: `P ${f.priority.toFixed(2)}` })]),
         el('span', { className: 'num', textContent: `#${f.id}` }),
       ]),
       el('div', { className: 't' }, breakAfterSlashes(f.title)),
-      el('div', { className: 'meta' }, [TREND[f.trend] || f.trend, '·', statusLabel(f),
+      el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && !state.from ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
+                                         TREND[f.trend] || f.trend, '·', statusLabel(f),
                                          ...(f.rating && !state.tab.startsWith('rated-') ? ['·', RATED_LABEL[f.rating]] : []),
                                          ...(f.needs_id ? ['·', 'Needs a guessed id'] : []),
                                          ...(f.in_focus ? ['·', 'In your focus'] : []),
@@ -963,6 +1082,7 @@ function render() {
   if (!current) return;
   $('d-cat').textContent = current.category;
   $('d-cat').style.color = CAT_COLOR[current.category] || 'var(--muted)';
+  $('d-from').textContent = `From ${SOURCE_NAME[current.source] || current.source}`;
   $('d-key').textContent = current.key;
   $('d-num').replaceChildren(el('a', { href: findingHref(current.id), textContent: `#${current.id}`, title: "This finding's link" }));
   $('ask-peers-btn').hidden = !askablePeers().length;
@@ -973,6 +1093,16 @@ function render() {
   $('d-title').textContent = current.title;
   $('d-summary').textContent = current.summary || '';
   $('d-summary').hidden = !current.summary;
+  $('detail').classList.toggle('item', isItem(current));
+  if (isItem(current)) {  // a feature request or observation: its own detail, none of a finding's
+    $('d-when').textContent = `Added ${fmtDate(current.created_at)}`;
+    $('d-class').textContent = '';
+    $('d-state').replaceChildren(itemState(current));
+    $('d-state').className = current.fix_status ? 'busy' : current.status === 'fixed' || current.status === 'acted' ? 'good' : '';
+    $('d-summary').hidden = true;  // the item's detail shows its text in full
+    renderItem(current);
+    return;
+  }
   $('d-priority').textContent = current.priority.toFixed(2);
   $('d-impact').textContent = `${current.impact}/5`;
   $('d-confidence').textContent = `${Math.round(current.confidence * 100)}%`;
@@ -1005,6 +1135,111 @@ function render() {
     $('d-previous').textContent = fb.verdict === 'comment' ? `Last comment ${fmtDate(fb.ts)}`
       : `Marked ${fb.verdict} on ${fmtDate(fb.ts)}` + (fb.comment ? `: “${fb.comment}”` : '');
   }
+}
+
+// --- Feature requests and observations among the findings (their kind): their own detail -------------------------
+const ITEM_KINDS = { feature: 'Feature request', observation: 'Observation' };
+const isItem = (f) => Boolean(f && ITEM_KINDS[f.kind]);
+// A feature request made towards a goal is a goal step
+const itemName = (f) => (f.request && f.request.goal_id ? 'Goal step' : ITEM_KINDS[f.kind]);
+const REQUEST_STATES = { planning: 'Claude is planning it', failed: 'Could not be planned', planned: 'Planned: press Start to build it',
+  building: 'Being built', waiting: 'A part is staged: review it, then Commit or Discard', stopped: 'Stopped: press Carry on to go on',
+  done: 'Done: every part is committed' };
+const PART_STATES = { queued: 'Queued', running: 'Being built', staged: 'Staged in your working tree', committed: 'Committed',
+  discarded: 'Discarded', failed: 'Not built', skipped: 'Found done already' };
+
+function itemState(f) {
+  if (f.kind === 'observation') return f.observation && f.observation.answered_at ? 'The analyst looked into it' : 'Waiting for the analyst';
+  return (f.request && REQUEST_STATES[f.request.state]) || itemName(f);
+}
+
+// A button that posts to `path`, then shows the findings again; what went wrong goes in `said`
+function itemButton(label, path, body, said, title) {
+  const b = el('button', { type: 'button', textContent: label, title: title || '' });
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    said.textContent = '';
+    try {
+      await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body()) });
+      state.findings = await api('/api/findings');
+      render();
+      pollWhileRunning(state.selected, 'fix_status');  // a part queued or being built: follow it
+    } catch (e) {
+      said.textContent = e.message;
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
+}
+
+function renderItem(f) {
+  const box = $('d-item');
+  const said = el('span', { className: 'said status error' });
+  const page = (path) => `${path}?instance=${encodeURIComponent(state.instance)}#${f.id}`;
+  if (f.kind === 'observation') {
+    const n = f.observation || {};
+    box.replaceChildren(
+      el('p', { className: 'text', textContent: n.text || f.summary || '' }),
+      ...(n.attachment_name || n.attachment_chars ? [el('p', { className: 'meta', textContent: `Attached: ${n.attachment_name || 'a file'}` })] : []),
+      el('h3', { textContent: "The analyst's answer" }),
+      el('p', { textContent: n.answer || 'Not yet: the analyst looks into it on its next run.' }),
+      ...(n.finding_id ? [el('p', {}, ['It led to ', el('a', { href: findingHref(n.finding_id), textContent: `#${n.finding_id}` }),
+                                       n.finding_title ? `: ${n.finding_title}` : ''])] : []),
+      el('p', { className: 'desc' }, [el('a', { href: page('/make-observation'), textContent: 'On the observations page' }),
+                                      ': move it, or delete it.']));
+    return;
+  }
+  const r = f.request;
+  if (!r) { box.replaceChildren(el('p', { textContent: f.summary || '' })); return; }
+  const parts = r.parts.map((p) => {
+    const li = el('li', {}, [el('div', { className: 'part-title', textContent: p.title })]);
+    if (p.summary || p.detail) li.append(el('p', { textContent: p.summary || p.detail }));
+    if (p.fix_status) {
+      let text = PART_STATES[p.fix_status] || p.fix_status;
+      if (p.fix_status === 'running' && p.progress) text += `, started ${ago(Date.now() / 1000 - p.progress.started)}. Now: ${p.progress.step}`;
+      li.append(el('p', { className: 'meta', textContent: text }));
+    }
+    if (p.fix && !['queued', 'running'].includes(p.fix_status)) li.append(el('p', { className: 'previous', textContent: p.fix }));
+    if (p.fix_status === 'staged') {
+      const partSaid = el('span', { className: 'said status error' });
+      li.append(el('p', { className: 'meta', textContent: `Files: ${p.fix_files.join(', ')}`
+        + (p.index === 'unstaged' ? ' (unstaged: press Stage before Commit)' : p.index === 'partly' ? ' (partly staged)' : '') }));
+      if (p.fix_by_hand) {
+        li.append(el('p', { className: 'meta' }, ['Run this script yourself before you commit. Senti never runs it. It stages what it changes: ',
+                                                   el('code', { textContent: `bash ${p.by_hand_path}` })]),
+                  el('details', {}, [el('summary', { textContent: 'The script' }), el('pre', { className: 'commands', textContent: p.fix_by_hand })]));
+      }
+      const message = el('input', { type: 'text', value: p.fix_message || p.title, 'aria-label': 'Commit message' });
+      li.append(el('label', { textContent: 'Commit message' }), message, el('div', { className: 'actions' }, [
+        itemButton('Stage', `/api/wanted/parts/${p.id}/stage`, () => ({}), partSaid, 'git add its files again, with your changes'),
+        itemButton('Unstage', `/api/wanted/parts/${p.id}/unstage`, () => ({}), partSaid),
+        itemButton('Commit', `/api/wanted/parts/${p.id}/commit`, () => ({ message: message.value }), partSaid, 'Commit it, then Senti builds the next part'),
+        itemButton('Discard', `/api/wanted/parts/${p.id}/discard`, () => ({}), partSaid, 'Take it back out of your working tree; the request stops until Carry on'),
+        partSaid]));
+    }
+    return li;
+  });
+  const idle = ['planned', 'stopped', 'failed', 'done'].includes(r.state);
+  const note = el('textarea', { rows: 2, placeholder: 'A note for Claude (optional): answers to its questions, or what to do differently', 'aria-label': 'Note' });
+  box.replaceChildren(
+    ...(r.asked_by === 'claude' ? [el('p', { className: 'meta', textContent: "Suggested by Claude, through Senti's API. Nothing is built until you press Start." })] : []),
+    ...(r.goal_id ? [el('p', { className: 'meta' }, ['A step towards ', el('a', { href: `/goals?instance=${encodeURIComponent(state.instance)}#${r.goal_id}`, textContent: `goal ${r.goal_id}` })])] : []),
+    el('p', { className: 'text', textContent: r.goal_id ? r.text.split('\n')[0] : r.text }),
+    ...(r.attachment_chars ? [el('p', { className: 'meta', textContent: `Attached: ${r.attachment_name || 'a file'}` })] : []),
+    ...r.notes.map((n) => el('p', { className: 'previous', textContent: `Added: ${n}` })),
+    ...(r.planning ? [el('p', { className: 'meta', textContent: `Claude is planning it, started ${ago(Date.now() / 1000 - r.planning.started)}.` + (r.planning.step ? ` Now: ${r.planning.step}` : '') })] : []),
+    ...(r.state === 'failed' ? [el('p', { className: 'status error', textContent: r.plan_error || 'Planning failed.' })] : []),
+    ...(r.plan ? [el('h3', { textContent: 'The plan' }), el('p', { textContent: r.plan })] : []),
+    ...(r.questions.length ? [el('h3', { textContent: 'Questions from Claude' }), el('ol', {}, r.questions.map((q) => el('li', { textContent: q })))] : []),
+    ...(parts.length ? [el('h3', { textContent: 'Parts' }), el('ol', { className: 'parts' }, parts)] : []),
+    ...(idle && r.state !== 'done' ? [note, el('div', { className: 'actions' }, [
+      ...(['planned', 'stopped'].includes(r.state) ? [itemButton(r.state === 'planned' ? 'Start' : 'Carry on', `/api/wanted/${r.id}/start`,
+                                                                () => ({ note: note.value }), said, 'Build the next part; the note goes with it')] : []),
+      itemButton('Plan again', `/api/wanted/${r.id}/plan`, () => ({ note: note.value }), said, 'Plan the parts not done yet again, with the note'),
+      said])] : []),
+    el('p', { className: 'desc' }, [el('a', { href: page('/features'), textContent: 'On the Features page' }),
+                                    ': edit the parts, see what Claude did, move it or remove it.']));
 }
 
 // Where a fix is now, from git when the page asked: not what Senti wrote at the time
@@ -1281,6 +1516,9 @@ function renderFix(f) {
       $('d-commit-msg').dataset.for = String(f.id);
     }
     $('d-commands').textContent = commitCommands(f);
+    $('d-by-hand').hidden = !f.fix_by_hand;
+    $('d-by-hand-script').textContent = f.fix_by_hand || '';
+    $('d-by-hand-run').textContent = f.by_hand_path ? `bash ${f.by_hand_path}` : '';
     document.querySelector('.fix-action[data-action="stage"]').disabled = f.fix_index === 'staged';
     document.querySelector('.fix-action[data-action="unstage"]').disabled = f.fix_index === 'unstaged';
     document.querySelector('.fix-action[data-action="commit"]').disabled = f.fix_index === 'unstaged';
@@ -1836,7 +2074,7 @@ function undoLink(id) {
       state.findings = await api('/api/findings');
       loadLearned();
       const f = state.findings.find((x) => x.id === id);
-      if (f) Object.assign(state, { tab: tabOf(f), selected: id });
+      if (f) Object.assign(state, { from: fromShown(f) ? state.from : null, tab: tabOf(f), selected: id });
       render();
       setStatus(`Undone: “${done.undone}” on #${id}.`);
     } catch (err) {
@@ -1954,7 +2192,7 @@ async function load() {
                                                                      api('/api/code-findings').catch(() => null)]);
     if (state.pendingFinding) {  // opened from another instance's list of the service's code findings
       const f = state.findings.find((x) => x.id === state.pendingFinding);
-      if (f) Object.assign(state, { tab: tabOf(f), selected: f.id });
+      if (f) Object.assign(state, { from: fromShown(f) ? state.from : null, tab: tabOf(f), selected: f.id });
       else setStatus(`There is no finding #${state.pendingFinding} on ${state.instance}.`, true);
       state.pendingFinding = null;
     }
@@ -2478,6 +2716,10 @@ async function loadSonar() {
     $('sonar-when').textContent = `Could not read SonarCloud: ${e.message}`;
   }
 }
+$('sonar-show').addEventListener('click', () => {
+  pickFrom('sonarcloud');
+  $('froms').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 $('sonar-more').addEventListener('toggle', () => { if ($('sonar-more').open) loadSonar(); });
 $('sonar-copy').addEventListener('click', async () => {
   try {

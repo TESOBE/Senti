@@ -58,7 +58,7 @@ def test_a_step_is_a_feature_request_and_the_next_waits_until_it_is_done(cfg, qu
         goals.suggest_step(cfg, goal_id)
     finish(cfg, first)
     second = goals.suggest_step(cfg, goal_id)
-    assert "Steps done so far" in next(r for r in wanted.requests(cfg) if r["id"] == second)["text"]
+    assert "Steps done so far:\n- Next step towards the goal" in goals.step_brief(cfg, goal_id, second)  # for the planner
     assert [s["id"] for s in goals.view(cfg)[0]["steps"]] == [first, second]
 
 
@@ -91,3 +91,38 @@ def test_a_goal_from_a_resilience_issue_is_met_when_the_issue_is_gone(cfg, quiet
     assert goals.view(cfg)[0]["status"] == "met"
     with pytest.raises(ValueError, match="met"):
         goals.suggest_step(cfg, goal["id"])
+
+
+def test_a_step_reads_as_one_line_and_its_plan_has_only_parts(cfg, quiet, monkeypatch):
+    goal_id = goals.add(cfg, "Test coverage of 80 % or more")
+    store = Store(cfg.db_path)
+    store.db.execute("UPDATE goals SET progress = '62 %.' WHERE id = ?", (goal_id,))
+    store.commit()
+    store.close()
+    step_id = goals.suggest_step(cfg, goal_id)
+    step = next(r for r in wanted.requests(cfg) if r["id"] == step_id)
+    assert step["text"] == "Next step towards the goal: Test coverage of 80 % or more"
+    prompts = []
+    plan = {"summary": "Long words about the plan.", "questions": ["Shall I?"],
+            "parts": [{"title": "Test the account endpoints", "summary": "Adds tests.", "detail": "- In A.scala."}]}
+
+    def run(command, *a, **k):
+        prompts.append(" ".join(command))
+        return None, 0.2, f"```json\n{json.dumps(plan)}\n```", None
+    monkeypatch.setattr(wanted, "run_claude", run)
+    wanted.plan(cfg, step_id)
+    assert "How to plan this step:\nWhere it stands now: 62 %.\n" in prompts[0]  # one full stop, not two
+    assert "ask no questions" in prompts[0]
+    step = next(r for r in wanted.requests(cfg) if r["id"] == step_id)
+    assert step["plan"] == "" and step["questions"] == [] and [p["title"] for p in step["parts"]] == ["Test the account endpoints"]
+
+
+def test_a_step_towards_a_goal_is_called_a_goal_step(cfg, quiet):
+    goal_id = goals.add(cfg, "Test coverage of 80 % or more")
+    step_id = goals.suggest_step(cfg, goal_id)
+    other = wanted.add(cfg, "Export the findings as CSV")
+    store = Store(cfg.db_path)
+    categories = {r["id"]: r["category"] for r in store.findings(every_kind=True)}
+    store.close()
+    assert categories == {step_id: "goal step", other: "feature request"}
+    assert wanted.name_of({"goal_id": goal_id}) == "goal step" and wanted.name_of({"goal_id": None}) == "feature request"

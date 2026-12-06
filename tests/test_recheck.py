@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from senti import recheck
+from senti import recheck, work
 from senti.store import Store, now
 from test_history import git, make_repo
 
@@ -36,7 +36,7 @@ def test_look_again_reads_the_running_commit_and_starts_in_the_background(config
     answer = recheck.recheck(cfg, fid)
     assert answer["recheck_status"] == "running" and answer["recheck_progress"]["steps"] == 0
     assert recheck.progress(cfg.name, fid)["step"].startswith("Reading")  # shown on the page while it looks
-    recheck._running.clear()
+    work.end(recheck.LOOK_WORK, cfg.name, fid)
     text = started[0][2]
     assert "The instance runs HEAD now" in text  # its commit is not in the checkout
     assert "sig1: 0 times" in text and "Still an issue at" in text
@@ -81,7 +81,6 @@ def test_looking_again_at_the_security_findings_to_review_moves_the_fixed_ones_t
     assert status == {"fixed": "fixed", "still": "suggested", "open": "open", "bug": "suggested"}
     comment = store.db.execute("SELECT comment FROM feedback WHERE finding_id = ?", (ids["fixed"],)).fetchone()[0]
     assert comment.startswith("Look again: Fixed at abc")
-    recheck._sweeps.clear()
 
 
 def test_look_again_on_one_finding_moves_it_to_done_when_fixed_but_not_a_dismissed_one(config, monkeypatch):
