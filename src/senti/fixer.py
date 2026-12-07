@@ -421,7 +421,9 @@ def command(config: Config, text: str) -> list[str]:
     tools = ["Read", "Grep", "Glob", f"Bash({' '.join(toolchain.command(worktree))} *)"]
     tools += [f"Bash(python3 {worktree}/{script} *)" for script in toolchain.scripts]
     tools += [f"{tool}(/{worktree}/{d}/**)" for tool in ("Edit", "Write") for d in toolchain.source_dirs]
-    tools += [f"Write(/{worktree}/{BY_HAND})"]  # changes outside them, for the person to run (by_hand_note)
+    # Changes outside them, for the person to run (by_hand_note). Claude Code checks Write against Edit rules: a
+    # Write(...) rule alone is refused in dontAsk mode
+    tools += [f"Edit(/{worktree}/{BY_HAND})"]
     # A Dockerfile is a single file, so it is allowed by its own path
     tools += [f"Edit(/{worktree}/{path})" for path in dockerfiles(worktree)]
     tools += [f"Bash(git -C {worktree} {c} *)" for c in GIT_READ_COMMANDS]
@@ -441,8 +443,8 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
         row = store.db.execute("SELECT fix_status, kind FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             raise ValueError(f"No finding {finding_id}")
-        if row["kind"] != "finding":  # a feature request is built part by part; an observation goes to the analyst
-            raise ValueError(f"#{finding_id} is a {row['kind'].replace('feature', 'feature request')}, not a finding: Fix this does not apply")
+        if row["kind"] == "feature":  # a feature request is built part by part (wanted.build_it)
+            raise ValueError(f"#{finding_id} is a feature request: it is built part by part, not fixed")
         already = row["fix_status"] in ("queued", "running", "ready", "staging", "staged", "committed")  # pressed again: nothing to add
         if not already:
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = ?, "
@@ -500,7 +502,7 @@ def rated_to_fix(store: Store, rating: str | None = None, source: str | None = N
     `source` (the page's From filter), only those from there."""
     which = f"= {RATED[rating]}" if rating else "> 0"
     return [r["id"] for r in store.db.execute(
-        f"SELECT id, key, origin FROM findings WHERE {RATING_RANK} {which} AND fix_status IS NULL AND kind = 'finding' "
+        f"SELECT id, key, origin FROM findings WHERE {RATING_RANK} {which} AND fix_status IS NULL AND kind != 'feature' "
         f"AND status NOT IN ('fixed', 'dismissed') ORDER BY {RATING_RANK} DESC, priority DESC")
         if not source or source_of(r["key"], r["origin"]) == source]
 
@@ -510,7 +512,7 @@ def from_to_fix(store: Store, source: str) -> list[int]:
     fixed or dismissed, whether rated or not: what Fix all from queues, highest priority first."""
     return [r["id"] for r in store.db.execute(
         "SELECT id, key, origin FROM findings WHERE fix_status IS NULL AND status NOT IN ('fixed', 'dismissed') "
-        "AND kind = 'finding' "
+        "AND kind != 'feature' "
         "ORDER BY priority DESC, id") if source_of(r["key"], r["origin"]) == source]
 
 

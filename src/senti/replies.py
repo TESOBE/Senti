@@ -146,14 +146,14 @@ def act(config: Config, finding_id: int, action: str) -> str | None:
 
 
 def start(config: Config, finding_id: int) -> dict:
-    """Answer the latest comment on a finding in the background; if one is being answered, answer again after. A feature
-    request's or observation's comment is not answered: it goes to its planner or the analyst instead."""
+    """Answer the latest comment on a finding (or an observation) in the background; if one is being answered, answer
+    again after. A feature request's comment is not answered: Claude plans the request again with it (web.py)."""
     store = Store(config.db_path)
     try:
         row = store.db.execute("SELECT kind FROM findings WHERE id = ?", (finding_id,)).fetchone()
     finally:
         store.close()
-    if row and row["kind"] != "finding":
+    if row and row["kind"] == "feature":
         return {"reply_status": None}
     if not work.begin(REPLY_WORK, config.name, finding_id, started=now(), steps=0,
                       step="Reading the finding and your comment", again=False):

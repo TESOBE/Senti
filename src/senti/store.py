@@ -15,6 +15,11 @@ ITEM_KIND = {"wanted": "feature", "noticed": "observation"}
 KIND_CATEGORY = {"feature": "feature request", "observation": "observation"}
 GOAL_STEP = "goal step"  # what a feature request made towards a goal (wanted.goal_id) is called, as its category
 TITLE_CHARS = 200
+
+
+def observed_evidence(text: str) -> str:
+    """An observation's evidence, as Fix this and Senti's answers read it: what the person noticed."""
+    return f"A person noticed this on the instance, in their words: {text.strip()}"
 SUMMARY_CHARS = 1000
 
 SCHEMA = """
@@ -446,6 +451,10 @@ class Store:
             self.db.execute("ALTER TABLE findings ADD COLUMN kind TEXT NOT NULL DEFAULT 'finding'")  # KINDS
             self.db.commit()
             self._make_items_findings(path)
+        # An observation's row carries what was noticed as its evidence (rows made before did not)
+        for r in self.db.execute("SELECT f.id, n.text FROM findings f JOIN noticed n ON n.id = f.id "
+                                 "WHERE f.kind = 'observation' AND f.evidence = ''").fetchall():
+            self.db.execute("UPDATE findings SET evidence = ? WHERE id = ?", (observed_evidence(r["text"]), r["id"]))
         # A feature request towards a goal is a goal step: named so wherever it is shown
         self.db.execute(f"UPDATE findings SET category = ? WHERE kind = 'feature' AND category != ? AND id IN "
                         f"(SELECT id FROM wanted WHERE goal_id IS NOT NULL)", (GOAL_STEP, GOAL_STEP))
@@ -502,8 +511,9 @@ class Store:
         self.db.execute(
             """INSERT INTO findings (id, key, created_at, updated_at, title, summary, category, signature_ids, evidence,
                hypothesis, files, suggested_fix, impact, confidence, effort, trend, priority, status, kind)
-               VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '', '', '[]', '', 0, 0, 0, 'new', 0, 'suggested', ?)""",
-            (number, f"{kind}:{number}", ts, ts, first, text.strip()[:SUMMARY_CHARS], category or KIND_CATEGORY[kind], kind))
+               VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, '', '[]', '', 0, 0, 0, 'new', 0, 'suggested', ?)""",
+            (number, f"{kind}:{number}", ts, ts, first, text.strip()[:SUMMARY_CHARS], category or KIND_CATEGORY[kind],
+             observed_evidence(text) if kind == "observation" else "", kind))
 
     def drop_item_finding(self, kind: str, number: int) -> None:
         """Take a feature request's or observation's row out of the findings, with what hangs on it."""

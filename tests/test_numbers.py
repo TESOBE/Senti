@@ -49,8 +49,23 @@ def test_fix_this_does_not_apply_to_a_feature_request(config):
     import pytest
     from senti import fixer
     requested = wanted.add(config, "Export the findings as CSV")
-    with pytest.raises(ValueError, match="not a finding"):
+    with pytest.raises(ValueError, match="built part by part"):
         fixer.queue(config, requested)
+
+
+def test_an_observation_is_fixed_and_answered_like_a_finding(config, monkeypatch):
+    from senti import fixer, replies
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    store = Store(config.db_path)
+    observed = store.add_noticed("The accounts page is slow")
+    store.commit()
+    row = store.db.execute("SELECT evidence FROM findings WHERE id = ?", (observed,)).fetchone()
+    store.close()
+    assert row["evidence"].endswith("The accounts page is slow")  # what Fix this and Senti's answers read
+    assert fixer.queue(config, observed)["fix_status"] == "queued"
+    started = []
+    monkeypatch.setattr(replies.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: started.append(k["args"])})())
+    assert replies.start(config, observed)["reply_status"] == "running" and started
 
 
 def test_old_feature_requests_and_observations_get_new_numbers_and_keep_what_points_at_them(tmp_path, monkeypatch):
@@ -103,3 +118,39 @@ def test_the_page_shows_a_feature_request_in_to_review_then_with_its_part(config
     assert (shown[requested]["status"], shown[requested]["fix_status"]) == ("suggested", "queued")  # Queued, with its part
     assert shown[observed]["status"] == "acted"  # Done: the analyst looked into it
     store.close()
+
+
+def test_a_feature_requests_buttons_are_a_findings(config, monkeypatch):
+    import json as json_module
+    from senti import fixer
+    from test_web import request as http
+    from http.server import ThreadingHTTPServer
+    import threading
+    from senti.web import make_handler
+    plan = {"summary": "", "questions": [], "parts": [{"title": "Add the export", "summary": "Adds it.", "detail": "- A.scala"}]}
+    monkeypatch.setattr(wanted, "run_claude", lambda *a, **k: (None, 0.1, f"```json\n{json_module.dumps(plan)}\n```", None))
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    monkeypatch.setattr(fixer, "unavailable_reason", lambda config: None)
+    monkeypatch.setattr("senti.web.unavailable_reason", lambda config, scheduled=True: None)
+    planned = []
+    monkeypatch.setattr(wanted, "start_planning", lambda config, wanted_id, note=None: planned.append((wanted_id, note)) or {"plan_status": "planning"})
+    requested = wanted.add(config, "Export the findings as CSV")
+    wanted.plan(config, requested)
+    allowed = set()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler([config], allowed))
+    port = httpd.server_address[1]
+    allowed.add(f"127.0.0.1:{port}")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"}
+    try:
+        status, data = http(port, "POST", f"/api/findings/{requested}/feedback", {"verdict": "comment", "comment": "Add a header line"}, headers)
+        assert status == 200 and json_module.loads(data)["planning"] and planned == [(requested, "Add a header line")]
+        status, data = http(port, "POST", f"/api/findings/{requested}/fix", {"tests": False}, headers)  # Fix this without tests
+        assert status == 200 and json_module.loads(data)["fix_status"] == "queued"
+        shown = next(r for r in wanted.requests(config) if r["id"] == requested)
+        assert shown["tests"] == 0 and shown["parts"][0]["fix_status"] == "queued"
+        status, data = http(port, "POST", f"/api/findings/{requested}/feedback", {"verdict": "dismissed"}, headers)
+        assert status == 409  # a part is queued: not removed
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

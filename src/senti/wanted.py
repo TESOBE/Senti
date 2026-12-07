@@ -390,6 +390,35 @@ def record(config: Config, part_id: int, status: str, answer: str | None, front:
         store.close()
 
 
+def build_it(config: Config, wanted_id: int, tests: bool = True, first: bool = False) -> dict:
+    """Fix this on a feature request or goal step (the finding's buttons, on the main page): build it, with or without
+    tests, Start or Carry on as its state needs; `first` (Urgent) puts its part at the front of the queue."""
+    store = Store(config.db_path)
+    try:
+        request = _request(store, wanted_id)
+        if request["plan_status"] != "planned":
+            raise ValueError("Claude is still planning it: Fix this once the plan shows"
+                             if request["plan_status"] == "planning" else "It has no plan: save a comment to plan it again")
+        store.db.execute("UPDATE wanted SET tests = ? WHERE id = ?", (int(tests), wanted_id))
+        store.commit()
+        busy = _busy(_parts(store, wanted_id))
+    finally:
+        store.close()
+    if busy is None:
+        go(config, wanted_id)
+    if first:
+        store = Store(config.db_path)
+        try:
+            queued = store.db.execute("SELECT id FROM wanted_parts WHERE wanted_id = ? AND fix_status = 'queued'",
+                                      (wanted_id,)).fetchone()
+        finally:
+            store.close()
+        if queued:
+            to_front(config, queued["id"])
+    return {"fix_status": "queued" if busy is None or busy["fix_status"] == "queued" else busy["fix_status"],
+            "already": busy is not None}
+
+
 def to_front(config: Config, part_id: int) -> dict:
     """Move to front: the queued part is built next, ahead of the parts and findings queued before it, except a fix
     of a failing build, which always goes first."""

@@ -235,7 +235,7 @@ def test_a_part_that_needs_a_file_senti_may_not_change_comes_with_a_script_for_t
     wanted_id = planned(cfg, monkeypatch)
 
     def run(cmd, *args, **kwargs):  # Claude changes nothing it may change, and writes the script for the rest
-        assert "by-hand.sh" in cmd[2] and f"Write(/{worktree.resolve()}/{fixer.BY_HAND})" in cmd
+        assert "by-hand.sh" in cmd[2] and f"Edit(/{worktree.resolve()}/{fixer.BY_HAND})" in cmd
         (worktree / fixer.BY_HAND).write_text("# Add SonarCloud's settings\nprintf 'sonar.sources=.\\n' > .sonarcloud.properties\n"
                                               "# Remove the file SonarCloud does not read\ngit rm -q sonar-project.properties\n")
         return None, 0.5, ("Built: SonarCloud reads its settings.\nBy hand: .sonarcloud.properties sonar-project.properties\n"

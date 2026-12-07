@@ -448,10 +448,13 @@ def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]
             if request["state"] == "building":  # its current part, queued or being built
                 part = next((p for p in request["parts"] if p["fix_status"] in ("queued", "running")), None)
                 place = ("suggested", part["fix_status"] if part else None)
-            item["status"], item["fix_status"] = place or (item["status"], None)
+            snoozed = item["status"] == "later" and not (place and place[1])  # Skip for now, until it comes back
+            item["status"], item["fix_status"] = (item["status"], None) if snoozed else place or (item["status"], None)
         elif item["kind"] == "observation" and (seen := observed.get(item["id"])):
             item["observation"] = seen
-            item["status"] = "acted" if seen["answered_at"] else "suggested"  # Done once the analyst looked into it
+            # Done once the analyst looked into it, unless the person rated, skipped or fixed it themselves
+            if seen["answered_at"] and item["status"] == "suggested" and not item.get("fix_status"):
+                item["status"] = "acted"
     return result
 
 
@@ -867,6 +870,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                         length = int(self.headers.get("Content-Length") or 0)
                         body = json.loads(self.rfile.read(min(length, MAX_BODY_BYTES)) or b"{}")
                         tests = not (isinstance(body, dict) and body.get("tests") is False)  # Fix this without tests
+                        if self._kind(config, int(fix.group(1))) == "feature":  # a feature request: build it
+                            return self._json(HTTPStatus.OK, wanted.build_it(config, int(fix.group(1)), tests))
                         return self._json(HTTPStatus.OK, fixer.queue(config, int(fix.group(1)), tests))
                     except json.JSONDecodeError:
                         return self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
@@ -896,6 +901,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if verdict == COMMENT and not comment:
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": "The comment is empty"})
 
+            kind = self._kind(config, int(match.group(1)))
+            if kind == "feature" and verdict == "dismissed":  # Dismiss on a feature request removes it
+                try:
+                    return self._json(HTTPStatus.OK, {"ok": True, **wanted.remove(config, int(match.group(1)))})
+                except ValueError as e:
+                    return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
+
             def record(store: Store):
                 store.add_feedback(int(match.group(1)), verdict, comment, config.snooze_days)
                 store.commit()
@@ -906,6 +918,19 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 self._with_store(config, record)
             except ValueError as e:
                 return self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
+            if kind == "feature" and verdict == COMMENT:  # a comment on a feature request: Claude plans it again with it
+                try:
+                    return self._json(HTTPStatus.OK, {"ok": True, "planning": True,
+                                                      **wanted.start_planning(config, int(match.group(1)), comment)})
+                except ValueError as e:
+                    return self._json(HTTPStatus.OK, {"ok": True, "not_planned": str(e)})
+            if kind == "feature" and verdict == "urgent":  # Urgent: built next
+                try:
+                    return self._json(HTTPStatus.OK, {"ok": True, **wanted.build_it(config, int(match.group(1)), first=True)})
+                except ValueError as e:
+                    return self._json(HTTPStatus.OK, {"ok": True, "not_queued": str(e)})
+            if kind == "feature":  # a feature request's other ratings: recorded, nothing more
+                return self._json(HTTPStatus.OK, {"ok": True})
             if verdict == COMMENT:  # the agent answers it, and may act on it
                 if reason := unavailable_reason(config, scheduled=False):
                     return self._json(HTTPStatus.OK, {"ok": True, "not_answered": reason})
@@ -916,6 +941,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if reason := fixer.unavailable_reason(config) or unavailable_reason(config, scheduled=False):
                 return self._json(HTTPStatus.OK, {"ok": True, "not_queued": reason})
             self._json(HTTPStatus.OK, {"ok": True, **fixer.queue(config, int(match.group(1)), first=True)})
+
+        def _kind(self, config: Config, finding_id: int) -> str:
+            """What the finding is: finding, feature (a feature request or goal step) or observation."""
+            def read(store: Store):
+                row = store.db.execute("SELECT kind FROM findings WHERE id = ?", (finding_id,)).fetchone()
+                return row["kind"] if row else "finding"
+            return self._with_store(config, read)
 
         def _checkout(self) -> commits.Checkout | None:
             """The checkout of the service named with `?service=`, or None (and a 404 sent) if it has none."""
