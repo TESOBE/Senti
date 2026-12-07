@@ -41,6 +41,8 @@ def new_entries(current: list[str], previous_head: list[str]) -> tuple[list[str]
     """
     if not previous_head:
         return current, False
+    if not current:  # an empty cache cannot show that entries were missed
+        return [], False
     for i in range(len(current)):
         window = current[i : i + len(previous_head)]
         # Near the end of the response only part of the head may be left: accept that if at least two match.
@@ -91,8 +93,8 @@ class Collector:
         if gap:
             logger.warning("%s: last poll's entries were no longer in the cache; some entries were missed", source)
         counted = self.ingest(level, fresh)
-        if current:
-            self.store.set_state(head_key, current[:HEAD_SIZE])
+        # an empty head makes the next response read as a fresh backlog
+        self.store.set_state(head_key, current[:HEAD_SIZE])
         self.store.record_poll(source, ok=True, fetched=len(current), new=counted, gap=gap)
         return f"{level} +{counted}" + (" (some missed)" if gap else "")
 

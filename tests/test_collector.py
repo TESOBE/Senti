@@ -25,6 +25,23 @@ def test_head_gone_means_gap():
     assert new_entries(["z", "y"], ["c", "b", "a"]) == (["z", "y"], True)
 
 
+def test_an_empty_cache_is_not_a_gap():
+    assert new_entries([], ["b", "a"]) == ([], False)
+
+
+def test_after_an_empty_cache_new_entries_are_read_without_a_gap(config, tmp_path):
+    store = Store(str(tmp_path / "s.db"))
+    client = FakeClient(config, {"error": ["b", "a"]}, {"meters": []})
+    collector = Collector(config, store, client)
+    collector.poll_logs("error")
+    client.lines["error"] = []
+    assert collector.poll_logs("error") == "error +0"
+    assert collector.poll_logs("error") == "error +0"  # still no gap on a second empty poll
+    client.lines["error"] = ["c"]
+    assert collector.poll_logs("error") == "error +1"
+    store.close()
+
+
 def test_repeated_identical_messages_are_not_mistaken_for_the_head():
     # "x" alone repeats; the head is the sequence x, b
     assert new_entries(["x", "x", "b", "a"], ["x", "b", "a"]) == (["x"], False)
