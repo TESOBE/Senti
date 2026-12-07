@@ -509,7 +509,7 @@ footer.from a { color: inherit; }
       <div class="peer-claim" id="d-peer-asks" data-testid="peer-asks" hidden></div>
       <h3>Evidence</h3><p id="d-evidence"></p>
       <h3>Why it happens</h3><p id="d-hypothesis"></p>
-      <h3>Where in OBP-API</h3><ul class="files" id="d-files"></ul>
+      <h3 id="d-where">Related files</h3><ul class="files" id="d-files"></ul>
       <div id="d-lines" data-testid="code-lines"></div>
       <h3>Suggested change</h3><p id="d-fix"></p>
       <h3>History</h3>
@@ -548,9 +548,9 @@ footer.from a { color: inherit; }
             <p class="now" id="d-fix-now" data-testid="fix-now" hidden></p>
             <p class="previous" id="d-fixing" hidden></p>
             <div class="staged" id="d-staged" hidden>
-              <h3>The fix's files</h3>
+              <h3>File changes</h3>
+              <p class="desc" id="d-changes" hidden></p>
               <ul class="files" id="d-staged-files"></ul>
-              <p class="desc">Review it in your IDE, then Stage and Commit. Senti commits only when you press Commit.</p>
               <div id="d-by-hand" data-testid="by-hand" hidden>
                 <h3>Run this script yourself, before you commit</h3>
                 <p class="desc">Part of the change is in files Senti may not change, so Claude wrote it as a script. Senti never runs it. Read it, then run <code id="d-by-hand-run"></code> in a terminal. It stages what it changes, so Commit commits it with the rest.</p>
@@ -1140,7 +1140,7 @@ function render() {
   renderFix(current);
   renderHistory(current);
   $('d-hypothesis').textContent = current.hypothesis;
-  $('d-files').replaceChildren(...current.files.map((f) => el('li', { textContent: f })));
+  renderWhere(current);
   loadLines(current);
   $('d-fix').textContent = current.suggested_fix;
   renderReply(current);
@@ -1155,6 +1155,28 @@ function render() {
     $('d-previous').textContent = fb.verdict === 'comment' ? `Last comment ${fmtDate(fb.ts)}`
       : `Marked ${fb.verdict} on ${fmtDate(fb.ts)}` + (fb.comment ? `: “${fb.comment}”` : '');
   }
+}
+
+// The Changes page of the service's checkout, with one file's changes shown when `path` is given
+function changesHref(path) {
+  return `/changes?service=${encodeURIComponent(openService())}` + (path ? `&path=${encodeURIComponent(path)}` : '');
+}
+
+// Related files: each file the finding names opens the Changes page with that file
+function renderWhere(f) {
+  const service = openService();
+  const fileOf = (named) => named.split(":")[0];  // a.scala:12 or a.scala:409/441 → a.scala
+  $('d-files').replaceChildren(...f.files.map((named) => el('li', {}, [el('a', { href: changesHref(fileOf(named)), textContent: named,
+    title: `Open the Changes page of ${service} with ${fileOf(named)}: its uncommitted changes, if it has any` })])));
+}
+
+// File changes, beside a staged fix: View all changed files opens the Changes page of the service (only for a service with a checkout), and the fix's files follow
+function renderFileChanges() {
+  const service = openService();
+  const checkout = state.checkouts.find((c) => c.services.includes(service));
+  $('d-changes').hidden = !checkout;
+  if (checkout) $('d-changes').replaceChildren(el('a', { href: changesHref(), textContent: 'View all changed files',
+    title: `See, group and commit the changes in ${checkout.source}` }));
 }
 
 // The lines of code the finding names, read with git when it is opened (once per finding and page load)
@@ -1173,7 +1195,8 @@ async function loadLines(f) {
   box.replaceChildren(el('div', { className: 'code-lines' }, [
     el('p', { className: 'desc', textContent: `The lines it names, at commit ${found.commit}:` }),
     ...found.places.flatMap((p) => [
-      el('p', { className: 'where', textContent: `${p.path}:${p.line}${p.last > p.line ? '-' + p.last : ''}` }),
+      el('p', { className: 'where' }, [el('a', { href: changesHref(p.path), textContent: `${p.path}:${p.line}${p.last > p.line ? '-' + p.last : ''}`,
+        title: `Open the Changes page with ${p.path}: its uncommitted changes, if it has any` })]),
       el('pre', {}, p.lines.map(([n, text]) => el('span', { className: 'ln' + (n >= p.line && n <= p.last ? ' hit' : '') },
                                                     [el('span', { className: 'n', textContent: n }), text]))),
     ])]));
@@ -1537,6 +1560,7 @@ function renderFix(f) {
   const staged = f.fix_status === 'staged';
   $('d-staged').hidden = !staged;
   if (staged) {
+    renderFileChanges();
     // Each file opens the Changes page of the service's checkout with that file's changes shown
     const service = state.instances.find((i) => i.name === state.instance)?.service || '';
     $('d-staged-files').replaceChildren(...(f.fix_files || []).map((name) => el('li', {}, [el('a', { textContent: name,
