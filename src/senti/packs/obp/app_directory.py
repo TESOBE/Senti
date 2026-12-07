@@ -53,6 +53,20 @@ APPS = {
 }
 
 
+def apps() -> dict[str, App]:
+    """The OBP apps, and the services senti.toml names an app directory entry for (app_directory), by app: such a
+    service is its own app, by its name."""
+    from ...config import current_setup  # here: config.py imports this module
+
+    found = dict(APPS)
+    setup = current_setup()
+    for s in setup.services if setup else ():
+        if s.app_directory and s.name not in found:
+            found[s.name] = App(s.app_directory, s.monitoring_path or "/monitoring", "", s.github_repo, s.name, s.kind,
+                                s.folder)
+    return found
+
+
 def kept_directory(config: "Config", urls: dict[str, str] | None = None) -> dict[str, str]:
     """Keep an instance's apps in its database (if `urls`), or read them from it. Nothing if it cannot be opened."""
     from ...store import Store
@@ -80,7 +94,7 @@ def read_app_directory(config: "Config") -> dict[str, str]:
         response.raise_for_status()
         listed = {entry["name"]: entry["value"] for entry in response.json().get("app_directory", [])}
         return kept_directory(config, {app: listed[a.directory_name].rstrip("/")
-                                       for app, a in APPS.items() if listed.get(a.directory_name)})
+                                       for app, a in apps().items() if listed.get(a.directory_name)})
     except Exception as e:
         urls = kept_directory(config)
         logger.warning("Could not read the app directory of %s (%s); using the apps found before: %s",

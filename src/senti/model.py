@@ -46,6 +46,11 @@ class Service:
     workflows: tuple[str, ...] = ()  # the GitHub Actions workflows of the repository its checkout pushes to that
                                      # Senti checks (build.py), by name; () = all of them
     folder: str = ""  # where its code is in the checkout, when the checkout holds more (a monorepo); "" at the top
+    # An app of OBP-API's that the OBP pack does not know (packs/obp/app_directory.py): the app directory entry that
+    # gives its URL, such as public_ogcr_app_url, and where it serves its log-cache and telemetry endpoints. Senti then
+    # finds it in each OBP-API instance's app directory and reads it like the OBP apps.
+    app_directory: str = ""
+    monitoring_path: str = ""
 
     @property
     def github_repo(self) -> str:
@@ -172,9 +177,18 @@ def parse(data: dict, path: str = "") -> Setup:
         folder = _text(t, "folder", where).strip("/")
         if folder.startswith("~") or ".." in folder.split("/") or "\\" in folder:
             raise SetupError(f'{where}: folder must be a folder inside its source, e.g. "server", not {folder!r}')
+        app_directory = _text(t, "app_directory", where)
+        if app_directory and not re.fullmatch(r"public_[a-z0-9_]+_url", app_directory):
+            raise SetupError(f'{where}: app_directory must be an app directory entry, e.g. "public_ogcr_app_url"')
+        monitoring_path = _text(t, "monitoring_path", where)
+        if monitoring_path and not re.fullmatch(r"(/[A-Za-z0-9_-]+)+", monitoring_path):
+            raise SetupError(f'{where}: monitoring_path must be a path, e.g. "/monitoring"')
+        if monitoring_path and not app_directory:
+            raise SetupError(f"{where}: monitoring_path needs app_directory")
         services.append(Service(name, kind, *(_text(t, k, where) for k in
                                               ("repository", "source", "sonarcloud", "image", "notes")),
-                                tuple(sources), tuple(x.strip() for x in workflows), folder))
+                                tuple(sources), tuple(x.strip() for x in workflows), folder, app_directory,
+                                monitoring_path))
 
     environments = [Environment(_name(t, "name", f"environment {n}"))
                     for n, t in enumerate(_tables(data, "environment"), 1)]
@@ -291,7 +305,8 @@ def to_toml(setup: Setup) -> str:
         out += ["[system]", f"name = {_quoted(setup.system)}", ""]
     for s in setup.services:
         out += ["[[service]]", f"name = {_quoted(s.name)}", f"kind = {_quoted(s.kind)}"]
-        out += [f"{k} = {_quoted(getattr(s, k))}" for k in ("repository", "source", "folder", "sonarcloud", "image", "notes")
+        out += [f"{k} = {_quoted(getattr(s, k))}" for k in ("repository", "source", "folder", "sonarcloud", "image", "notes",
+                                                                 "app_directory", "monitoring_path")
                 if getattr(s, k)]
         out += [f"{k} = [{', '.join(_quoted(x) for x in getattr(s, k))}]" for k in ("sources", "workflows")
                 if getattr(s, k)]

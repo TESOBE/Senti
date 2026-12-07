@@ -33,6 +33,7 @@ from dotenv import load_dotenv
 
 from .packs.obp import APP_NOTES
 from .packs.obp.app_directory import APPS, kept_directory, read_app_directory
+from .packs.obp.app_directory import apps as known_apps
 from .home import home, in_home
 from .model import OBP_API, Environment, Instance, Service, Setup, SetupError, load as load_setup, setup_path
 
@@ -152,7 +153,7 @@ def _app_instances(obp_names: list[str]) -> dict[str, tuple[str, str]]:
         if not _discovers(setup, parent):
             continue
         for app in _app_urls(parent):
-            if app in APPS:
+            if app in known_apps():
                 name = app if parent == DEFAULT_INSTANCE else f"{parent}-{app}"
                 if name in obp_names:
                     raise ConfigError(f"{name} is both in SENTINEL_INSTANCES and the {app} of {parent}")
@@ -285,7 +286,8 @@ class Config:
             name = setting(key)
             return os.environ[name] if name else default
 
-        monitoring_path = APPS[app].monitoring_path if is_app else ""
+        known = known_apps() if is_app else {}  # the OBP apps, and the services senti.toml lists by app directory entry
+        monitoring_path = known[app].monitoring_path if is_app else ""
         # Senti itself has no url in senti.toml: its instance is at Senti's own page
         ui_host, ui_port = env("SENTINEL_UI_HOST", "127.0.0.1"), int(env("SENTINEL_UI_PORT", "8765"))
         own_url = f"http://{ui_host}:{ui_port}"
@@ -293,7 +295,7 @@ class Config:
         setup = current_setup()
         listed = setup.instance(parent or name) if setup else None
         obp_service = setup.service(listed.service) if listed else None
-        app_service = setup.service(APPS[app].service) if setup and is_app else None
+        app_service = setup.service(known[app].service) if setup and is_app else None
         credentials = listed.credentials if listed else ""
 
         def oidc(key: str, default: str = "") -> str:
@@ -303,14 +305,14 @@ class Config:
         if listed:
             obp_api_source = obp_service.source
             source = app_service.source if app_service else "" if is_app else obp_api_source
-            github_repo = ((app_service and app_service.github_repo) or APPS[app].github_repo if is_app
+            github_repo = ((app_service and app_service.github_repo) or known[app].github_repo if is_app
                            else obp_service.github_repo)
         else:
             obp_api_source = env("OBP_API_SOURCE", "")
-            source = os.environ.get(APPS[app].source_setting, "") if is_app else obp_api_source
-            github_repo = APPS[app].github_repo if is_app else env("OBP_API_GITHUB_REPO", OBP_API_REPO)
+            source = os.environ.get(known[app].source_setting, "") if is_app else obp_api_source
+            github_repo = known[app].github_repo if is_app else env("OBP_API_GITHUB_REPO", OBP_API_REPO)
         if is_app:
-            service, kind = (app_service.name, app_service.kind) if app_service else (APPS[app].service, APPS[app].kind)
+            service, kind = (app_service.name, app_service.kind) if app_service else (known[app].service, known[app].kind)
         else:
             service, kind = (obp_service.name, obp_service.kind) if listed else (OBP_API_SERVICE, OBP_API)
         return cls(
@@ -326,7 +328,7 @@ class Config:
             loki_tenant=setup.loki_tenant if setup else os.environ.get("LOKI_TENANT", ""),
             loki_level_from=setup.loki_level_from if setup else os.environ.get("LOKI_LEVEL_FROM", "text"),
             service_notes=((app_service and app_service.notes)
-                           or APP_NOTES + (f" Its code is in `{APPS[app].folder}/` of its checkout." if APPS[app].folder else "")
+                           or APP_NOTES + (f" Its code is in `{known[app].folder}/` of its checkout." if known[app].folder else "")
                            if is_app else (obp_service.notes + (f" Its code is in `{obp_service.folder}/` of its checkout."
                                                                 if obp_service.folder else "")).strip() if listed else ""),
             obp_base_url=(_app_urls(parent)[app] if is_app else (listed.url or own_url) if listed
@@ -341,7 +343,7 @@ class Config:
             obp_api_url=(Config.from_env(parent).obp_base_url if is_app else (listed.url or own_url) if listed
                          else env("OBP_BASE_URL", "http://localhost:8080").rstrip("/")),
             obp_api_source=source,
-            folder=APPS[app].folder if is_app else obp_service.folder if listed else "",
+            folder=known[app].folder if is_app else obp_service.folder if listed else "",
             obp_api_github_repo=github_repo,
             db_path=in_home(env("SENTINEL_DB", f"sentinel-{name}.db" if named else "sentinel.db")),
             source_db_path=in_home(env("SENTINEL_SOURCE_DB", "sentinel-source.db")),
@@ -385,7 +387,9 @@ class Config:
             coverage_hours=float(env("SENTINEL_COVERAGE_HOURS", "24")),
             build_workflows=(app_service.workflows if app_service else () if is_app
                              else obp_service.workflows if listed else ()),
-            sonarcloud_project="" if is_app else obp_service.sonarcloud if listed else env("SONARCLOUD_PROJECT", ""),
+            # An app's SonarCloud project is its service's in senti.toml (OBP-Frontend's covers its apps, by folder)
+            sonarcloud_project=((app_service.sonarcloud if app_service else "") if is_app
+                                else obp_service.sonarcloud if listed else env("SONARCLOUD_PROJECT", "")),
             image=(app_service.image if app_service else "") if is_app else obp_service.image if listed else "",
         )
 

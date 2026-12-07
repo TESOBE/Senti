@@ -165,3 +165,39 @@ def test_the_folder_reaches_the_instance_and_what_claude_is_told(config, tmp_pat
     (seq,) = Config.all_from_env()
     assert (seq.obp_api_source, seq.folder, seq.fix_worktree) == ("/code/repo", "SeqRust", "/code/repo-sentinel-fixes")
     assert seq.service_notes == "A sequencer. Its code is in `SeqRust/` of its checkout."
+
+
+def test_a_service_named_by_an_app_directory_entry_is_found_and_read_like_an_obp_app(config, monkeypatch, tmp_path, app_directories):
+    (tmp_path / "senti.toml").write_text(SETUP + '''
+[[service]]
+name = "ogcr-app"
+kind = "sveltekit"
+repository = "https://github.com/example/OGCR-App"
+source = "/src/OGCR-App"
+app_directory = "public_ogcr_app_url"
+''')
+    monkeypatch.setenv("PRODUCTION_OIDC_CLIENT_ID", "client")
+    app_directories["https://api.example.com"] = {"public_ogcr_app_url": "https://ogcr-app.example.com/"}
+    production, app, local = Config.all_from_env()
+    assert (app.name, app.service, app.kind, app.sources) == ("obp-api-production-ogcr-app", "ogcr-app", "sveltekit", ("obp-app",))
+    assert (app.obp_base_url, app.monitoring_path, app.obp_api_source, app.obp_api_url) == (
+        "https://ogcr-app.example.com", "/monitoring", "/src/OGCR-App", "https://api.example.com")
+    assert to_toml(load(tmp_path / "senti.toml")).count('app_directory = "public_ogcr_app_url"') == 1
+
+
+def test_an_app_reads_the_sonarcloud_project_its_service_names(config, monkeypatch, tmp_path, app_directories):
+    (tmp_path / "senti.toml").write_text(SETUP.replace('source = "/src/OBP-Frontend"', 'source = "/src/OBP-Frontend"\nsonarcloud = "OpenBankProject_OBP-Frontend"'))
+    monkeypatch.setenv("PRODUCTION_OIDC_CLIENT_ID", "client")
+    app_directories["https://api.example.com"] = {"public_obp_portal_url": "https://portal.example.com"}
+    production, portal, local = Config.all_from_env()
+    assert (portal.sonarcloud_project, portal.folder) == ("OpenBankProject_OBP-Frontend", "apps/portal")
+    assert production.sonarcloud_project == "OpenBankProject_OBP-API"
+
+
+@pytest.mark.parametrize("lines, error", [
+    ('app_directory = "ogcr_app"', "app_directory must be an app directory entry"),
+    ('monitoring_path = "/monitoring"', "monitoring_path needs app_directory"),
+])
+def test_an_app_directory_entry_is_checked(lines, error):
+    with pytest.raises(SetupError, match=error):
+        parse(tomllib.loads(SETUP + f'\n[[service]]\nname = "x"\nkind = "sveltekit"\n{lines}\n'))
