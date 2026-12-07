@@ -8,8 +8,8 @@ senti.toml.bak*
 *.db-wal
 # Copies of a database from before a change to it, such as sentinel-local.db.before-kinds.bak
 *.db.*.bak
-# The secret that masks values in kept log lines (masking.py)
-sentinel-mask.key
+# The secret that masks values in kept log lines, with its lock and the new one while it is written (masking.py)
+sentinel-mask.key*
 .venv/
 .venv-agent/
 __pycache__/

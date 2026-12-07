@@ -20,6 +20,7 @@ import threading
 import time
 from pathlib import Path
 
+from .masking import KEY_FILE
 from . import held
 from .config import Config
 from .context import WRITING, service_context
@@ -209,6 +210,15 @@ def describe(event: dict, full: bool = False) -> list[tuple[str, str]]:
     return [(kind, text[:FULL_TEXT_MAX if full else STEP_TEXT_MAX]) for kind, text in steps]
 
 
+def secret_rules() -> list[str]:
+    """Deny rules for Senti's secrets, given to every Claude run: the .env file and its backups (credentials) and the
+    key that masks log samples (masking.py). Senti's own code reads them; no run needs to, and a Read deny rule also
+    keeps them out of Grep and Glob. A path that starts with // is absolute in a permission rule."""
+    folder = str(home())
+    paths = [f"/{folder}/.env*", f"/{folder}/{KEY_FILE}*"]  # the key, the new one while it is written, and its lock
+    return [f"{tool}({path})" for path in paths for tool in ("Read", "Edit")]
+
+
 def run_claude(cmd: list[str], env: dict, timeout_minutes: int, on_step, stopped: threading.Event,
                set_process=lambda process: None, full: bool = False, stdin_text: str | None = None,
                result_max: int = 2000) -> tuple[str | None, float | None, str | None, str | None]:
@@ -219,7 +229,8 @@ def run_claude(cmd: list[str], env: dict, timeout_minutes: int, on_step, stopped
     standard input, for a prompt too long for the command line; the result text is cut at `result_max`."""
     error, cost, result, model = None, None, None, None
     timed_out = threading.Event()
-    cmd = [cmd[0], "--append-system-prompt", WRITING, *cmd[1:]]  # every run writes what a person reads in plain English
+    # Every run writes what a person reads in plain English, and may not read or change Senti's secrets
+    cmd = [cmd[0], "--append-system-prompt", WRITING, "--disallowedTools", *secret_rules(), *cmd[1:]]
     try:
         with tempfile.TemporaryFile("w+") as stderr:
             process = subprocess.Popen(

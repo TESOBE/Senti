@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS observations (
 );
 CREATE INDEX IF NOT EXISTS observations_bucket ON observations(bucket_start);
 
--- A few examples per signature, for the analyst to read: the lines as logged, masked (masking.py) before they are stored.
+-- The latest few examples per signature, for the analyst to read: the lines as logged, masked (masking.py) before they are stored.
 CREATE TABLE IF NOT EXISTS samples (
     id           INTEGER PRIMARY KEY,
     signature_id TEXT NOT NULL REFERENCES signatures(id),
@@ -342,7 +342,8 @@ CREATE TABLE IF NOT EXISTS coverage_runs (
 );
 """
 
-SAMPLES_PER_SIGNATURE = 5
+SAMPLES_PER_SIGNATURE = 5  # the latest lines kept for each signature
+SAMPLE_SPACING_SECONDS = 600  # how long after the newest kept line a new one replaces the oldest
 TREND_WEIGHTS = {"new": 1.5, "rising": 1.3, "stable": 1.0, "falling": 0.6}
 VERDICTS = ("relevant", "important", "urgent", "acted", "dismissed", "later", "fixed")
 GRADES = ("relevant", "important", "urgent")  # how much a finding matters to the person; its status stays as it is
@@ -396,6 +397,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA secure_delete=ON")  # what is deleted (old log lines) is overwritten in the file, not just let go
         self.db.executescript(SCHEMA)
         if "previous_status" not in {r[1] for r in self.db.execute("PRAGMA table_info(feedback)")}:
             self.db.execute("ALTER TABLE feedback ADD COLUMN previous_status TEXT")
@@ -474,7 +476,6 @@ class Store:
         rows = self.db.execute("SELECT id, message FROM samples WHERE id > ? ORDER BY id", (upto,)).fetchall()
         if not rows:
             return
-        self.db.execute("PRAGMA secure_delete=ON")
         for r in rows:
             masked = mask(r["message"])
             if masked != r["message"]:
@@ -595,11 +596,15 @@ class Store:
                ON CONFLICT(signature_id, bucket_start) DO UPDATE SET count = count + 1""",
             (sig.id, bucket_start),
         )
-        kept = self.db.execute("SELECT COUNT(*) FROM samples WHERE signature_id = ?", (sig.id,)).fetchone()[0]
-        if kept < SAMPLES_PER_SIGNATURE:
+        # The latest few lines, spread out in time: a new one replaces the oldest once SAMPLE_SPACING_SECONDS have
+        # passed since the newest, so a burst does not replace them all and old lines (and what is in them) go by themselves
+        kept, newest = self.db.execute("SELECT COUNT(*), MAX(ts) FROM samples WHERE signature_id = ?", (sig.id,)).fetchone()
+        if kept < SAMPLES_PER_SIGNATURE or ts - newest >= SAMPLE_SPACING_SECONDS:
             self.db.execute(
                 "INSERT INTO samples (signature_id, ts, message) VALUES (?, ?, ?)", (sig.id, ts, mask(raw)[:4000])
             )
+            self.db.execute("DELETE FROM samples WHERE signature_id = ? AND id NOT IN (SELECT id FROM samples WHERE "
+                            "signature_id = ? ORDER BY ts DESC, id DESC LIMIT ?)", (sig.id, sig.id, SAMPLES_PER_SIGNATURE))
 
     def record_telemetry(self, ts: int, api_instance_id: str | None, git_commit: str | None, values: list[tuple]) -> None:
         cur = self.db.execute(
@@ -637,6 +642,7 @@ class Store:
         self.db.execute("DELETE FROM telemetry_snapshots WHERE ts < ?", (cutoff,))
         self.db.execute("DELETE FROM observations WHERE bucket_start < ?", (cutoff,))
         self.db.execute("DELETE FROM polls WHERE ts < ?", (cutoff,))
+        self.db.execute("DELETE FROM samples WHERE ts < ?", (cutoff,))  # lines of problems not seen since
         self.db.execute("DELETE FROM metric_buckets WHERE bucket_start < ?", (cutoff,))
         self.db.execute("DELETE FROM analysis_runs WHERE started_at < ? AND status != 'running'", (cutoff,))
 
