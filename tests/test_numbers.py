@@ -151,6 +151,17 @@ def test_a_feature_requests_buttons_are_a_findings(config, monkeypatch):
         assert shown["tests"] == 0 and shown["parts"][0]["fix_status"] == "queued"
         status, data = http(port, "POST", f"/api/findings/{requested}/feedback", {"verdict": "dismissed"}, headers)
         assert status == 409  # a part is queued: not removed
+        # The finding's To commit buttons act on its current part: Move to front here, as it is queued
+        status, data = http(port, "POST", f"/api/findings/{requested}/fix/front", {}, headers)
+        part_id = next(r for r in wanted.requests(config) if r["id"] == requested)["parts"][0]["id"]
+        assert status == 200 and json_module.loads(data) == {"moved": part_id}
+        from senti import web
+        store = Store(config.db_path)
+        shown = next(f for f in web.findings(store, config) if f["id"] == requested)
+        store.close()
+        assert (shown["fix_status"], shown["fix_message"], shown["fix_tests"]) == ("queued", "Add the export", 0)
+        status, data = http(port, "POST", f"/api/findings/{requested}/fix/stage", {}, headers)
+        assert status == 409 and "not staged" in json_module.loads(data)["error"]
     finally:
         httpd.shutdown()
         httpd.server_close()

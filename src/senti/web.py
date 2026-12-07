@@ -448,8 +448,14 @@ def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]
             if request["state"] == "building":  # its current part, queued or being built
                 part = next((p for p in request["parts"] if p["fix_status"] in ("queued", "running")), None)
                 place = ("suggested", part["fix_status"] if part else None)
-            snoozed = item["status"] == "later" and not (place and place[1])  # Skip for now, until it comes back
+            snoozed = item["status"] == "later" and not (place and place[1])  # Snooze, until it comes back
             item["status"], item["fix_status"] = (item["status"], None) if snoozed else place or (item["status"], None)
+            # Its current part's fix, in a finding's fields: the page's To commit panel and buttons show and act on it
+            if part := wanted.current_part(request["parts"]):
+                item.update(fix=part["fix"], fix_at=part["fix_at"], fix_message=part["fix_message"] or part["title"],
+                            fix_files=part["fix_files"], fix_index=part.get("index"), fix_by_hand=part.get("fix_by_hand"),
+                            by_hand_path=part.get("by_hand_path"), fix_tests=request["tests"],
+                            fix_progress=part.get("progress"))
         elif item["kind"] == "observation" and (seen := observed.get(item["id"])):
             item["observation"] = seen
             # Done once the analyst looked into it, unless the person rated, skipped or fixed it themselves
@@ -662,6 +668,11 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return
             if log := FIX_LOG_PATH.match(path):
                 if config := self._instance():
+                    if self._kind(config, int(log.group(1))) == "feature":  # what Claude did for its current part
+                        try:
+                            return self._json(HTTPStatus.OK, wanted.log_of(config, wanted.current_part_id(config, int(log.group(1)))))
+                        except ValueError:
+                            return self._json(HTTPStatus.OK, [])
                     self._json(HTTPStatus.OK, self._with_store(config, lambda s: fixer.log_of(s, int(log.group(1)))))
                 return
             if lines := LINES_PATH.match(path):
@@ -847,6 +858,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     act = {"stage": fixer.stage, "unstage": fixer.unstage, "commit": fixer.commit,
                            "discard": fixer.take_back, "front": fixer.to_front}[action.group(2)]
                     finding_id = int(action.group(1))
+                    if self._kind(config, finding_id) == "feature":  # a feature request: the same, on its current part
+                        act = {"stage": wanted.stage, "unstage": wanted.unstage, "commit": wanted.commit,
+                               "discard": wanted.take_back, "front": wanted.to_front}[action.group(2)]
+                        try:
+                            finding_id = wanted.current_part_id(config, finding_id)
+                        except ValueError as e:
+                            return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
                     try:
                         length = int(self.headers.get("Content-Length") or 0)
                         body = json.loads(self.rfile.read(min(length, MAX_BODY_BYTES)) or b"{}")
@@ -857,7 +875,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                         return self._json(HTTPStatus.BAD_REQUEST, {"error": "message must be text."})
                     try:
                         if action.group(2) == "commit":
-                            return self._json(HTTPStatus.OK, fixer.commit(config, finding_id, message))
+                            return self._json(HTTPStatus.OK, act(config, finding_id, message))
                         return self._json(HTTPStatus.OK, act(config, finding_id))
                     except ValueError as e:
                         return self._json(HTTPStatus.CONFLICT, {"error": str(e)})

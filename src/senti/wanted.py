@@ -390,6 +390,28 @@ def record(config: Config, part_id: int, status: str, answer: str | None, front:
         store.close()
 
 
+def current_part(parts: list[dict]) -> dict | None:
+    """The part a feature request's buttons act on, as a finding's act on its fix: the one staged, else being built,
+    else queued, else the latest one tried."""
+    for status in ("staged", "running", "queued"):
+        if part := next((p for p in parts if p["fix_status"] == status), None):
+            return part
+    tried = [p for p in parts if p["fix_status"]]
+    return max(tried, key=lambda p: p["fix_at"] or 0) if tried else None
+
+
+def current_part_id(config: Config, wanted_id: int) -> int:
+    """The id of the part the request's Stage, Unstage, Commit, Discard and Move to front act on."""
+    store = Store(config.db_path)
+    try:
+        part = current_part(_parts(store, wanted_id))
+    finally:
+        store.close()
+    if part is None:
+        raise ValueError("No part of it has been built yet: press Fix this")
+    return part["id"]
+
+
 def build_it(config: Config, wanted_id: int, tests: bool = True, first: bool = False) -> dict:
     """Fix this on a feature request or goal step (the finding's buttons, on the main page): build it, with or without
     tests, Start or Carry on as its state needs; `first` (Urgent) puts its part at the front of the queue."""

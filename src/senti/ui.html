@@ -80,7 +80,8 @@ details.more > summary { cursor: pointer; color: var(--muted); font-size: 14px; 
 /* Focus: the last column, what the person wants Senti to look at first for that service */
 .fleet td.focus { white-space: normal; padding-left: 8px; border-left: 1px solid var(--line); min-width: 280px; }
 .fleet td.focus .row { display: flex; align-items: flex-start; gap: 8px; }
-.fleet td.focus textarea { flex: 1; min-width: 260px; margin: 0; padding: 6px 8px; font-size: 13px; }
+/* Big enough to read a focus of a few sentences; drag its corner to make it bigger, in both directions */
+.fleet td.focus textarea { flex: 1 1 auto; min-width: 360px; min-height: 5.5em; margin: 0; padding: 6px 8px; font-size: 13px; resize: both; }
 .fleet td.focus .save { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);
   white-space: nowrap; }
 .fleet td.focus .save button { min-height: 32px; margin: 0; }
@@ -520,7 +521,7 @@ footer.from a { color: inherit; }
         <button type="button" autocomplete="off" data-verdict="relevant" data-testid="grade-relevant" title="Worth fixing">Relevant</button>
         <button type="button" autocomplete="off" data-verdict="important" data-testid="grade-important" title="Worth fixing soon; counts twice in what Senti learns">Important</button>
         <button type="button" autocomplete="off" data-verdict="urgent" data-testid="grade-urgent" title="Fix first: also puts it at the head of the Fix this queue">Urgent</button>
-        <button type="button" autocomplete="off" data-verdict="later" data-testid="grade-later" title="Brings it back later">Skip for now</button>
+        <button type="button" autocomplete="off" data-verdict="later" data-testid="grade-later" title="Puts it away for a while; it comes back by itself">Snooze</button>
         <button type="button" autocomplete="off" data-verdict="dismissed" data-testid="grade-dismissed" title="Hides it and its log messages for good">Dismiss</button>
       </div>
       <div class="respond">
@@ -531,16 +532,16 @@ footer.from a { color: inherit; }
           <p><b id="d-reply-who">Senti: </b><span id="d-reply"></span></p>
           <p class="previous" id="d-comments-count" hidden></p>
         </div>
-        <label for="comment">Comment or question for Senti <span>(Senti answers it, and does what you ask: rate, skip, dismiss, mark fixed, rescan or fix again)</span></label>
+        <label for="comment">Comment or question for Senti <span>(Senti answers it, and does what you ask: rate, snooze, dismiss, mark fixed, rescan or fix again)</span></label>
         <textarea id="comment" rows="2" maxlength="2000"></textarea>
         <div class="actions">
           <div class="act"><button type="button" autocomplete="off" data-verdict="comment" title="Keeps your comment with the finding">Save comment</button></div>
           <div class="act" id="fix-off-row" hidden><span class="desc full" id="fix-off"></span></div>
           <div class="act" id="fix-row"><button type="button" class="primary" id="fix-btn" title="Claude fixes and tests it; Senti stages it in your working tree">Fix this</button></div>
           <div class="act" id="fix-fast-row"><button type="button" id="fix-fast-btn" title="The same without running tests; CI runs them once you push">Fix this without tests</button></div>
-          <div class="act not-feature" id="fix-front-row" hidden><button type="button" id="fix-front-btn" data-testid="fix-front-btn" title="Fix this one next, ahead of everything queued before it. Only a fix for a failing build goes ahead of it.">Move to front</button></div>
+          <div class="act" id="fix-front-row" hidden><button type="button" id="fix-front-btn" data-testid="fix-front-btn" title="Fix this one next, ahead of everything queued before it. Only a fix for a failing build goes ahead of it.">Move to front</button></div>
           <!-- What the latest fix came to: moved under Fix this or Fix this without tests, whichever made it -->
-          <div class="outcome not-feature" id="fix-outcome" hidden>
+          <div class="outcome" id="fix-outcome" hidden>
             <p class="now" id="d-fix-now" data-testid="fix-now" hidden></p>
             <p class="previous" id="d-fixing" hidden></p>
             <div class="staged" id="d-staged" hidden>
@@ -690,8 +691,8 @@ const TABS = [
 ];
 // Your ratings, whatever stage the finding is at: each a tab after the stages
 const RATED_TABS = [['urgent', 'Urgent'], ['important', 'Important'], ['relevant', 'Relevant'],
-                    ['later', 'Skipped'], ['dismissed', 'Dismissed']].map(([rating, label]) => [`rated-${rating}`, label, rating]);
-const RATED_LABEL = { urgent: 'Urgent', important: 'Important', relevant: 'Relevant', later: 'Skipped for now', dismissed: 'Dismissed' };
+                    ['later', 'Snoozed by you'], ['dismissed', 'Dismissed']].map(([rating, label]) => [`rated-${rating}`, label, rating]);
+const RATED_LABEL = { urgent: 'Urgent', important: 'Important', relevant: 'Relevant', later: 'Snoozed', dismissed: 'Dismissed' };
 // Where a finding came from (store.source_of): the From filter above the tabs shows only one source's findings
 const SOURCES = [['sonarcloud', 'SonarCloud', "SonarCloud's security and reliability issues in the code"],
                  ['build', 'Build', 'A failing GitHub Actions run'],
@@ -1105,6 +1106,7 @@ function render() {
   $('d-summary').hidden = !current.summary;
   $('detail').classList.toggle('item', isItem(current));
   $('detail').classList.toggle('feature', current.kind === 'feature');
+  dismissLabel(current.kind === 'feature');
   if (current.kind === 'observation') renderItem(current);  // its own main column; the side panel is a finding's
   if (current.kind === 'feature') {  // a feature request or observation: its own detail, none of a finding's
     $('d-when').textContent = `Added ${fmtDate(current.created_at)}`;
@@ -1182,7 +1184,7 @@ const REQUEST_STATES = { planning: 'Claude is planning it', failed: 'Could not b
   planned: 'Planned: press Fix this to build it', building: 'Being built', waiting: 'A part is staged: review it, then Commit or Discard',
   stopped: 'Stopped: press Fix this to carry on',
   done: 'Done: every part is committed' };
-const PART_STATES = { queued: 'Queued', running: 'Being built', staged: 'Staged in your working tree', committed: 'Committed',
+const PART_STATES = { queued: 'Queued', running: 'Being built', staged: 'Staged in your working tree: see To commit on the right', committed: 'Committed',
   discarded: 'Discarded', failed: 'Not built', skipped: 'Found done already' };
 
 function itemState(f) {
@@ -1190,42 +1192,30 @@ function itemState(f) {
   return (f.request && REQUEST_STATES[f.request.state]) || itemName(f);
 }
 
-// A button that posts to `path`, then shows the findings again; what went wrong goes in `said`
-function itemButton(label, path, body, said, title) {
-  const b = el('button', { type: 'button', textContent: label, title: title || '' });
-  b.addEventListener('click', async () => {
-    b.disabled = true;
-    said.textContent = '';
-    try {
-      await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body()) });
-      state.findings = await api('/api/findings');
-      render();
-      pollWhileRunning(state.selected, 'fix_status');  // a part queued or being built: follow it
-    } catch (e) {
-      said.textContent = e.message;
-    } finally {
-      b.disabled = false;
-    }
-  });
-  return b;
+// Dismiss on a feature request deletes it, so it says Delete there
+function dismissLabel(deletes) {
+  const b = document.querySelector('.grades button[data-verdict="dismissed"]');
+  b.textContent = deletes ? 'Delete' : 'Dismiss';
+  b.title = deletes ? 'Deletes it, with its plan and parts; commits made for it stay in git' : 'Hides it and its log messages for good';
 }
 
 // A feature request's side panel is a finding's: its rating shown, Fix this builds it, a comment plans it again
 function renderFeatureSide(f) {
+  dismissLabel(true);
   document.querySelectorAll('.grades button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.verdict === f.rating)));
   const fb = f.feedback;
   $('d-previous').hidden = !fb;
   if (fb) $('d-previous').textContent = fb.verdict === 'comment' ? `Last comment ${fmtDate(fb.ts)}: “${fb.comment}”`
     : `Marked ${fb.verdict} on ${fmtDate(fb.ts)}`;
   $('d-exchange').hidden = true;
+  renderFix(f);  // a finding's Fix this and To commit panel, on its current part (web.placed_items)
   const r = f.request || {};
-  const building = ['queued', 'running', 'staged'].includes(f.fix_status);
-  const ready = ['planned', 'stopped'].includes(r.state);
-  $('fix-btn').textContent = building ? FIX_STATUS[f.fix_status] : r.state === 'stopped' ? 'Fix this (carry on)' : 'Fix this';
-  $('fix-btn').disabled = $('fix-fast-btn').disabled = !ready;
-  $('fix-btn').title = ready ? 'Claude builds it part by part; Senti stages each part for you to commit'
-    : r.state === 'planning' ? 'Claude is still planning it' : building ? 'It is being built' : 'Save a comment to plan it again';
-  $('fix-fast-btn').title = 'The same without running tests; CI runs them once you push';
+  if (!f.fix_status && !['planned', 'stopped'].includes(r.state)) {  // nothing to build yet, or all of it is built
+    $('fix-btn').disabled = $('fix-fast-btn').disabled = true;
+    $('fix-btn').title = $('fix-fast-btn').title = r.state === 'planning' ? 'Claude is still planning it'
+      : r.state === 'done' ? 'Every part is committed' : 'Save a comment to plan it again';
+  }
+  if (r.state === 'stopped') $('fix-btn').textContent = 'Fix this (carry on)';
 }
 
 function renderItem(f) {
@@ -1253,24 +1243,7 @@ function renderItem(f) {
       if (p.fix_status === 'running' && p.progress) text += `, started ${ago(Date.now() / 1000 - p.progress.started)}. Now: ${p.progress.step}`;
       li.append(el('p', { className: 'meta', textContent: text }));
     }
-    if (p.fix && !['queued', 'running'].includes(p.fix_status)) li.append(el('p', { className: 'previous', textContent: p.fix }));
-    if (p.fix_status === 'staged') {
-      const partSaid = el('span', { className: 'said status error' });
-      li.append(el('p', { className: 'meta', textContent: `Files: ${p.fix_files.join(', ')}`
-        + (p.index === 'unstaged' ? ' (unstaged: press Stage before Commit)' : p.index === 'partly' ? ' (partly staged)' : '') }));
-      if (p.fix_by_hand) {
-        li.append(el('p', { className: 'meta' }, ['Run this script yourself before you commit. Senti never runs it. It stages what it changes: ',
-                                                   el('code', { textContent: `bash ${p.by_hand_path}` })]),
-                  el('details', {}, [el('summary', { textContent: 'The script' }), el('pre', { className: 'commands', textContent: p.fix_by_hand })]));
-      }
-      const message = el('input', { type: 'text', value: p.fix_message || p.title, 'aria-label': 'Commit message' });
-      li.append(el('label', { textContent: 'Commit message' }), message, el('div', { className: 'actions' }, [
-        itemButton('Stage', `/api/wanted/parts/${p.id}/stage`, () => ({}), partSaid, 'git add its files again, with your changes'),
-        itemButton('Unstage', `/api/wanted/parts/${p.id}/unstage`, () => ({}), partSaid),
-        itemButton('Commit', `/api/wanted/parts/${p.id}/commit`, () => ({ message: message.value }), partSaid, 'Commit it, then Senti builds the next part'),
-        itemButton('Discard', `/api/wanted/parts/${p.id}/discard`, () => ({}), partSaid, 'Take it back out of your working tree; the request stops until Carry on'),
-        partSaid]));
-    }
+    if (p.fix && !['queued', 'running', 'staged'].includes(p.fix_status)) li.append(el('p', { className: 'previous', textContent: p.fix }));
     return li;
   });
   box.replaceChildren(
@@ -2141,7 +2114,10 @@ async function respond(verdict) {
   const id = state.selected;
   if (id == null) return;
   if (verdict === 'fixed' && !confirm(`Mark #${id} as fixed? It moves to Done.`)) return;
-  if (verdict === 'dismissed' && !confirm(`Dismiss #${id}? It and its log messages are hidden for good; this cannot be undone.`)) return;
+  const deleting = state.findings.find((x) => x.id === id)?.kind === 'feature';  // Dismiss on a feature request deletes it
+  if (verdict === 'dismissed' && !confirm(deleting
+    ? `Delete #${id}? Its plan and parts are deleted; commits made for it stay in git. This cannot be undone.`
+    : `Dismiss #${id}? It and its log messages are hidden for good; this cannot be undone.`)) return;
   const buttons = document.querySelectorAll('button[data-verdict]');
   buttons.forEach((b) => { b.disabled = true; });
   const rated = state.findings.find((x) => x.id === id);
@@ -2161,12 +2137,13 @@ async function respond(verdict) {
     // Recorded: the buttons work again, and the page says so, now; not after the list below, which can take a while
     // to load (each committed fix is looked up in git). So the next comment can be written and saved straight away.
     buttons.forEach((b) => { b.disabled = false; });
-    const said = { relevant: 'Relevant', important: 'Important', urgent: 'Urgent', later: 'Skip for now', dismissed: 'Dismiss',
+    const said = { relevant: 'Relevant', important: 'Important', urgent: 'Urgent', later: 'Snooze', dismissed: 'Dismiss',
                    fixed: 'Should be fixed now' }[verdict] || verdict;
     const queue = verdict !== 'urgent' ? ''
       : done.not_queued ? ` Not queued for fixing: ${done.not_queued}`
       : ' It is at the head of the Fix this queue; Undo leaves it there.';
-    setStatus(verdict !== 'comment' ? `Recorded “${said}” for #${id}.${queue}`
+    setStatus(deleting && verdict === 'dismissed' ? `Deleted #${id}.`
+      : verdict !== 'comment' ? `Recorded “${said}” for #${id}.${queue}`
       : done.planning ? `Comment saved for #${id}. Claude plans it again with your comment.`
       : done.not_planned ? `Comment saved for #${id}. Not planned again: ${done.not_planned}`
       : done.not_answered ? `Comment saved for #${id}. Senti cannot answer it here: ${done.not_answered}`
@@ -2290,7 +2267,7 @@ function instanceButton(i, label) {
 const focusCells = new Map();
 function focusCell(service) {
   if (focusCells.has(service)) return focusCells.get(service);
-  const box = el('textarea', { rows: 2, maxLength: state.focusMax, spellcheck: true, value: state.focus[service] || '',
+  const box = el('textarea', { rows: 4, maxLength: state.focusMax, spellcheck: true, value: state.focus[service] || '',
     placeholder: 'What should Senti look at first?', ariaLabel: `Focus for ${service}` });
   const note = el('span', {});
   const save = el('button', { type: 'button', textContent: 'Save' });
