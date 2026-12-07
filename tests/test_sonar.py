@@ -117,3 +117,24 @@ def test_the_bugs_and_vulnerabilities_that_set_the_ratings_are_kept_whatever_the
     assert [(k["rule"], k["quality"], k["severity"]) for k in kept] == [("s:7", "RELIABILITY", "MEDIUM"),
                                                                        ("s:8", "SECURITY", "BLOCKER")]
     assert "sets SonarCloud's Security rating" in kept[1]["where"]
+
+
+def test_a_monorepos_project_is_split_between_its_services_by_folder(config):
+    manager = replace(config, name="local-manager", service="api-manager", sonarcloud_project="P", folder="apps/api-manager")
+    portal = replace(config, name="local-portal", service="portal", sonarcloud_project="P", folder="apps/portal")
+    other_portal = replace(portal, name="apisandbox-portal")  # a second instance of the portal: not read again
+    chosen = sonar.instances([manager, portal, other_portal])
+    assert [c.name for c in chosen] == ["local-manager", "local-portal"]
+    owns_manager, owns_portal = sonar.owner(chosen, manager), sonar.owner(chosen, portal)
+    assert owns_manager("apps/api-manager/src/lib/a.ts") and not owns_manager("apps/portal/src/lib/a.ts")
+    assert owns_portal("apps/portal/src/lib/a.ts") and not owns_portal("apps/api-manager/src/lib/a.ts")
+    # Shared code, the root and the workflows go to the first service naming the project
+    assert owns_manager("packages/shared/src/x.ts") and owns_manager(".github/workflows/build.yml")
+    assert not owns_portal("packages/shared/src/x.ts")
+
+
+def test_javascript_tests_are_tests_and_its_src_is_main_code():
+    assert sonar.TEST_CODE.search("apps/portal/test/unit/a.test.ts") and sonar.TEST_CODE.search("apps/portal/src/lib/a.spec.ts")
+    assert sonar.TEST_CODE.search("obp-api/src/test/scala/A.scala") and not sonar.TEST_CODE.search("apps/portal/src/lib/a.ts")
+    assert sonar.MAIN_CODE.search("apps/portal/src/lib/a.ts") and sonar.MAIN_CODE.search("obp-api/src/main/scala/A.scala")
+    assert not sonar.MAIN_CODE.search(".github/workflows/build.yml")

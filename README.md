@@ -71,7 +71,7 @@ checks, even where the logs show nothing wrong.
   Relevant, Important and Urgent say how much a finding matters to you and leave it where it is; on the page,
   Urgent also puts it at the head of the Fix this queue. The Your ratings tabs (Urgent, Important, Relevant,
   Skipped, Dismissed) list every finding you gave that rating, whatever stage it is at; on the Urgent, Important and
-  Relevant tabs, Fix all queues Fix this, with tests, for each of them it has not been tried on, and Fix all without tests does the same without running tests. Later is Skip for now
+  Relevant tabs, Fix all queues Fix this, with tests, for each of them it has not been tried on, and Fix all without tests does the same without running tests. Later is Snooze
   on the page. `acted` means someone tried
   to act on the suggestion; the analyst then checks whether the problem went away. Dismissing a finding also
   hides its signatures from future summaries.
@@ -198,6 +198,10 @@ Senti reads what it watches from `senti.toml` in its working directory (or the f
 A service can also be read through Prometheus and Loki. Name the servers in `[prometheus] url` and `[loki] url`, the service's `sources` (for example `["prometheus", "loki"]`, or `["obp", "prometheus"]` for OBP-API, where each kind of data comes from the first source that offers it), and on each instance which of the data is its own: `prometheus = 'job="shop",instance="shop-1:9464"'` (label matchers) and `loki = '{app="shop",env="production"}'` (a stream selector). `PROMETHEUS_TOKEN` and `LOKI_TOKEN` in `.env`, if set, are sent as bearer tokens. A Loki with `auth_enabled` needs its tenant: `tenant = "1"` in `[loki]` is sent as `X-Scope-OrgID`. By default a level's lines are those whose text names the level; with `level_from = "detected_level"` in `[loki]` (Loki 3) they are the lines Loki itself gives that level, so a line that only mentions the word does not count. Colour codes in the lines are removed. A service read only this way needs no OIDC client.
 
 Senti can watch itself: a service with `kind = "python"` and `sources = ["senti"]`, and an instance of it with no `url` and no credentials (`senti.example.toml` shows one): its address is Senti's own page (`SENTINEL_UI_HOST`, `SENTINEL_UI_PORT`). The `senti` source reads Senti's own warning and error lines from memory, as `senti run` writes them, and the commit Senti runs from its checkout. It signs in nowhere and is in no OBP-API's app directory. Its findings are about Senti's own code, and the Changes page lists Senti's checkout too.
+
+One SonarCloud project can cover several services of a monorepo, such as OBP-Frontend's apps: give each service the same `sonarcloud`. Each then keeps the issues in its own folder (`apps/portal` for the Portal), and the first of them, in the order Senti lists them, also keeps those in no service's folder, such as the shared code, the root and the workflows. Each project is read into the first instance of each service.
+
+An app that OBP-API lists in its app directory but that Senti does not know, such as a project's own app, can be watched like the OBP apps: give its service `app_directory = "public_<name>_url"`, the app directory entry with its URL, and, when it serves its log cache and Telemetry somewhere other than `/monitoring`, `monitoring_path`. Senti then finds it in each OBP-API instance's app directory, reads it with that instance's token, and needs no instance of it in `senti.toml`. The app must serve `GET <monitoring_path>/log-cache/{level}` and `GET <monitoring_path>/telemetry` as the OBP apps do, guarded by the same OBP Roles.
 
 Senti can also review the code of a service it cannot watch, such as a program that runs on a device out of its reach: give the service `sources = ["code"]` and an instance of it with no `url` and no credentials. The `code` source reads nothing over the network, only the commit checked out in the service's `source`. With no logs to follow, the analyst of that instance reviews the code itself instead: a few files each run, the most important and most recently changed first, and it raises only what it can point to in the code, each finding starting "Whilst reading the source code at <commit> I noticed". When only part of a repository is the service's code, set `source` to the checkout and `folder` to where the code is in it (`folder = "server"`): Fix this then works in a worktree of the whole checkout and builds in that folder, and Claude is told where the code is. A Rust service (kind `rust-tracing`) is fixed with cargo, run in its folder: `cargo check --all-targets` to compile the code and its tests, and `cargo test -- <names>` for the tests that cover a change. Only its default features are built, so the system libraries they need must be installed where Senti runs.
 
@@ -341,7 +345,7 @@ What Senti is working on now (a fix, a plan, a probe, a reply, Look again, a swe
 
 `senti run` (or `senti ui` on its own) serves a page on http://127.0.0.1:8765 (`SENTINEL_UI_HOST`, `SENTINEL_UI_PORT`) listing
 the findings by status, each with its evidence, the files in OBP-API and the suggested change. Relevant, Important,
-Urgent, Skip for now, Dismiss and Should be fixed now record the same feedback as `senti feedback`.
+Urgent, Snooze, Dismiss and Should be fixed now record the same feedback as `senti feedback`.
 A fix Fix this has staged in your checkout shows Stage (git add its files again, with your changes), Commit (with
 Claude's message: one short line in plain English; only the fix's files) and Discard, and the same git commands to
 run yourself. Senti commits only when you press Commit. If Senti runs as another user than you, set

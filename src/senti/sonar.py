@@ -36,8 +36,11 @@ CHECK_SECONDS = 3600  # SonarCloud analyses on each push, so an hour is soon eno
 PAGE_SIZE = 500
 MAX_PAGES = 4  # 2000 issues: the filters keep far fewer than that
 KEY_PREFIX = "sonar:"
-TEST_CODE = re.compile(r"(^|/)src/test/")
-MAIN_CODE = re.compile(r"(^|/)src/main/")  # elsewhere (scripts, workflows, Docker files) counts for one less
+# Tests: a JVM project's src/test/, and a JavaScript project's test/ folders and *.test.ts / *.spec.ts files
+TEST_CODE = re.compile(r"(^|/)(src/)?tests?/|\.(test|spec)\.[cm]?[jt]sx?$")
+# Main code: a JVM project's src/main/, or a JavaScript project's src/; elsewhere (scripts, workflows, Docker files)
+# counts for one less
+MAIN_CODE = re.compile(r"(^|/)src/")
 IMPACT = {"BLOCKER": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2, "INFO": 1}
 CATEGORY = {"SECURITY": "security", "RELIABILITY": "reliability", "MAINTAINABILITY": "readability"}
 FILE_NAMES_LISTED = 12  # lines named in a finding's files, at most
@@ -205,29 +208,49 @@ def record(config: Config, project: str, made: list[dict]) -> dict:
     return {"added": len(keys - before), "updated": len(keys & before), "fixed": len(gone)}
 
 
-def check(config: Config) -> dict:
+def check(config: Config, owns=None) -> dict:
+    """Read the project's issues into `config`'s findings: those whose path `owns(path)` takes, or all of them."""
     kept, pr = fetch(config.sonarcloud_project, config.obp_api_source)
+    if owns:
+        kept = [k for k in kept if owns(k["path"])]
     done = record(config, config.sonarcloud_project, findings(config.sonarcloud_project, kept))
     return {**done, "pull_request": pr["key"] if pr else None}
 
 
 def instances(configs: list[Config]) -> list[Config]:
-    """For each SonarCloud project, the first instance that names it."""
+    """For each SonarCloud project, the first instance of each service that names it: one project can cover several
+    services of a monorepo (OBP-Frontend's apps), each in its own folder."""
     seen, chosen = set(), []
     for c in configs:
-        if c.sonarcloud_project and c.sonarcloud_project not in seen:
-            seen.add(c.sonarcloud_project)
+        if c.sonarcloud_project and (c.sonarcloud_project, c.service) not in seen:
+            seen.add((c.sonarcloud_project, c.service))
             chosen.append(c)
     return chosen
+
+
+def owner(chosen: list[Config], config: Config):
+    """Which of the project's issues `config` keeps: those in its folder; the first one also keeps those in no
+    service's folder (a monorepo's shared code, its root and its workflows)."""
+    same = [c for c in chosen if c.sonarcloud_project == config.sonarcloud_project]
+    folders = [c.folder.strip("/") + "/" for c in same if c.folder]
+    mine = config.folder.strip("/") + "/" if config.folder else ""
+    first = bool(same) and same[0].name == config.name
+
+    def owns(path: str) -> bool:
+        if mine and path.startswith(mine):
+            return True
+        return first and not any(path.startswith(f) for f in folders)
+    return owns
 
 
 def check_forever(configs: list[Config], stopped: threading.Event) -> None:
     delay = 30  # the first check soon after Senti starts
     while not stopped.wait(delay):
         delay = CHECK_SECONDS
-        for config in instances(configs):
+        chosen = instances(configs)
+        for config in chosen:
             try:
-                done = check(config)
+                done = check(config, owner(chosen, config))
                 logger.info("SonarCloud %s (%s): %s", config.sonarcloud_project, config.name, done)
             except (httpx.HTTPError, ValueError, KeyError) as e:
                 logger.warning("Could not read SonarCloud %s: %s", config.sonarcloud_project, e)

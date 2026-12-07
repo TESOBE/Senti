@@ -264,7 +264,8 @@ def cmd_feedback(args, config: Config, store: Store) -> None:
 def cmd_sonar(args, config: Config, store: Store) -> None:
     if not config.sonarcloud_project:
         raise SystemExit("Set SONARCLOUD_PROJECT (e.g. OpenBankProject_OBP-API) to read SonarCloud.")
-    done = sonar.check(config)
+    chosen = sonar.instances(Config.all_from_env())  # the others naming the project keep their own folders' issues
+    done = sonar.check(config, sonar.owner(chosen, config))
     pr = f", including new issues on pull request {done['pull_request']}" if done["pull_request"] else ""
     print(f"SonarCloud {config.sonarcloud_project}: {done['added']} findings added, {done['updated']} updated, "
           f"{done['fixed']} marked fixed{pr}.")
