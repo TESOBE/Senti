@@ -591,12 +591,10 @@ def resume(config: Config) -> None:
     """When Senti starts: a fix, part or probe it was in the middle of goes back in the queue, and the queue is worked through."""
     if unavailable_reason(config):
         return
-    Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
-    with open(in_home(LOCK_FILE), "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return  # another Senti process is fixing: its fix is not interrupted
+    # Only when no live Senti process is working through this instance's queue (work.py): one that is keeps its fix.
+    # Not decided by the fix lock, which every instance shares: another instance's worker holding it says nothing
+    # about this queue, and returning then left this queue with no worker until something started one.
+    if work.get(QUEUE_WORK, config.name) is None:
         store = Store(config.db_path)
         try:
             store.db.execute("UPDATE findings SET fix_status = 'queued' WHERE fix_status = 'running'")
@@ -795,10 +793,21 @@ def _job(config: Config) -> tuple[str, int] | None | bool:
     return True  # a feature request part waits its turn, as does a finding beyond AHEAD
 
 
+def _next_job(config: Config) -> tuple[str, int] | None | bool:
+    """_job, but an error while deciding (git refusing because the person is committing at that moment, say) is
+    logged and the worker looks again later, rather than stopping and leaving prepared fixes where they are."""
+    try:
+        return _job(config)
+    except Exception:
+        logger.exception("Could not decide what Fix this does next for %s; looking again in %s seconds",
+                         config.name, WAIT_SECONDS)
+        return True
+
+
 def _work(config: Config) -> None:
     from . import covered, resilience, wanted
     try:
-        while (job := _job(config)) is not None:
+        while (job := _next_job(config)) is not None:
             if job is True:
                 time.sleep(WAIT_SECONDS)
                 continue

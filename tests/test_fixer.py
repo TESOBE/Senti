@@ -286,6 +286,8 @@ def test_a_fix_that_waited_for_the_lock_does_not_start_if_the_queue_was_paused_m
         fixer.pause()
         return None
     monkeypatch.setattr(fixer, "waiting", waiting)
+    # The worker outlives an error while deciding (it looks again after a sleep): the sleep ends the test
+    monkeypatch.setattr(fixer.time, "sleep", lambda seconds: (_ for _ in ()).throw(Stop()))
     fixed = []
     monkeypatch.setattr(fixer, "fix", lambda config, finding_id: fixed.append(finding_id))
     with pytest.raises(Stop):
@@ -889,3 +891,23 @@ def test_a_fix_can_come_with_a_script_for_what_senti_may_not_change(cfg, trees, 
     assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"  # the script is not run
     subprocess.run(["bash", fixer.by_hand_path(cfg, "finding", finding_id)], check=True)
     assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == ["obp-api/src/A.scala", "pinned.txt"]
+
+
+def test_the_queue_starts_after_a_restart_even_while_another_instance_holds_the_fix_lock(cfg, monkeypatch):
+    import fcntl
+    from senti.home import in_home
+    started = []
+    monkeypatch.setattr(fixer, "start", lambda config: started.append(config.name))
+    monkeypatch.setattr(fixer, "unavailable_reason", lambda config: None)
+    os.makedirs(os.path.dirname(in_home(fixer.LOCK_FILE)), exist_ok=True)
+    with open(in_home(fixer.LOCK_FILE), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # another instance's worker is fixing
+        fixer.resume(cfg)
+    assert started == [cfg.name]
+
+
+def test_an_error_while_deciding_what_to_do_next_does_not_stop_the_worker(cfg, monkeypatch):
+    def refused(config):
+        raise RuntimeError("git diff --cached: Unable to create index.lock: File exists")
+    monkeypatch.setattr(fixer, "_job", refused)
+    assert fixer._next_job(cfg) is True  # wait and look again, rather than end
