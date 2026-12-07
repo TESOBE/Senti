@@ -486,7 +486,7 @@ QUEUE_ORDER = (f"substr(key, 1, {len(build.KEY_PREFIX)}) = '{build.KEY_PREFIX}' 
 
 
 # The latest rating a person gave a finding, as a number: Urgent 3, Important 2, Relevant 1, else 0 (also after a
-# later Skip for now or Dismiss). Fixes are made in this order, then by priority.
+# later Snooze or Dismiss). Fixes are made in this order, then by priority.
 RATING_RANK = """COALESCE((SELECT CASE fb.verdict WHEN 'urgent' THEN 3 WHEN 'important' THEN 2 WHEN 'relevant' THEN 1 END
     FROM feedback fb WHERE fb.finding_id = findings.id AND fb.from_sentinel = 0
       AND fb.verdict IN ('relevant', 'important', 'urgent', 'later', 'dismissed')
@@ -557,7 +557,7 @@ def fix_the_build(config: Config) -> dict:
 def fix_failing_builds(config: Config) -> list[int]:
     """Queue Fix the build, ahead of the others, for each build finding that is still open and not being fixed: what
     Senti does by itself when it sees a workflow fail, or fail again at a later run. A finding the person put off
-    (Skip for now), dismissed or marked fixed is left alone. Returns the findings queued."""
+    (Snooze), dismissed or marked fixed is left alone. Returns the findings queued."""
     store = Store(config.db_path)
     try:
         ids = [r[0] for r in store.db.execute(

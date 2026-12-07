@@ -14,7 +14,7 @@ def finding(key, impact=3):
 
 @pytest.fixture
 def rated(config, monkeypatch):
-    """a: Relevant, b: Important (lower priority), c: Urgent then Dismiss, d: Important then Skip for now,
+    """a: Relevant, b: Important (lower priority), c: Urgent then Dismiss, d: Important then Snooze,
     e: not rated, f: Relevant but fixed, g: Urgent but Fix this already failed."""
     monkeypatch.setattr(fixer, "start", lambda config: None)
     store = Store(config.db_path)

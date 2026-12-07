@@ -2,7 +2,7 @@
 
 Claude, in the background, reads the finding, what was done about it (the fix and its report, Rescan's answer), the
 person's earlier comments and the code, and answers the latest comment in a few sentences. When the person asks for
-something Senti can do, it also does that one thing: rate the finding, skip it for now, dismiss it, mark it fixed,
+something Senti can do, it also does that one thing: rate the finding, snooze it, dismiss it, mark it fixed,
 rescan it, or fix it again (taking a staged fix back out first). Only the latest comment and its answer are kept on
 the finding; the comments themselves stay in the feedback table, and Fix this follows them as before.
 
@@ -68,7 +68,7 @@ def prompt(finding: dict, comments: list[str], rating: str | None, source: str, 
         "Choose one only when the comment clearly asks for it (\"dismiss it\", \"fix it again, and check the bank "
         "too\"), never on your own judgement. The actions:\n"
         "- relevant, important, urgent: rate the finding (urgent also queues Fix this first)\n"
-        "- later: skip it for now; dismissed: dismiss it; fixed: mark it fixed (Done)\n"
+        "- later: snooze it (it comes back by itself); dismissed: dismiss it; fixed: mark it fixed (Done)\n"
         "- rescan: check again whether it is still an issue in the code the instance runs\n"
         "- fix again, fix again without tests: make the fix again, following the person's comments; a staged fix is "
         "taken back out of the person's working tree first\n"
