@@ -78,10 +78,13 @@ details.more > summary { cursor: pointer; color: var(--muted); font-size: 14px; 
 .fleet td button:hover { border-color: var(--line-strong); }
 .fleet td button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
 /* Focus: the last column, what the person wants Senti to look at first for that service */
-.fleet td.focus { white-space: normal; padding-left: 8px; border-left: 1px solid var(--line); min-width: 280px; }
+/* Each service has two rows: its instances, then its Focus box under them; a line separates the services */
+.fleet tr.service th, .fleet tr.service td { padding-top: 8px; }
+.fleet td.focus { white-space: normal; padding: 2px 0 10px; border-bottom: 1px solid var(--line); }
+.fleet tr.focus-row th { border-bottom: 1px solid var(--line); vertical-align: top; padding-top: 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .fleet td.focus .row { display: flex; align-items: flex-start; gap: 8px; }
-/* Big enough to read a focus of a few sentences; drag its corner to make it bigger, in both directions */
-.fleet td.focus textarea { flex: 1 1 auto; min-width: 360px; min-height: 5.5em; margin: 0; padding: 6px 8px; font-size: 13px; resize: both; }
+/* One line to start with; drag its corner to make it bigger, in both directions */
+.fleet td.focus textarea { flex: 1 1 auto; min-width: 360px; min-height: 0; margin: 0; padding: 6px 8px; font-size: 13px; resize: both; }
 .fleet td.focus .save { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);
   white-space: nowrap; }
 .fleet td.focus .save button { min-height: 32px; margin: 0; }
@@ -442,7 +445,7 @@ footer.from a { color: inherit; }
   </section>
   <div id="suggestions">
   <div class="title">
-    <h1>Suggested improvements</h1>
+    <h1 id="suggestions-title">Suggested improvements</h1>
     <p id="rules"></p>
   </div>
   <p class="peer-claim" id="setup-notice" data-testid="setup-notice" hidden></p>
@@ -761,6 +764,7 @@ function renderHeader() {
   const why = !c ? '' : c.commit_ts ? ` (${commitAge(c, true)})`
     : ' (age unknown: not in the checkout nor on GitHub)';
   const open = state.instances.find((i) => i.name === state.instance);
+  renderSuggestionsTitle();
   $('watching').replaceChildren(el('b', { textContent: open ? `Watching ${open.service} in ${open.environment}` : 'Watching' }),
     ` at ${o.obp_base_url}`,
     c ? ` · commit ${c.git_commit.slice(0, 12)}${why}` : '');
@@ -1406,7 +1410,8 @@ async function loadPeers() {
   if (!s.on) return;
   const said = [el('h2', { id: 'peers-title', textContent: 'Linked Sentis' })];
   if (s.unavailable) said.push(el('p', { textContent: `Signal Channels: ${s.unavailable}.` }));
-  else if (s.last_error) said.push(el('p', { textContent: `Cannot reach ${s.url} (${s.last_error.text}); trying again every two minutes.` }));
+  else if (s.last_error) said.push(el('p', { textContent: s.last_error.own ? `${s.last_error.text}. Senti tries again every two minutes.`
+                                                                           : `Cannot reach ${s.url} (${s.last_error.text}); trying again every two minutes.` }));
   for (const peer of s.peers) {
     const latest = peer.latest;
     const name = latest?.agent_name || peer.name;
@@ -2267,7 +2272,7 @@ function instanceButton(i, label) {
 const focusCells = new Map();
 function focusCell(service) {
   if (focusCells.has(service)) return focusCells.get(service);
-  const box = el('textarea', { rows: 4, maxLength: state.focusMax, spellcheck: true, value: state.focus[service] || '',
+  const box = el('textarea', { rows: 1, maxLength: state.focusMax, spellcheck: true, value: state.focus[service] || '',
     placeholder: 'What should Senti look at first?', ariaLabel: `Focus for ${service}` });
   const note = el('span', {});
   const save = el('button', { type: 'button', textContent: 'Save' });
@@ -2344,17 +2349,21 @@ function renderInstances() {
   const placeOf = (i) => i.parent || i.name;
   const head = el('tr', {}, [el('th', { scope: 'col', textContent: 'Service' }),
                              ...environments.map((e) => el('th', { scope: 'col', textContent: e })),
-                             el('th', { scope: 'col', textContent: 'Changes' }),
-                             el('th', { scope: 'col', textContent: 'Focus' })]);
-  const rows = services.map((service) => {
+                             el('th', { scope: 'col', textContent: 'Changes' })]);
+  // Two rows per service: its instances and Changes, then its Focus box under them, as wide as the table
+  const rows = services.flatMap((service) => {
     const of = state.instances.filter((i) => i.service === service);
-    return el('tr', {}, [
-      el('th', { scope: 'row' }, [service, el('span', { className: 'kind', textContent: of[0].kind })]),
-      ...environments.map((e) => el('td', {}, of.filter((i) => i.environment === e)
-        .map((i) => instanceButton(i, placeOf(i))))),
-      changesCell(service),
-      focusCell(service),
-    ]);
+    const focus = focusCell(service);
+    focus.colSpan = environments.length + 1;
+    return [
+      el('tr', { className: 'service' }, [
+        el('th', { scope: 'row' }, [service, el('span', { className: 'kind', textContent: of[0].kind })]),
+        ...environments.map((e) => el('td', {}, of.filter((i) => i.environment === e)
+          .map((i) => instanceButton(i, placeOf(i))))),
+        changesCell(service),
+      ]),
+      el('tr', { className: 'focus-row' }, [el('th', { scope: 'row', textContent: 'Focus', title: `What the next analysis of ${service} should look at first` }), focus]),
+    ];
   });
   grid.replaceChildren(el('table', {}, [el('thead', {}, [head]), el('tbody', {}, rows)]));
 }
@@ -2547,6 +2556,13 @@ function renderConnection(h) {
 async function loadInstances() {
   state.instances = await api('/api/instances');
   renderInstances();
+  renderSuggestionsTitle();
+}
+
+// The suggestions' heading names the service they are about, once the instances are known
+function renderSuggestionsTitle() {
+  const open = (state.instances || []).find((i) => i.name === state.instance);
+  $('suggestions-title').textContent = open ? `Suggested improvements for ${open.service}` : 'Suggested improvements';
 }
 let checkoutsLoadedAt = 0;
 document.addEventListener('visibilitychange', () => {  // back on the page after committing elsewhere: count again
