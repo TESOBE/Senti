@@ -5,6 +5,7 @@ import re
 import sqlite3
 import time
 
+from .masking import mask
 from . import numbers
 
 # What a row of findings is: a finding Senti made, or a feature request or observation a person (or Claude) added,
@@ -59,7 +60,7 @@ CREATE TABLE IF NOT EXISTS observations (
 );
 CREATE INDEX IF NOT EXISTS observations_bucket ON observations(bucket_start);
 
--- A few raw examples per signature, for the analyst to read.
+-- A few examples per signature, for the analyst to read: the lines as logged, masked (masking.py) before they are stored.
 CREATE TABLE IF NOT EXISTS samples (
     id           INTEGER PRIMARY KEY,
     signature_id TEXT NOT NULL REFERENCES signatures(id),
@@ -462,6 +463,25 @@ class Store:
                         f"(SELECT id FROM wanted WHERE goal_id IS NULL)", (KIND_CATEGORY["feature"], GOAL_STEP))
         self.db.commit()
         self._reword_old_guards()
+        self._mask_old_samples()
+
+    def _mask_old_samples(self) -> None:
+        """Mask the samples stored unmasked: those kept before masking.py, and those a Senti still running older code
+        keeps until it is restarted. Each time the database is opened, the rows added since the last time are masked
+        (masking twice changes nothing). secure_delete overwrites the old text in the file, and the checkpoint clears it
+        from the write-ahead log."""
+        upto = self.get_state("samples_masked_upto", 0)
+        rows = self.db.execute("SELECT id, message FROM samples WHERE id > ? ORDER BY id", (upto,)).fetchall()
+        if not rows:
+            return
+        self.db.execute("PRAGMA secure_delete=ON")
+        for r in rows:
+            masked = mask(r["message"])
+            if masked != r["message"]:
+                self.db.execute("UPDATE samples SET message = ? WHERE id = ?", (masked, r["id"]))
+        self.set_state("samples_masked_upto", rows[-1]["id"])
+        self.db.commit()
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def _make_items_findings(self, path: str) -> None:
         """Once: give each feature request and observation made before kinds a findings row (its number, kind and
@@ -578,7 +598,7 @@ class Store:
         kept = self.db.execute("SELECT COUNT(*) FROM samples WHERE signature_id = ?", (sig.id,)).fetchone()[0]
         if kept < SAMPLES_PER_SIGNATURE:
             self.db.execute(
-                "INSERT INTO samples (signature_id, ts, message) VALUES (?, ?, ?)", (sig.id, ts, raw[:4000])
+                "INSERT INTO samples (signature_id, ts, message) VALUES (?, ?, ?)", (sig.id, ts, mask(raw)[:4000])
             )
 
     def record_telemetry(self, ts: int, api_instance_id: str | None, git_commit: str | None, values: list[tuple]) -> None:

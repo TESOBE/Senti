@@ -22,7 +22,7 @@ checks, even where the logs show nothing wrong.
 - **Collector** (`senti run` or `senti collect`): polls `GET /obp/v5.1.0/system/log-cache/{level}`,
   `GET /obp/v7.0.0/management/telemetry` and `GET /obp/v6.0.0/management/aggregate-metrics`. Log lines are normalised into **signatures**: ids, numbers,
   quoted values, UUIDs, emails and IPs are stripped, so one problem is one signature. Each signature is
-  counted per 15-minute bucket. Telemetry counters are stored as snapshots so rates and latencies can be
+  counted per 15-minute bucket. Up to 5 example lines per signature are kept for the analyst, masked before they are stored (`masking.py`): email addresses, UUIDs, IP addresses, JWTs, Bearer tokens, the values of secrets written as name=value (password, client_secret, token and the like), IBANs, card numbers and numbers of 8 digits or more become `<kind#hash>`. The hash is keyed with a secret Senti makes once (`sentinel-mask.key` in Senti's folder, readable only by its user), so the same value has the same hash in every line and instance and a pattern still shows, but the value cannot be read back or guessed by hashing every possible one. Names and other free text a service writes into a line are not caught, and quoted values are kept. Samples stored unmasked (before masking, or by a Senti still running older code) are masked the next time Senti opens the database; copies of databases made before (`*.db.*.bak`) still hold them unmasked. Telemetry counters are stored as snapshots so rates and latencies can be
   compared between windows. Aggregate metrics (call count, response times, distinct users, consumers
   and consents) are fetched once per bucket after it ends.
 - **Analyst** (the Claude Code subagent in `.claude/agents/senti-analyst.md`): reads
@@ -314,7 +314,7 @@ the Sandbox Populator (in OBP-Frontend) against it.
 | `senti analyse [--force]` | Run the analyst now, if there is something new |
 | `senti status` | How well Senti has watched over the last 24h |
 | `senti summary [--hours 6] [--json]` | Aggregates for the analyst |
-| `senti show <signature>` | A signature and its raw samples |
+| `senti show <signature>` | A signature and its samples (masked) |
 | `senti findings list [--all]` / `import <file>` | The analyst's findings |
 | `senti digest [--force]` | Write the next digest |
 | `senti feedback <id> relevant\|important\|urgent\|acted\|dismissed\|later\|fixed` | Respond to a suggestion |
