@@ -193,6 +193,10 @@ def _commit(fix: str | None) -> str:
     return (fix or "").split(" ", 1)[0][:40]
 
 
+# The order the work is listed in: what is being done first, then what waits for the person, then what waits its turn. A state not named here goes last.
+WORKING_ORDER = {"running": 0, "staging": 1, "staged": 2, "ready": 3, "queued": 4}
+
+
 def status_now(configs: list[Config]) -> dict:
     """What this Senti is working on, and what was committed in the last day, across every instance."""
     working, done = [], []
@@ -212,7 +216,7 @@ def status_now(configs: list[Config]) -> dict:
                     working.append({**item, "state": f["fix_status"], "since": f["fix_at"]})
             for p in store.db.execute("SELECT p.*, w.text, (SELECT COUNT(*) FROM wanted_parts q WHERE q.wanted_id = w.id) AS parts "
                                       "FROM wanted_parts p JOIN wanted w ON w.id = p.wanted_id WHERE p.fix_status IN "
-                                      "('queued', 'running', 'staged') OR (p.fix_status = 'committed' AND p.fix_at >= ?)", (since,)):
+                                      "('queued', 'running', 'ready', 'staging', 'staged') OR (p.fix_status = 'committed' AND p.fix_at >= ?)", (since,)):
                 feature = p["text"].strip().splitlines()[0][:120]
                 item = {"kind": "feature", "service": config.service,
                         "title": f"{feature}: part {p['position']} of {p['parts']}, {p['title']}"[:TEXT_MAX],
@@ -223,7 +227,7 @@ def status_now(configs: list[Config]) -> dict:
                     working.append({**item, "state": p["fix_status"], "since": p["fix_at"]})
         finally:
             store.close()
-    working.sort(key=lambda w: ({"running": 0, "staged": 1, "queued": 2}[w["state"]], w["since"] or 0))
+    working.sort(key=lambda w: (WORKING_ORDER.get(w["state"], len(WORKING_ORDER)), w["since"] or 0))
     done.sort(key=lambda d: -(d["at"] or 0))
     return {"working_on": working[:ITEMS_MAX], "committed": done[:ITEMS_MAX]}
 
@@ -231,9 +235,11 @@ def status_now(configs: list[Config]) -> dict:
 def summary(status: dict) -> str:
     """The status in a sentence, for a person reading the channel."""
     running = [w["title"] for w in status["working_on"] if w["state"] == "running"]
-    staged = [w["title"] for w in status["working_on"] if w["state"] == "staged"]
+    staged = [w["title"] for w in status["working_on"] if w["state"] in ("staging", "staged")]
+    ready = sum(1 for w in status["working_on"] if w["state"] == "ready")
     queued = sum(1 for w in status["working_on"] if w["state"] == "queued")
     parts = ([f"Working on: {running[0]}."] if running else []) + ([f"Waiting for review: {staged[0]}."] if staged else [])
+    parts += [f"{ready} prepared, waiting for their turn to be reviewed."] if ready else []
     parts += [f"{queued} more queued."] if queued else []
     parts += [f"{len(status['committed'])} committed in the last day."] if status["committed"] else []
     return " ".join(parts)[:TEXT_MAX * 2] or "Nothing being fixed or built."
@@ -379,9 +385,15 @@ def check(configs: list[Config], client: Client | None = None, force: bool = Fal
             kept.set("last_ok", now())
             kept.set("last_error", None)
             return {"me": me, "heard": heard, "sent": sent}
-        except (SignalError, httpx.HTTPError, KeyError, ValueError) as e:
+        except (SignalError, httpx.HTTPError) as e:
             kept.set("last_error", {"ts": now(), "text": str(e)[:500]})
             return {"error": str(e)}
+        except (KeyError, ValueError, TypeError) as e:
+            # Not a failure to reach the OBP-API: an answer Senti did not expect, or a fault in Senti itself. Logged in full, so it can be fixed.
+            logger.exception("Signal: the check failed")
+            text = f"Senti could not finish talking to the Linked Sentis because of an error of its own ({type(e).__name__}: {e}); see Senti's log"
+            kept.set("last_error", {"ts": now(), "text": text[:500], "own": True})
+            return {"error": text}
     finally:
         kept.close()
 

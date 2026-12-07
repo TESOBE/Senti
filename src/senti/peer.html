@@ -143,7 +143,8 @@ async function load() {
   $('heard').textContent = latest ? `Heard ${fmtDate(p.heard_at)}${p.current ? '' : ', a while ago: what it said may be out of date'} · user ID ${p.user_id}`
                                   : `Not heard from yet · user ID ${p.user_id}`;
   $('lead').textContent = latest ? latest.text : 'This Senti has not sent its status yet. It sends it every few minutes when it changes, and at least every half hour.';
-  const problem = p.unavailable || (p.last_error && `Cannot reach ${p.url}: ${p.last_error.text}. Senti tries again every two minutes.`);
+  const problem = p.unavailable || (p.last_error && (p.last_error.own ? `${p.last_error.text}. Senti tries again every two minutes.`
+                                                                      : `Cannot reach ${p.url}: ${p.last_error.text}. Senti tries again every two minutes.`));
   $('problem').hidden = !problem;
   $('problem').textContent = problem || '';
   const working = p.current && latest ? latest.working_on : [];

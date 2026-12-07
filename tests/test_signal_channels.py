@@ -283,3 +283,15 @@ def test_a_signal_database_kept_before_messages_named_a_finding_gets_the_new_col
         assert "about" in {row[1] for row in kept.db.execute("PRAGMA table_info(notes)")}
     finally:
         kept.close()
+
+
+def test_prepared_and_staging_fixes_are_in_the_status_and_its_sentence(config, signal_on):
+    store = Store(config.db_path)
+    for status, at in (("queued", 1), ("ready", 2), ("staging", 3)):
+        made = finding(store)
+        store.db.execute("UPDATE findings SET key = ?, fix_status = ?, fix_at = ? WHERE id = ?", (f"k-{status}", status, at, made))
+    store.commit()
+    store.close()
+    status = sc.status_now([config])
+    assert [w["state"] for w in status["working_on"]] == ["staging", "ready", "queued"]
+    assert sc.summary(status) == "Waiting for review: t. 1 prepared, waiting for their turn to be reviewed. 1 more queued."
