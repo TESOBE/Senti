@@ -53,6 +53,7 @@ FIX_LOG_PATH = re.compile(r"^/api/findings/(\d+)/fix-log$")
 LINES_PATH = re.compile(r"^/api/findings/(\d+)/lines$")  # the lines of code the finding names
 SWEEP_PATH = "/api/findings/recheck-security"
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
+QUEUE_ORDER_PATH = "/api/fix-queue/order"  # {"efficient": true}: Apply efficient queue order; false: Undo queue order
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
 FIX_RATED_PATH = "/api/fix-queue/fix-all-rated"
 QUEUE_PAUSE_PATH = re.compile(r"^/api/fix-queue/(pause|resume)$")  # so the person can commit without a fix starting
@@ -101,16 +102,17 @@ _commit_lookups_lock = threading.Lock()
 
 
 def running_commit(store: Store, config: Config) -> dict | None:
-    """The commit the instance runs (from its root endpoint), with its date and author once they are known. Never waits
-    for git or GitHub: the page asks for this every 30 seconds, so it gets what is known and the rest comes later."""
-    row = store.db.execute(
-        "SELECT git_commit, first_seen FROM deployments WHERE git_commit IS NOT NULL ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+    """The commit the instance said it ran the last time it answered (from its root endpoint), with its date and author
+    once they are known, and whether it runs it now (running: it answered in the last RUNNING_SECONDS) or last_seen is
+    when it last answered. Never waits for git or GitHub: the page asks for this every 30 seconds, so it gets what is
+    known and the rest comes later."""
+    row = store.last_deployment()
     if not row:
         return None
     sha = row["git_commit"]
     info = known_commit(config.obp_api_source, config.obp_api_github_repo, sha)
-    return {"git_commit": sha, "deployed_seen": row["first_seen"],
+    return {"git_commit": sha, "deployed_seen": row["first_seen"], "last_seen": row["last_seen"],
+            "running": store.running_deployment() is not None,
             "commit_ts": info["ts"] if info else None, "author": info["author"] if info else None,
             "found_in": info["found_in"] if info else None}
 
@@ -216,6 +218,8 @@ def overview(store: Store, config: Config) -> dict:
         "fix_unavailable": fixer.unavailable_reason(config),
         "fix_waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
         "fix_paused": fixer.paused(),  # Pause queue: what is running finishes, nothing more starts
+        "fix_efficient": fixer.efficient(config),  # Apply efficient queue order: clusters by file, several staged at once
+        "fix_queue_order": fixer.queue_order(config),  # the queued findings in the order they are fixed
         "fix_busy": fixer.busy(config),  # what the queue's worker is doing now, so the page does not promise too much
         "setup_notice": env_setup_notice(),  # the .env-only setup is deprecated
         "obp_api_source": config.obp_api_source,  # for the git commands a staged fix is committed with
@@ -337,7 +341,7 @@ def code_findings(configs: list[Config], config: Config) -> dict:
     for c in siblings:
         store = Store(c.db_path)
         try:  # only the commit: its date and author are not shown here, so running_commit is not needed
-            row = store.db.execute("SELECT git_commit FROM deployments WHERE git_commit IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+            row = store.running_deployment()  # an instance that does not answer runs nothing
             running[c.name] = row["git_commit"] if row else None
         finally:
             store.close()
@@ -377,7 +381,7 @@ def findings(store: Store, config: Config) -> list[dict]:
     # What is staged in the person's checkout, for a fix waiting there: Stage and Unstage follow it
     cached = set(fixer.git(config.obp_api_source, "diff", "--cached", "--name-only").splitlines()) \
         if config.obp_api_source and any(f["fix_status"] == "staged" for f in store.findings()) else set()
-    running = (running_commit(store, config) or {}).get("git_commit")
+    running = row["git_commit"] if (row := store.running_deployment()) else None  # none when it does not answer
     noticed: dict[int, list[dict]] = {}  # what people noticed (Make observation), by the finding it led to
     for n in store.db.execute("SELECT id, ts, text, attachment_name, finding_id FROM noticed "
                               "WHERE finding_id IS NOT NULL ORDER BY id"):
@@ -813,6 +817,15 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if pause := QUEUE_PAUSE_PATH.match(path):
                 if config := self._instance():
                     return self._json(HTTPStatus.OK, fixer.pause() if pause.group(1) == "pause" else fixer.unpause(config))
+                return
+            if path == QUEUE_ORDER_PATH:
+                if config := self._instance():
+                    try:
+                        length = int(self.headers.get("Content-Length") or 0)
+                        body = json.loads(self.rfile.read(min(length, MAX_BODY_BYTES)) or b"{}")
+                    except json.JSONDecodeError:
+                        return self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+                    return self._json(HTTPStatus.OK, fixer.set_efficient(config, isinstance(body, dict) and body.get("efficient") is True))
                 return
             if path == QUEUE_TESTS_PATH:
                 if config := self._instance():

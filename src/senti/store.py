@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS coverage_runs (
 );
 """
 
+RUNNING_SECONDS = 10 * 60  # an instance that told its commit within this time is running (it is asked at every poll)
 SAMPLES_PER_SIGNATURE = 5  # the latest lines kept for each signature
 SAMPLE_SPACING_SECONDS = 600  # how long after the newest kept line a new one replaces the oldest
 TREND_WEIGHTS = {"new": 1.5, "rising": 1.3, "stable": 1.0, "falling": 0.6}
@@ -615,6 +616,17 @@ class Store:
             "INSERT INTO telemetry_values (snapshot_id, meter, type, tags, stat, value) VALUES (?, ?, ?, ?, ?, ?)",
             [(cur.lastrowid, *v) for v in values],
         )
+
+    def last_deployment(self) -> sqlite3.Row | None:
+        """The commit the instance said it ran the last time it answered (git_commit, first_seen, last_seen), running or not."""
+        return self.db.execute("SELECT git_commit, first_seen, last_seen FROM deployments WHERE git_commit IS NOT NULL "
+                               "ORDER BY id DESC LIMIT 1").fetchone()
+
+    def running_deployment(self) -> sqlite3.Row | None:
+        """The commit the instance runs now: its last deployment, but only if it answered in the last RUNNING_SECONDS.
+        An instance that does not answer runs nothing, so Senti never says it runs the commit it ran before."""
+        row = self.last_deployment()
+        return row if row and now() - row["last_seen"] <= RUNNING_SECONDS else None
 
     def record_deployment(self, git_commit: str | None) -> None:
         if not COMMIT.fullmatch(git_commit or ""):  # e.g. "unknown", from an app that cannot tell which commit it runs

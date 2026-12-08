@@ -1,7 +1,8 @@
+import subprocess
 from dataclasses import replace
 
 from senti import recheck, work
-from senti.store import Store, now
+from senti.store import RUNNING_SECONDS, Store, now
 from test_history import git, make_repo
 
 
@@ -27,7 +28,7 @@ def test_look_again_reads_the_running_commit_and_starts_in_the_background(config
     cfg = replace(config, obp_api_source=str(repo))
     store = Store(cfg.db_path)
     fid = finding(store, signature_ids=["sig1"])
-    store.db.execute("INSERT INTO deployments (git_commit, first_seen, last_seen) VALUES ('notinthecheckout', 1, 1)")
+    store.db.execute("INSERT INTO deployments (git_commit, first_seen, last_seen) VALUES ('notinthecheckout', 1, strftime('%s','now'))")
     store.commit()
     store.close()
     started = []
@@ -38,7 +39,7 @@ def test_look_again_reads_the_running_commit_and_starts_in_the_background(config
     assert recheck.progress(cfg.name, fid)["step"].startswith("Reading")  # shown on the page while it looks
     work.end(recheck.LOOK_WORK, cfg.name, fid)
     text = started[0][2]
-    assert "The instance runs HEAD now" in text  # its commit is not in the checkout
+    assert "not in the checkout, so read the checkout's HEAD" in text
     assert "sig1: 0 times" in text and "Still an issue at" in text
     store = Store(cfg.db_path)
     assert store.db.execute("SELECT recheck_status FROM findings WHERE id = ?", (fid,)).fetchone()[0] == "running"
@@ -99,3 +100,35 @@ def test_look_again_on_one_finding_moves_it_to_done_when_fixed_but_not_a_dismiss
     store = Store(config.db_path)
     status = {r[0]: r[1] for r in store.db.execute("SELECT id, status FROM findings")}
     assert status == {fixed: "fixed", dismissed: "dismissed", still: "suggested"}
+
+
+def test_look_again_reads_the_checkout_when_the_instance_is_not_running(config, tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(config.db_path)
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    store.db.execute("INSERT INTO deployments (git_commit, first_seen, last_seen) VALUES (?, 1, ?)",
+                     (head, now() - RUNNING_SECONDS - 60))
+    store.commit()
+    commit, why = recheck.what_runs(store, str(repo))
+    assert commit == "HEAD" and "has not answered since" in why  # what it ran last says nothing about now
+    store.db.execute("UPDATE deployments SET last_seen = ?", (now(),))
+    assert recheck.what_runs(store, str(repo)) == (head, f"The instance runs {head} now.")
+    store.close()
+
+
+def test_a_fix_committed_after_the_running_commit_is_told_apart(tmp_path):
+    text = recheck.prompt({"title": "t", "evidence": "e", "hypothesis": "h", "files": '["A.scala:2"]', "suggested_fix": "f"},
+                          "/src", "aaa", "bbbbbbbbbbbb", [], {}, "The instance runs bbbbbbbbbbbb now.",
+                          ["c1 2026-12-07 Simon: fix two"])
+    assert "c1 2026-12-07 Simon: fix two" in text and "The instance still runs bbbbbbbbb, from before that change" in text
+
+
+def test_the_page_never_says_an_instance_that_does_not_answer_runs_a_commit(config):
+    from senti import web
+    store = Store(config.db_path)
+    store.record_deployment("a" * 40)
+    assert web.running_commit(store, config)["running"] is True
+    store.db.execute("UPDATE deployments SET last_seen = ?", (now() - RUNNING_SECONDS - 60,))
+    shown = web.running_commit(store, config)
+    assert shown["running"] is False and shown["last_seen"] and store.running_deployment() is None
+    store.close()

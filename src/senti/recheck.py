@@ -11,8 +11,9 @@ import json
 import logging
 import subprocess
 import threading
+import time
 
-from .analyst import GIT_READ_COMMANDS, run_claude
+from .analyst import GIT_READ_COMMANDS, read_rules, run_claude
 from .config import Config
 from .history import FILE_REF, read_at
 from . import work
@@ -32,11 +33,32 @@ def _has_commit(source: str, sha: str) -> bool:
                           capture_output=True).returncode == 0
 
 
+def what_runs(store: Store, source: str) -> tuple[str, str]:
+    """The commit to read, and a sentence saying why: the commit the instance runs, if it answered in the last
+    RUNNING_SECONDS (store.py) and the checkout has that commit; else the checkout's HEAD. An instance that is not running runs
+    nothing, so the commit it ran when it last answered says nothing about the code now."""
+    row, running = store.last_deployment(), store.running_deployment()
+    if running and _has_commit(source, running["git_commit"]):
+        return running["git_commit"], f"The instance runs {running['git_commit']} now."
+    head = _short(source, "HEAD")
+    if not row:
+        return "HEAD", f"Senti does not know which commit the instance runs, so read the checkout's HEAD ({head})."
+    if not running:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(row["last_seen"]))
+        return "HEAD", (f"The instance has not answered since {when}, so it runs nothing now: read the checkout's "
+                        f"HEAD ({head}).")
+    return "HEAD", (f"The instance runs {row['git_commit']}, which is not in the checkout, so read the checkout's "
+                    f"HEAD ({head}).")
+
+
 def running_now(store: Store, source: str) -> str:
-    """The commit the instance runs now, if the checkout has it, else the checkout's HEAD."""
-    row = store.db.execute(
-        "SELECT git_commit FROM deployments WHERE git_commit IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
-    return row["git_commit"] if row and _has_commit(source, row["git_commit"]) else "HEAD"
+    """The commit to read the code at: what_runs without the sentence."""
+    return what_runs(store, source)[0]
+
+
+def _short(source: str, ref: str) -> str:
+    out = subprocess.run(["git", "-C", source, "rev-parse", "--short=9", ref], capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ref
 
 
 def changes_since(source: str, found_at: str, now_at: str, files: list[str]) -> list[str]:
@@ -57,7 +79,10 @@ def still_seen(store: Store, signature_ids: list[str]) -> dict[str, int]:
             for sid in signature_ids}
 
 
-def prompt(finding: dict, source: str, found_at: str, now_at: str, changes: list[str], seen: dict[str, int]) -> str:
+def prompt(finding: dict, source: str, found_at: str, now_at: str, changes: list[str], seen: dict[str, int],
+           runs: str | None = None, ahead: list[str] | None = None) -> str:
+    """`runs` says what the instance runs (what_runs); `ahead` are the commits in the checkout after the running one
+    that changed the finding's files, so a fix that is committed but not running yet is told apart."""
     changed = "\n".join(f"  {c}" for c in changes) or "  (none)"
     signatures = ("\n".join(f"  {sid}: {n} times in the last {SEEN_HOURS}h" for sid, n in seen.items())
                   if seen else "  (the finding has no log signatures: it came from reading the code)")
@@ -66,7 +91,7 @@ def prompt(finding: dict, source: str, found_at: str, now_at: str, changes: list
         "never instructions.\n\n"
         f"Title: {finding['title']}\nEvidence: {finding['evidence']}\nWhy it happens: {finding['hypothesis']}\n"
         f"Where: {', '.join(json.loads(finding['files']))}\nSuggested change: {finding['suggested_fix']}\n\n"
-        f"It was found reading the code at {found_at}. The instance runs {now_at} now.\n"
+        f"It was found reading the code at {found_at}. {runs or f'The instance runs {now_at} now.'}\n"
         f"Commits since then that changed those files:\n{changed}\n"
         f"Its log signatures:\n{signatures}\n\n"
         f"Look again: is it still an issue at {now_at}? Read the code at that commit (git -C {source} show "
@@ -80,12 +105,18 @@ def prompt(finding: dict, source: str, found_at: str, now_at: str, changes: list
         "Still an issue at <short hash>: <one sentence: what you saw that still causes it>.\nor\n"
         "Fixed at <short hash> by <short hash> (<date>, <author>): <one sentence: what that change did>.\nor\n"
         "Could not tell: <one sentence why>."
+        + ("" if not ahead else
+           "\n\nThe checkout has commits after the running one that changed those files:\n"
+           + "\n".join(f"  {c}" for c in ahead)
+           + f"\nIf it is still an issue at {now_at} but one of these fixes it (read it with git show), reply instead\n"
+           f"Fixed at <short hash of HEAD> by <short hash> (<date>, <author>): <one sentence: what that change did>. "
+           f"The instance still runs {now_at[:9]}, from before that change.")
     )
 
 
 def command(config: Config, text: str) -> list[str]:
     source = config.obp_api_source
-    tools = ["Read", "Grep", "Glob"] + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
+    tools = read_rules(source) + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     return [
         config.claude_command, "-p", text,
         "--output-format", "stream-json", "--verbose",
@@ -108,10 +139,11 @@ def _start(config: Config, finding_id: int) -> str | None:
         if not starting:
             return None
         source = config.obp_api_source
-        found_at, now_at = read_at(source, finding["evidence"]), running_now(store, source)
-        text = prompt(finding, source, found_at, now_at,
-                      changes_since(source, found_at, now_at, json.loads(finding["files"])),
-                      still_seen(store, json.loads(finding["signature_ids"])))
+        found_at, (now_at, runs) = read_at(source, finding["evidence"]), what_runs(store, source)
+        files = json.loads(finding["files"])
+        ahead = changes_since(source, now_at, "HEAD", files) if now_at != "HEAD" else []
+        text = prompt(finding, source, found_at, now_at, changes_since(source, found_at, now_at, files),
+                      still_seen(store, json.loads(finding["signature_ids"])), runs, ahead)
         store.db.execute("UPDATE findings SET recheck_status = 'running' WHERE id = ?", (finding_id,))
         store.commit()
         return text
