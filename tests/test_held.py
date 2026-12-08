@@ -186,3 +186,11 @@ def test_every_instance_of_the_service_sees_its_code_findings(setup):
     assert [f["key"] for f in elsewhere["findings"]] == ["warns-once-per-entity"]
     assert [i["name"] for i in elsewhere["instances"]] == ["node-a", "node-b"]
     assert code_findings(configs, setup["cohort-local"])["findings"] == []
+
+
+@pytest.mark.parametrize("argv", [["ignore", "abc"], ["feedback", "1", "dismissed"], ["config", "import-env", "--write"]])
+def test_a_held_run_may_not_hide_signatures_respond_to_findings_or_write_the_setup(setup, monkeypatch, argv):
+    held_to(monkeypatch, held.instance_env(setup["cohort-local"]))
+    with pytest.raises(SystemExit) as refused:
+        cli.main(argv)
+    assert "only a person may" in str(refused.value)

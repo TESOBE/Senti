@@ -12,7 +12,7 @@ import re
 import subprocess
 import threading
 
-from .analyst import GIT_READ_COMMANDS, run_claude, unavailable_reason
+from .analyst import GIT_READ_COMMANDS, read_rules, run_claude, unavailable_reason
 from .config import Config
 from .kinds import kind_of
 from . import work
@@ -98,7 +98,7 @@ def prompt(finding: dict, history: list[dict], source: str, history_notes: str =
 
 def command(config: Config, text: str) -> list[str]:
     source = config.obp_api_source
-    tools = ["Read", "Grep", "Glob"] + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
+    tools = read_rules(source) + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     return [
         config.claude_command, "-p", text,
         "--output-format", "stream-json", "--verbose",

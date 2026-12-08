@@ -15,7 +15,7 @@ import logging
 import threading
 
 from . import fixer, preferences, recheck, work
-from .analyst import GIT_READ_COMMANDS, run_claude
+from .analyst import GIT_READ_COMMANDS, read_rules, run_claude
 from .config import Config
 from .context import service_context
 from .store import Store, now
@@ -83,7 +83,7 @@ def prompt(finding: dict, comments: list[str], rating: str | None, source: str, 
 
 def command(config: Config, text: str) -> list[str]:
     source = config.obp_api_source
-    tools = ["Read", "Grep", "Glob"] + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
+    tools = read_rules(source) + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     return [config.claude_command, "-p", text, "--output-format", "stream-json", "--verbose",
             "--permission-mode", "dontAsk", "--allowedTools", *tools, "--add-dir", source,
             "--strict-mcp-config", "--max-budget-usd", f"{BUDGET_USD:g}"]

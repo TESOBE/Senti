@@ -149,7 +149,7 @@ CODE_ONLY = ("This instance is read only from its code: Senti cannot reach where
 def command(config: Config) -> list[str]:
     source = str(Path(config.obp_api_source).resolve())
     folder = held.instance_folder(config.name)  # this run's own: it writes and imports only there (held.py)
-    tools = ["Read", "Grep", "Glob", f"Edit(work/{config.name}/**)", "Bash(uv run senti *)"]
+    tools = [*read_rules(source), f"Edit(work/{config.name}/**)", "Bash(uv run senti *)"]
     tools += [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     prompt = (
         f"Run the Senti analysis of the instance `{config.name}`; every `uv run senti` command already reads its data. "
@@ -219,6 +219,26 @@ def secret_rules() -> list[str]:
     return [f"{tool}({path})" for path in paths for tool in ("Read", "Edit")]
 
 
+SHIMS = Path(__file__).parent / "shims"  # the git that runs see (safegit.py), first on their PATH
+
+
+def read_rules(*folders: str) -> list[str]:
+    """Read, Grep and Glob in these folders only, for a run's allowed tools. The run's own folder (Senti's, where its
+    work/ folder is) is readable as well; nothing else is, so a run steered by what it reads cannot read secrets
+    elsewhere, such as a service's props or ~/.ssh. A path that starts with // is absolute in a permission rule."""
+    return [f"{tool}(/{Path(folder).resolve()}/**)" for folder in folders for tool in ("Read", "Grep", "Glob")]
+
+
+def run_env() -> dict[str, str]:
+    """What every run's environment adds: shims/ first on PATH, so its git is safegit.py, which refuses the options
+    that would run another program or write a file, and the real git for safegit.py to run."""
+    wrapper = SHIMS / "git"
+    if not os.access(wrapper, os.X_OK):  # an install that lost the file's mode
+        wrapper.chmod(0o755)
+    found = {"SENTI_REAL_GIT": git} if (git := shutil.which("git")) else {}
+    return {"PATH": f"{SHIMS}{os.pathsep}{os.environ.get('PATH', '')}", **found}
+
+
 def run_claude(cmd: list[str], env: dict, timeout_minutes: int, on_step, stopped: threading.Event,
                set_process=lambda process: None, full: bool = False, stdin_text: str | None = None,
                result_max: int = 2000) -> tuple[str | None, float | None, str | None, str | None]:
@@ -235,7 +255,7 @@ def run_claude(cmd: list[str], env: dict, timeout_minutes: int, on_step, stopped
         with tempfile.TemporaryFile("w+") as stderr:
             process = subprocess.Popen(
                 cmd, stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
-                text=True, start_new_session=True, env={**os.environ, **env},
+                text=True, start_new_session=True, env={**os.environ, **env, **run_env()},
                 cwd=home(),  # so `work/` and `uv run senti` are Senti's own, whatever the caller's folder
             )
             set_process(process)

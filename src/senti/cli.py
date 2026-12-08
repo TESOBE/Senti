@@ -496,6 +496,9 @@ def add_analyst_argument(p: argparse.ArgumentParser) -> None:
                    help="do not run the analyst at startup and every SENTINEL_ANALYSE_MINUTES")
 
 
+HELD_REFUSED = ("ignore", "feedback", "config")  # commands an AI run may not use (held.py)
+
+
 def main(argv: list[str] | None = None) -> None:
     if why := remember_home():  # every path in Senti's folder, and every process it starts knows where that is
         sys.exit(why)
@@ -622,6 +625,10 @@ def main(argv: list[str] | None = None) -> None:
         if not args.paths:
             parser.error(f"source {args.action} needs the files' paths")
     setup_logging(args.verbose)
+    # A held run (held.py) reads what it is shown, which can be steered: it may not hide signatures, respond to
+    # findings for the person, or write the setup
+    if held.is_held() and args.command in HELD_REFUSED:
+        sys.exit(f"This run may not use senti {args.command}: only a person may")
     if args.command == "config":  # needs no instance, and reads no app directory
         return cmd_config(args)
     try:

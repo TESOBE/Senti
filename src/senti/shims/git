@@ -1,0 +1,3 @@
+#!/bin/sh
+# The git that Claude runs see (safegit.py): it refuses the options that run another program or write a file.
+exec python3 -I "$(dirname "$0")/../safegit.py" "$@"
