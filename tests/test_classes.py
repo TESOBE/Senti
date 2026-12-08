@@ -21,6 +21,9 @@ def test_classes_are_reused_counted_and_parsed(config, monkeypatch):
     assert classes.unclassified(config) == [c]
     assert classes.parse("Fixed: x\nClass: Not scoped to the bank in the path.\nCommit: y") == "Not scoped to the bank in the path"
     assert classes.parse("no class here") is None
+    long = "Database column searched on every row without an index, so runs slow as the table grows"
+    cut = classes.parse(f"Class: {long}")
+    assert len(cut) <= classes.CLASS_MAX and long.startswith(cut) and long[len(cut)] == " "  # whole words only
     monkeypatch.setattr(classes, "ask", lambda *a: (None, "Class: Input not validated"))
     assert classes.classify(config, c) == "Input not validated"
     assert classes.unclassified(config) == []

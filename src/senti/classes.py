@@ -47,7 +47,12 @@ def instruction(classes: list[str]) -> str:
 
 def parse(text: str | None) -> str | None:
     m = CLASS_LINE.search(text or "")
-    return " ".join(m.group(1).split()).rstrip(".")[:CLASS_MAX] or None if m else None
+    if not m:
+        return None
+    name = " ".join(m.group(1).split()).rstrip(".")
+    if len(name) > CLASS_MAX:  # cut at the last whole word, never in the middle of one
+        name = name[:CLASS_MAX + 1].rsplit(" ", 1)[0]
+    return name or None
 
 
 def counts(store: Store) -> list[tuple[str, int]]:
