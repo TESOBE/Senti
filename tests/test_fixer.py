@@ -363,13 +363,15 @@ def test_a_checkout_git_refuses_is_unavailable_with_the_reason(config, tmp_path)
     assert reason is not None and "git" in reason
 
 
-def test_a_commit_message_is_one_short_line_without_a_number():
+def test_a_commit_message_is_one_line_without_a_number_and_not_cut_mid_sentence():
     title = {"title": "PUT /obp/v3.1.0/banks/BANK_ID/customers/CUSTOMER_ID/addresses/ID overwrites any address"}
     assert fixer.commit_message("Fixed: x.\nCommit: Fix: #61 balances  need a view.", title) == "Fix: 61 balances need a view"
     assert fixer.commit_message("Fixed: x.\nCommit: Balances need a view", title) == "Fix: Balances need a view"
-    assert fixer.commit_message("Fixed: x.", title) == "Fix: PUT /obp/v3.1.0/banks/BANK_ID/customers/CUSTOMER_ID/addresses/ID"  # cut at a word
-    long = fixer.commit_message("Fixed: x.\nCommit: " + "word " * 60, title)
-    assert len(long) <= fixer.COMMIT_MAX and "\n" not in long and long.startswith("Fix: word")
+    assert fixer.commit_message("Fixed: x.", title) == "Fix: " + title["title"]  # whole, not cut
+    over = "Fix: Make sure that Create Payee Lookup needs a payment view and is limited per user"
+    assert len(over) > fixer.COMMIT_MAX and fixer.commit_message(f"Fixed: x.\nCommit: {over}", title) == over
+    long = fixer.commit_message("Fixed: x.\nCommit: " + "word " * 200, title)
+    assert len(long) <= fixer.MESSAGE_MAX and "\n" not in long and long.startswith("Fix: word")
 
 
 def test_the_full_log_has_tool_results_and_edits_but_the_analysts_steps_do_not():
@@ -690,8 +692,9 @@ def claude_editing(worktree, name, text="fixed\n"):
     return run
 
 
-def test_while_a_fix_is_staged_the_next_ones_are_prepared_in_the_background_up_to_three(cfg, trees, monkeypatch):
+def test_while_a_fix_is_staged_the_next_ones_are_prepared_in_the_background_up_to_fix_ahead(cfg, trees, monkeypatch):
     source, worktree = trees
+    cfg = replace(cfg, fix_ahead=3)  # SENTINEL_FIX_AHEAD
     monkeypatch.setattr(fixer, "start", lambda config: None)
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
     first, *others = findings(cfg, 5)
@@ -708,6 +711,7 @@ def test_while_a_fix_is_staged_the_next_ones_are_prepared_in_the_background_up_t
         fixer.fix(cfg, fid, stage=False)
     assert fixer._ready(cfg) == others[:3]
     assert fixer._job(cfg) is True  # three ahead: the fourth waits
+    assert fixer._job(replace(cfg, fix_ahead=4)) == ("prepare", others[3])  # with one more allowed, it is prepared
     assert fixer.queue(cfg, others[0])["already"]  # Fix this again on a prepared fix adds nothing
 
 
@@ -737,6 +741,7 @@ def test_a_prepared_fix_shows_as_moving_to_to_commit_while_senti_stages_it(cfg, 
     monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
     fixer.fix(cfg, second, stage=False)
     fixer.git(str(source), "commit", "-qm", "The first fix")
+    monkeypatch.setattr(fixer, "touched_since", lambda *a: True)  # the commit changed the fix's files: compile again
     seen = []
     monkeypatch.setattr(fixer, "compiles", lambda w, t: seen.append(row(cfg, second)["fix_status"]))
     assert fixer.stage_ready(cfg, second) == "staged"
@@ -911,3 +916,71 @@ def test_an_error_while_deciding_what_to_do_next_does_not_stop_the_worker(cfg, m
         raise RuntimeError("git diff --cached: Unable to create index.lock: File exists")
     monkeypatch.setattr(fixer, "_job", refused)
     assert fixer._next_job(cfg) is True  # wait and look again, rather than end
+
+
+def test_after_a_commit_the_next_prepared_fix_is_staged_at_once_when_its_files_were_not_touched(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    first, second = findings(cfg, 2)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala"))
+    fixer.fix(cfg, first)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    fixer.fix(cfg, second, stage=False)
+    monkeypatch.setattr(fixer.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda self: target(*args)})())
+
+    def no_compiling(w, t):
+        raise AssertionError("compiled again, though nothing changed the fix's files")
+    monkeypatch.setattr(fixer, "compiles", no_compiling)
+    fixer.commit(cfg, first)  # A.scala: the second fix's C.scala is untouched since it was prepared
+    assert row(cfg, second)["fix_status"] == "staged"
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/C.scala"
+    head = fixer.git(str(source), "rev-parse", "HEAD")
+    assert not fixer.touched_since(str(source), head, head, ["obp-api/src/C.scala"])
+    assert fixer.touched_since(str(source), f"{head}~1", head, ["obp-api/src/A.scala"])
+
+
+def set_files(cfg, fid, files, rating=None):
+    store = Store(cfg.db_path)
+    store.db.execute("UPDATE findings SET files = ? WHERE id = ?", (json.dumps(files), fid))
+    store.commit()
+    store.close()
+
+
+def test_the_efficient_order_fixes_findings_on_the_same_files_one_after_another_and_undo_puts_it_back(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    monkeypatch.setattr(fixer, "stage_next_now", lambda config: None)
+    a1, b1, a2, c1, b2 = findings(cfg, 5)
+    for fid, files in ((a1, ["x/A.scala:3"]), (b1, ["x/B.scala:1"]), (a2, ["x/A.scala:40", "x/D.scala:2"]),
+                       (c1, ["x/D.scala:9"]), (b2, ["x/B.scala:7"])):
+        set_files(cfg, fid, files)
+        fixer.queue(cfg, fid)
+    usual = fixer.queue_order(cfg)
+    assert usual == [a1, b1, a2, c1, b2]  # by priority and then the order they were queued
+    assert fixer.set_efficient(cfg, True)["order"] == [a1, a2, c1, b1, b2]  # A.scala, then D.scala through a2, then B.scala
+    assert fixer._next(cfg) == a1 and fixer.efficient(cfg)
+    assert fixer.set_efficient(cfg, False)["order"] == usual and not fixer.efficient(cfg)
+
+
+def test_with_the_efficient_order_fixes_that_change_different_files_are_staged_together_and_committed_one_by_one(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    monkeypatch.setattr(fixer.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda self: target(*args)})())
+    first, second, third = findings(cfg, 3)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala"))
+    assert fixer.fix(cfg, first) == "staged"
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "C.scala"))
+    fixer.fix(cfg, second, stage=False)
+    monkeypatch.setattr(fixer, "run_claude", claude_editing(worktree, "A.scala", "fixed again\n"))
+    fixer.fix(cfg, third, stage=False)
+    assert fixer._ready(cfg) == [second, third]
+    fixer.set_efficient(cfg, True)  # C.scala is staged beside A.scala; the third changes A.scala too, so it waits
+    assert row(cfg, second)["fix_status"] == "staged" and row(cfg, third)["fix_status"] == "ready"
+    assert set(fixer.git(str(source), "diff", "--cached", "--name-only").splitlines()) == {"obp-api/src/A.scala", "obp-api/src/C.scala"}
+    fixer.commit(cfg, second)  # only its own file: A.scala stays staged for its own commit
+    assert fixer.git(str(source), "show", "--name-only", "--format=", "HEAD") == "obp-api/src/C.scala"
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"
+    assert row(cfg, first)["fix_status"] == "staged"
+    fixer.set_efficient(cfg, False)  # Undo queue order: what is staged stays; one at a time from now on
+    assert fixer.waiting(cfg, third)

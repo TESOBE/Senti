@@ -228,6 +228,7 @@ class Config:
 
     fix_worktree: str  # Fix this: Senti's own git worktree of the service's checkout, next to it, made when first needed
     fix_budget_usd: float  # most one fix may spend
+    fix_ahead: int  # fixes prepared in the background while one waits in the person's working tree
     probes_per_day: int  # careless-edit probes for the Resilience score (resilience.py); 0: none
     coverage_hours: float  # Senti measures test coverage at most this often, when the commit changed (covered.py); 0: never
 
@@ -383,6 +384,7 @@ class Config:
             # Next to the service's own checkout: an app's fixes are made in a worktree of the app's code
             fix_worktree=(source.rstrip("/") + "-sentinel-fixes") if source else "",
             fix_budget_usd=float(env("SENTINEL_FIX_BUDGET_USD", "15")),
+            fix_ahead=max(0, int(env("SENTINEL_FIX_AHEAD", "10"))),
             probes_per_day=int(env("SENTINEL_PROBES_PER_DAY", "2")),
             coverage_hours=float(env("SENTINEL_COVERAGE_HOURS", "24")),
             build_workflows=(app_service.workflows if app_service else () if is_app

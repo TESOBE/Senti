@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from . import fixer, numbers, work
-from .analyst import GIT_READ_COMMANDS, pid_alive, run_claude
+from .analyst import GIT_READ_COMMANDS, pid_alive, read_rules, run_claude
 from .config import Config
 from .context import service_context
 from .store import GOAL_STEP, Store, now
@@ -168,7 +168,7 @@ def clean_parts(parts) -> list[dict]:
 
 def plan_command(config: Config, text: str) -> list[str]:
     source = config.obp_api_source
-    tools = ["Read", "Grep", "Glob"] + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
+    tools = read_rules(source) + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
     return [config.claude_command, "-p", text, "--output-format", "stream-json", "--verbose",
             "--permission-mode", "dontAsk", "--allowedTools", *tools, "--add-dir", source,
             "--strict-mcp-config", "--max-budget-usd", f"{PLAN_BUDGET_USD:g}"]
@@ -534,10 +534,11 @@ def build_prompt(request: dict, parts: list[dict], part: dict, worktree: str, to
 
 
 def commit_line(result: str | None, part: dict) -> str:
-    """Claude's "Commit:" line, else the part's title: one line, cut at COMMIT_MAX, never a #number."""
+    """Claude's "Commit:" line, else the part's title: one line, never a #number, kept whole when it is longer than
+    COMMIT_MAX."""
     line = next((l.split(":", 1)[1] for l in (result or "").splitlines() if l.strip().startswith("Commit:")), "")
     line = re.sub(r"#(\d+)", r"\1", " ".join(line.split()).rstrip(".")) or part["title"]
-    return line if len(line) <= fixer.COMMIT_MAX else line[:fixer.COMMIT_MAX].rsplit(" ", 1)[0]
+    return line if len(line) <= fixer.MESSAGE_MAX else line[:fixer.MESSAGE_MAX].rsplit(" ", 1)[0]
 
 
 def outcome(result: str | None) -> str | None:

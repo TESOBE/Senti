@@ -10,8 +10,8 @@ that passes, applies the change to the person's checkout and stages it (git appl
 than touch a file with changes of their own), so it shows in their IDE. Once they have reviewed it, they press Stage
 (git add its files again, with any changes they made) and Commit on the page, or run the git commands it shows, or
 Discard it. Senti commits only when they press Commit. The next fix is staged only once they have committed or discarded
-it: one commit per fix. Meanwhile Senti prepares the next findings in the queue in the background, up to AHEAD of
-them: each is fixed, tested and compiled in the worktree as usual, then kept as a patch (fix_status ready) instead of
+it: one commit per fix. Meanwhile Senti prepares the next findings in the queue in the background, up to SENTINEL_FIX_AHEAD
+(config.fix_ahead) of them: each is fixed, tested and compiled in the worktree as usual, then kept as a patch (fix_status ready) instead of
 being staged. When the person's working tree is free, the oldest ready fix is staged; if their checkout has moved on
 since it was prepared, Senti first checks that it still applies and compiles there, and fixes it again if not. The parts of feature requests (wanted.py) share this queue, after the findings. Everything Claude did,
 tool results too, is kept with the finding (fix_steps) and shown on the page as it happens.
@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from . import build, classes, sonar, work
-from .analyst import run_claude
+from .analyst import read_rules, run_claude
 from .config import Config
 from .home import in_home
 from .kinds import Toolchain, kind_of
@@ -45,7 +45,8 @@ GIT_READ_COMMANDS = ("status", "diff", "log", "show", "grep")
 LOCK_FILE = "work/fixer.lock"  # one fix at a time across Senti processes: they share the worktree
 PAUSED_FILE = "work/fix-queue-paused"  # while it is there, no fix or part starts, in any instance or Senti process
 COMMENT_MAX = 80  # a code comment a fix adds: one plain line
-COMMIT_MAX = 72  # the commit message: one short line in plain English, starting "Fix: "
+COMMIT_MAX = 72  # the commit message Claude is asked for: one short line in plain English, starting "Fix: "
+MESSAGE_MAX = 500  # the longest commit message kept: Claude's line when it goes over COMMIT_MAX, or the person's edit
 NOTICED_ATTACHMENT_MAX = 20_000  # of a file added to an observation, the end (the newest log lines) goes in the prompt
 LIMIT = re.compile(r"hit your .{0,30}limit|reached your .{0,30}limit|usage limit|rate_limit_error|\b429\b", re.I)  # Claude's plan
 LIMIT_SAID_MAX_CHARS = 500  # Claude Code says it is at the limit in a line; a longer result is Claude's own answer
@@ -61,7 +62,6 @@ OUTCOMES = ("Fixed:", "Already fixed:", "Not an issue:", "Could not fix:")  # ho
 STILL_OPEN = ("open", "suggested", "accepted", "later")  # statuses Already fixed may change to fixed
 PAUSE_MINUTES = 30  # at the plan's usage limit the queue waits, rather than failing every finding left in it
 WAIT_SECONDS = 30  # how often a queue waiting for the person to commit or discard a fix looks again
-AHEAD = 3  # fixes Senti prepares in the background while the person reviews the one staged in their working tree
 # Kept in work.py, so that any Senti process can see them: QUEUE_WORK, by instance, while its queue is being worked
 # through, with what its worker is doing now ({what, id, started, waiting_for}, busy()); FIX_WORK, by instance and
 # finding, while that finding is being fixed, with its progress
@@ -317,12 +317,12 @@ def compiles(worktree: str, toolchain: Toolchain) -> str | None:
 
 
 def commit_message(result: str, finding: dict) -> str:
-    """Claude's "Commit:" line, else the finding's title: one line starting "Fix: ", cut at COMMIT_MAX, never a
-    #number (GitHub links those)."""
+    """Claude's "Commit:" line, else the finding's title: one line starting "Fix: ", never a #number (GitHub links
+    those). Kept whole when it is longer than COMMIT_MAX, since a cut sentence says nothing: the person can shorten it."""
     line = next((l.split(":", 1)[1] for l in result.splitlines() if l.strip().startswith("Commit:")), "")
     line = re.sub(r"#(\d+)", r"\1", " ".join(line.split()).rstrip(".")) or finding["title"]
     line = line if line.lower().startswith("fix:") else f"Fix: {line}"
-    return line if len(line) <= COMMIT_MAX else line[:COMMIT_MAX].rsplit(" ", 1)[0]
+    return line if len(line) <= MESSAGE_MAX else line[:MESSAGE_MAX].rsplit(" ", 1)[0]
 
 
 def comments_of(store: Store, finding_id: int) -> list[str]:
@@ -418,7 +418,7 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
 def command(config: Config, text: str) -> list[str]:
     worktree = str(Path(config.fix_worktree).resolve())
     toolchain = toolchain_of(config)
-    tools = ["Read", "Grep", "Glob", f"Bash({' '.join(toolchain.command(worktree))} *)"]
+    tools = [*read_rules(worktree), f"Bash({' '.join(toolchain.command(worktree))} *)"]
     tools += [f"Bash(python3 {worktree}/{script} *)" for script in toolchain.scripts]
     tools += [f"{tool}(/{worktree}/{d}/**)" for tool in ("Edit", "Write") for d in toolchain.source_dirs]
     # Changes outside them, for the person to run (by_hand_note). Claude Code checks Write against Edit rules: a
@@ -617,13 +617,102 @@ def start(config: Config) -> None:
 
 def _next(config: Config) -> int | None:
     """The next finding to fix."""
+    order = queue_order(config)
+    return order[0] if order else None
+
+
+# --- Efficient queue order (Apply efficient queue order on the page, Undo queue order to go back) ---------------------
+# On, it does two things. The queued findings are fixed in clusters by the files they name, so fixes to the same file
+# reach To commit one after another and are reviewed together; a failing build and what was moved to the front still
+# go first. And up to BATCH_MAX prepared fixes are staged at once, as long as no two of them change the same file: each
+# is still its own commit, with its own Commit and Discard.
+EFFICIENT_STATE = "queue_efficient"
+BATCH_MAX = 5
+
+
+def efficient(config: Config) -> bool:
     store = Store(config.db_path)
     try:
-        row = store.db.execute(f"SELECT id FROM findings WHERE fix_status = 'queued' "
-                               f"ORDER BY {QUEUE_ORDER.format(rating=RATING_RANK)} LIMIT 1").fetchone()
-        return row[0] if row else None
+        return bool(store.get_state(EFFICIENT_STATE, False))
     finally:
         store.close()
+
+
+def set_efficient(config: Config, on: bool) -> dict:
+    """Apply efficient queue order (on) or undo it (off: the usual order, one fix staged at a time)."""
+    store = Store(config.db_path)
+    try:
+        store.set_state(EFFICIENT_STATE, bool(on))
+        store.commit()
+    finally:
+        store.close()
+    start(config)
+    if on:
+        threading.Thread(target=stage_next_now, args=(config,), daemon=True, name=f"stage-next-{config.name}").start()
+    return {"efficient": bool(on), "order": queue_order(config)}
+
+
+def _paths(files: str | None) -> set[str]:
+    """The files a finding names, without line numbers (a.scala:12 → a.scala)."""
+    try:
+        return {str(f).split(":")[0] for f in json.loads(files or "[]") if f}
+    except (TypeError, json.JSONDecodeError):
+        return set()
+
+
+def queue_order(config: Config) -> list[int]:
+    """The queued findings in the order they are fixed: QUEUE_ORDER, or with the efficient order on, the same but in
+    clusters of findings that name a file in common (linked through any shared file), each cluster where its best
+    placed finding is."""
+    store = Store(config.db_path)
+    try:
+        rows = store.db.execute(f"SELECT id, key, fix_front, files FROM findings WHERE fix_status = 'queued' "
+                                f"ORDER BY {QUEUE_ORDER.format(rating=RATING_RANK)}").fetchall()
+        on = bool(store.get_state(EFFICIENT_STATE, False))
+    finally:
+        store.close()
+    if not on:
+        return [r["id"] for r in rows]
+    first = [r["id"] for r in rows if r["key"].startswith(build.KEY_PREFIX) or r["fix_front"] is not None]
+    rest = [r for r in rows if r["id"] not in first]
+    parent = {r["id"]: r["id"] for r in rest}
+
+    def root(finding_id: int) -> int:
+        while parent[finding_id] != finding_id:
+            parent[finding_id] = parent[parent[finding_id]]
+            finding_id = parent[finding_id]
+        return finding_id
+    by_path: dict[str, int] = {}
+    for r in rest:
+        for path in _paths(r["files"]):
+            if path in by_path:
+                parent[root(r["id"])] = root(by_path[path])
+            else:
+                by_path[path] = r["id"]
+    clusters: dict[int, list[int]] = {}
+    for r in rest:  # in QUEUE_ORDER, so each cluster comes where its first member is, its members in that order
+        clusters.setdefault(root(r["id"]), []).append(r["id"])
+    return first + [finding_id for members in clusters.values() for finding_id in members]
+
+
+def room_for(config: Config, finding_id: int) -> bool:
+    """With the efficient order on: whether a prepared fix can be staged beside those already staged: fewer than
+    BATCH_MAX are, no feature request part is, none of them changes a file it changes, and nothing else is staged."""
+    from . import wanted
+    store = Store(config.db_path)
+    try:
+        if not store.get_state(EFFICIENT_STATE, False):
+            return False
+        staged = store.db.execute("SELECT fix_files FROM findings WHERE fix_status = 'staged'").fetchall()
+        mine = store.db.execute("SELECT fix_files FROM findings WHERE id = ?", (finding_id,)).fetchone()
+    finally:
+        store.close()
+    if not mine or len(staged) >= BATCH_MAX or wanted.staged_part(config):
+        return False
+    theirs = set().union(*(set(json.loads(r["fix_files"] or "[]")) for r in staged))
+    files = set(json.loads(mine["fix_files"] or "[]"))
+    in_index = set(git(config.obp_api_source, "diff", "--cached", "--name-only").splitlines())
+    return not (files & theirs) and in_index <= theirs
 
 
 def _next_item(config: Config) -> tuple[str, int] | None:
@@ -706,10 +795,12 @@ def settled(source: str, patch: str, files: list[str]) -> tuple | None:
 
 def settle(config: Config) -> None:
     """A staged fix the person committed or took out without the page (in their IDE, with git): record it as
-    committed (the latest commit to its files) or discarded, so the queue goes on. Only when nothing is staged. A fix
+    committed (the latest commit to its files) or discarded, so the queue goes on. Only when nothing is staged, or, with
+    the efficient order on (several fixes staged at once), when none of its own files are. A fix
     the person only unstaged, whose files still differ from the last commit, is left as it is."""
     source = config.obp_api_source
-    if git(source, "diff", "--cached", "--name-only"):
+    in_index = set(git(source, "diff", "--cached", "--name-only").splitlines())
+    if in_index and not efficient(config):
         return  # still staged, or being committed in pieces: the person decides
     store = Store(config.db_path)
     try:
@@ -717,6 +808,8 @@ def settle(config: Config) -> None:
     finally:
         store.close()
     for row in rows:
+        if in_index & set(json.loads(row["fix_files"] or "[]")):
+            continue  # its files are still staged (several fixes are, with the efficient order): the person decides
         became = settled(source, row["fix_patch"] or "", json.loads(row["fix_files"] or "[]"))
         if became is None:
             continue
@@ -749,8 +842,9 @@ def unpause(config: Config) -> dict:
     return {"paused": False}
 
 
-def waiting(config: Config) -> str | None:
-    """Why the next fix or part of a feature request waits for a person, or None if it need not: one commit each."""
+def waiting(config: Config, finding_id: int | None = None) -> str | None:
+    """Why the next fix or part of a feature request waits for a person, or None if it need not: one commit each.
+    With `finding_id`, a prepared fix that can be staged beside those already staged (room_for) need not wait."""
     from . import wanted  # its parts share this queue, and it uses this module
     if paused():
         return "the queue is paused: press Resume queue to go on"
@@ -761,6 +855,8 @@ def waiting(config: Config) -> str | None:
         row = store.db.execute("SELECT id FROM findings WHERE fix_status = 'staged' LIMIT 1").fetchone()
     finally:
         store.close()
+    if row and finding_id is not None and room_for(config, finding_id):
+        return None
     if row:
         return f"#{row[0]} is staged in your working tree: Commit or Discard it first"
     if part := wanted.staged_part(config):
@@ -778,7 +874,7 @@ def _job(config: Config) -> tuple[str, int] | None | bool:
     held = paused()  # read before waiting(), which settles what the person did
     why = waiting(config)
     ready = _ready(config)
-    if ready and not why and not _first_queued(config):
+    if ready and not _first_queued(config) and (not why or not waiting(config, ready[0])):
         return "stage", ready[0]
     item = _next_item(config)
     if item is None:
@@ -788,9 +884,9 @@ def _job(config: Config) -> tuple[str, int] | None | bool:
         return True  # Pause queue: nothing starts, not even in the background
     if what in ("probe", "coverage") or not why:
         return item  # a probe or a coverage measure stages nothing, so it need not wait for the person
-    if what == "finding" and len(ready) < AHEAD:
+    if what == "finding" and len(ready) < config.fix_ahead:
         return "prepare", item_id
-    return True  # a feature request part waits its turn, as does a finding beyond AHEAD
+    return True  # a feature request part waits its turn, as does a finding beyond fix_ahead
 
 
 def _next_job(config: Config) -> tuple[str, int] | None | bool:
@@ -948,10 +1044,10 @@ def checked_patch(config: Config, log) -> tuple[str | None, str, list[str]]:
     return None, patch, files
 
 
-def stage_patch(config: Config, log, patch: str, files: list[str], again: str) -> str | None:
+def stage_patch(config: Config, log, patch: str, files: list[str], again: str, finding_id: int | None = None) -> str | None:
     """Stage a checked patch in the person's checkout. None when it is staged, else why not, in words."""
     source = config.obp_api_source
-    if why := waiting(config):
+    if why := waiting(config, finding_id):
         log("sentinel", f"Not staged: {why}")
         return f"Not staged: {why}."
     if not patch:  # the by-hand script makes the whole change, when the person runs it
@@ -966,14 +1062,18 @@ def stage_patch(config: Config, log, patch: str, files: list[str], again: str) -
     return None
 
 
-def commit_staged(source: str, files: list[str], subject: str) -> tuple[str, str]:
-    """Commit what is staged in the person's checkout with `subject`, when it is exactly (some of) `files`: nothing else goes in by mistake. Returns (short hash, branch)."""
+def commit_staged(source: str, files: list[str], subject: str, beside: set[str] = frozenset()) -> tuple[str, str]:
+    """Commit what is staged in the person's checkout with `subject`, when it is exactly (some of) `files`: nothing else goes in by mistake. Returns (short hash, branch).
+    `beside`: the files of other fixes staged at the same time (efficient queue order); then only this fix's staged
+    files are committed, and the others stay staged."""
     staged = git(source, "diff", "--cached", "--name-only").splitlines()
-    if not staged:
+    mine = [f for f in staged if f in set(files)]
+    if not mine:
         raise ValueError("Nothing is staged in your working tree: press Stage first")
-    if others := sorted(set(staged) - set(files)):
+    if others := sorted(set(staged) - set(files) - set(beside)):
         raise ValueError(f"Other files are staged too ({', '.join(others[:5])}): unstage them, or commit with git yourself")
-    done = run_git(source, "commit", "-q", "-m", subject)
+    only = ["--", *mine] if set(staged) - set(files) else []  # with other fixes staged beside it: only its own files
+    done = run_git(source, "commit", "-q", "-m", subject, *only)
     if done.returncode != 0:
         said = (done.stderr or done.stdout).strip()
         if "Author identity unknown" in said or "unable to auto-detect email" in said:
@@ -1100,13 +1200,20 @@ def stage_ready(config: Config, finding_id: int) -> str:
         store.commit()
 
     try:
-        # Staging, until it is staged: the page shows it is moving to To commit (a recompile can take minutes)
-        store.db.execute("UPDATE findings SET fix_status = 'staging' WHERE id = ?", (finding_id,))
+        # Staging, until it is staged: the page shows it is moving to To commit (a recompile can take minutes). Only
+        # from ready: stage_next_now, run when the person commits or discards, may have taken it already.
+        claimed = store.db.execute("UPDATE findings SET fix_status = 'staging' WHERE id = ? AND fix_status = 'ready'",
+                                   (finding_id,)).rowcount
         store.commit()
         row = dict(store.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone())
+        if not claimed:
+            return row["fix_status"]
         patch, files = row["fix_patch"] or "", json.loads(row["fix_files"] or "[]")
         head = git(source, "rev-parse", "HEAD")
-        if head != row["fix_base"]:
+        if head != row["fix_base"] and not touched_since(source, row["fix_base"], head, files):
+            log("sentinel", f"Your working tree moved on to {head[:12]} since Senti prepared this fix, but none of the "
+                            "commits since changed its files, so it is staged without compiling it again")
+        elif head != row["fix_base"]:
             log("sentinel", f"Your working tree moved on to {head[:12]} since Senti prepared this fix: Senti checks it "
                             "still applies and compiles there")
             if problem := ready_worktree(config, log):
@@ -1125,13 +1232,53 @@ def stage_ready(config: Config, finding_id: int) -> str:
                 _record(config, finding_id, "queued", "Senti prepared this fix against an older commit, and it no longer "
                         "applies or compiles: it is being fixed again from your current code.", front=True, patch=None, base=None)
                 return "queued"
-        if problem := stage_patch(config, log, patch, files, "Try fixing again"):
+        if problem := stage_patch(config, log, patch, files, "Try fixing again", finding_id):
             _record(config, finding_id, "failed", f"{problem}\n{row['fix'] or ''}"[:2000], patch=None)
             return "failed"
         _record(config, finding_id, "staged", row["fix"], files=json.dumps(files), patch=patch, base=head)
         return "staged"
     finally:
         store.close()
+
+
+def touched_since(source: str, base: str | None, head: str, files: list[str]) -> bool:
+    """Whether the commits from `base` to `head` changed any of `files` (True when that cannot be told). A fix whose
+    files nobody changed since it was prepared still applies as it is, so it need not be compiled again before it is
+    staged; what the other changes do to it, CI checks once it is pushed."""
+    if not base or not files:
+        return True
+    changed = run_git(source, "diff", "--name-only", f"{base}..{head}")
+    return changed.returncode != 0 or bool(set(changed.stdout.splitlines()) & set(files))
+
+
+_staging_now = threading.Lock()
+
+
+def stage_next_now(config: Config) -> None:
+    """When the person commits or discards: move the next prepared fix to To commit at once, without waiting for the
+    worker to finish what it is doing, when that needs no compiling (touched_since). Else the worker does it in turn,
+    compiling it again in Senti's worktree."""
+    if not _staging_now.acquire(blocking=False):
+        return
+    try:
+        for finding_id in _ready(config):  # with the efficient order on, as many as there is room for
+            if paused() or _first_queued(config) or waiting(config, finding_id):
+                return
+            store = Store(config.db_path)
+            try:
+                row = dict(store.db.execute("SELECT fix_base, fix_files FROM findings WHERE id = ?", (finding_id,)).fetchone())
+            finally:
+                store.close()
+            head = git(config.obp_api_source, "rev-parse", "HEAD")
+            if head != row["fix_base"] and touched_since(config.obp_api_source, row["fix_base"], head,
+                                                         json.loads(row["fix_files"] or "[]")):
+                return  # it needs compiling again: the worker does it in turn
+            if stage_ready(config, finding_id) != "staged":
+                return
+    except Exception:
+        logger.exception("Moving the next prepared fix to To commit failed (%s): the worker does it in turn", config.name)
+    finally:
+        _staging_now.release()
 
 
 def _staged(store: Store, finding_id: int):
@@ -1157,6 +1304,7 @@ def take_back(config: Config, finding_id: int) -> dict:
                              f"then Discard again. {out.stderr.strip()[:300]}")
     # What the by-hand script did, if the person ran it, is theirs to undo
     _record(config, finding_id, "discarded", row["fix"], patch=None)
+    threading.Thread(target=stage_next_now, args=(config,), daemon=True, name=f"stage-next-{config.name}").start()
     start(config)
     return {"fix_status": "discarded"}
 
@@ -1199,7 +1347,6 @@ def index_state(files: list[str], cached: set[str]) -> str:
     return "staged" if files and staged == len(files) else "unstaged" if not staged else "partly"
 
 
-MESSAGE_MAX = 500  # an edited commit message: the person decides how long, within reason
 
 
 def commit(config: Config, finding_id: int, message: str | None = None) -> dict:
@@ -1213,9 +1360,16 @@ def commit(config: Config, finding_id: int, message: str | None = None) -> dict:
     finally:
         store.close()
     subject = message or message_of(row)
-    sha, branch = commit_staged(config.obp_api_source, json.loads(row["fix_files"] or "[]"), subject)
+    store = Store(config.db_path)
+    try:  # other fixes staged beside it (efficient queue order) stay staged
+        beside = set().union(*(set(json.loads(r["fix_files"] or "[]")) for r in store.db.execute(
+            "SELECT fix_files FROM findings WHERE fix_status = 'staged' AND id != ?", (finding_id,))))
+    finally:
+        store.close()
+    sha, branch = commit_staged(config.obp_api_source, json.loads(row["fix_files"] or "[]"), subject, beside)
     _record(config, finding_id, "committed", f"{sha} on {branch}: {subject}",
             f"Fix this: committed {sha} on {branch}: {subject}", message=subject, patch=None)
+    threading.Thread(target=stage_next_now, args=(config,), daemon=True, name=f"stage-next-{config.name}").start()
     start(config)
     return {"fix_status": "committed", "commit": sha}
 
