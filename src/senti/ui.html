@@ -152,6 +152,39 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 .item[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .item .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .item .top .prio { margin-left: auto; }
+.item .top .qpos { font-size: 13px; font-weight: 700; color: var(--ink); background: var(--line, #ddd); border-radius: 10px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
+.item.q-next { border-left: 4px solid var(--accent, #2b6cb0); }
+.item.q-next .t { font-size: 1.25em; font-weight: 700; }
+.item.q-next .top .qpos { font-size: 15px; background: var(--accent, #2b6cb0); color: #fff; }
+.item.q-soon .t { font-size: 1.1em; font-weight: 600; }
+/* The queue as a board, read left to right: waiting, next, being fixed (in a tunnel), prepared, to commit */
+.kb { display: flex; align-items: stretch; gap: 10px; margin: 10px 0 12px; overflow-x: auto; padding-bottom: 4px; }
+.kb-lane { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
+.kb-lane > h4 { margin: 0; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.kb-row { display: flex; gap: 6px; align-items: stretch; flex: 1; }
+.kb-waiting { flex: 1 1 0; min-width: 0; }
+.kb-waiting .kb-row { overflow-x: auto; }
+.kb-arrow { align-self: center; color: var(--line-strong); font-size: 22px; flex: 0 0 auto; }
+.kb-card { width: 140px; flex: 0 0 auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; font-size: 12px; line-height: 1.3; }
+.kb-card:hover, .kb-card:focus { border-color: var(--accent); outline: none; }
+.kb-card .kb-id { font-weight: 700; color: var(--ink); }
+.kb-card .kb-cat { color: var(--muted); margin-left: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.kb-card .kb-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+.kb-card .kb-why { color: var(--muted); font-size: 11px; margin-top: 3px; }
+.kb-next .kb-card { width: 200px; border: 2px solid var(--accent); font-size: 13.5px; }
+.kb-next .kb-card .kb-title { font-weight: 600; }
+.kb-tunnel { position: relative; width: 220px; border-radius: 60px 60px 10px 10px; padding: 26px 12px 10px; background: linear-gradient(180deg, #2A2F36, #15181C); overflow: hidden; }
+.kb-tunnel::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(255,255,255,.05) 18px 22px); animation: kb-flow 1.6s linear infinite; }
+@keyframes kb-flow { to { background-position: 44px 0; } }
+.kb-tunnel > h4 { position: absolute; top: 8px; left: 0; right: 0; text-align: center; color: #C9CED6; }
+.kb-tunnel .kb-card { position: relative; width: 100%; border-color: var(--warn); }
+.kb-tunnel .kb-empty { position: relative; color: #9AA1AA; }
+.kb-tunnel .kb-said { position: relative; margin-top: 8px; color: #DDE2E8; font-size: 11.5px; line-height: 1.35; font-style: italic; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.kb-tunnel .kb-said b { font-style: normal; color: #9FD8D3; }
+.kb-commit .kb-card { border: 2px solid var(--good); }
+.kb-empty { font-size: 12px; color: var(--muted); padding: 6px 2px; width: 110px; }
+@media (prefers-reduced-motion: reduce) { .kb-tunnel::before { animation: none; } }
+.item .why-here { display: block; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
 .item .top .num { font-size: 17px; font-weight: 700; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cat { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
 .prio { font-family: var(--mono); font-size: 13px; color: var(--muted); }
@@ -807,7 +840,10 @@ function renderBuild(b) {
   const [mark, label] = { ok: ['✓', 'OK'], failing: ['✗', 'Build failing'], running: ['…', 'Build running'],
                           unknown: ['?', 'Build unknown'] }[b.state] || ['?', b.state];
   $('build').replaceChildren(el('b', { textContent: `${mark} ${label}` }), ' ',
-    b.state === 'ok' ? b.text.replace(/^Build OK: /, '') : b.text, ' · ', el('a', { href: b.url, textContent: 'GitHub Actions' }),
+    b.state === 'ok' ? b.text.replace(/^Build OK: /, '') : b.text,
+    // When: how long ago the run shown finished (started, while it runs), with the clock time on hover
+    ...(b.at ? [' · ', el('span', { textContent: (b.state === 'running' ? 'started ' : '') + hoursAgo(b.at), title: fmtDate(b.at) })] : []),
+    ' · ', el('a', { href: b.url, textContent: 'GitHub Actions' }),
     // Failing, or running after a run that failed (fixable): Fix the build fixes that failure without waiting
     ...(!(b.state === 'failing' || b.fixable) || state.overview.fix_unavailable ? []
       : buildFix() ? [' ', el('span', { className: 'sub' }, withFindingLinks(buildFixText(buildFix())))] : [' ', fixBuildButton()]));
@@ -891,6 +927,26 @@ function serverOrder(a, b) {
   if (!order) return null;
   const i = order.indexOf(a.id), j = order.indexOf(b.id);
   return i < 0 || j < 0 ? null : i - j;
+}
+// The whole queue as Fix this works through it: the findings in Senti's own order, then the parts of feature requests,
+// which are built after every finding. Each queued item's place, counted from 1.
+function queuePlaces() {
+  const queued = state.findings.filter((f) => f.fix_status === 'queued');
+  const findings = queued.filter((f) => !isItem(f)).sort(fixOrder);
+  const parts = queued.filter((f) => isItem(f)).sort(fallbackOrder);
+  return [...findings, ...parts];
+}
+// Why a queued item is where it is, in a few words
+function whyHere(f, places) {
+  if (isBuild(f)) return 'Fixes the failing build, so it always goes first';
+  if (isItem(f)) return 'A part of a feature request: parts are built after the findings';
+  if (f.fix_front != null) return f.rating === 'urgent' ? 'Rated Urgent, so moved to the front' : 'Moved to the front';
+  if (state.overview?.fix_efficient) {
+    const mine = new Set((f.files || []).map((x) => String(x).split(':')[0]));
+    const before = places.slice(0, places.indexOf(f)).reverse().find((x) => !isItem(x) && (x.files || []).some((y) => mine.has(String(y).split(':')[0])));
+    if (before) return `With #${before.id}: they change the same file`;
+  }
+  return f.rating ? `Rated ${RATING_NAME[f.rating]}, then by priority` : 'By priority';
 }
 const fallbackOrder = (a, b) => isBuild(b) - isBuild(a) || (b.fix_front != null) - (a.fix_front != null) || (b.fix_front || 0) - (a.fix_front || 0)
   || (RATING_RANK[b.rating] || 0) - (RATING_RANK[a.rating] || 0) || b.priority - a.priority || a.fix_at - b.fix_at || a.id - b.id;
@@ -1027,7 +1083,11 @@ function visible() {
   // a fix paused at the usage limit first
   // The kind picked above the list goes first, each part still in its own order
   const firstKind = (a, b) => state.first ? (b.category === state.first) - (a.category === state.first) : 0;
-  if (state.tab === 'queued') return shown.sort((a, b) => firstKind(a, b) || fixOrder(a, b));
+  if (state.tab === 'queued') {  // exactly the order Fix this works through, so the list never disagrees with the queue
+    const places = queuePlaces();
+    const at = (f) => { const i = places.indexOf(f); return i < 0 ? places.length : i; };
+    return shown.sort((a, b) => at(a) - at(b));
+  }
   // Feature requests and observations first, newest first: a person put them there to act on
   const items = (a, b) => isItem(b) - isItem(a) || (isItem(a) && isItem(b) ? b.id - a.id : 0);
   return shown.sort((a, b) => items(a, b) || firstKind(a, b) || (b.rank ?? b.priority) - (a.rank ?? a.priority));
@@ -1074,7 +1134,8 @@ function renderCats() {
   const known = CATEGORIES.map(([category]) => category);
   const other = [...new Set(inOpenTab.map((f) => f.category))].filter((category) => !known.includes(category)).map((category) => [category, category]);
   const kinds = [...CATEGORIES, ...other].filter(([category]) => count(category) || category === state.first);
-  $('cats').hidden = kinds.length < 2 && !state.first;
+  // Not on Queued: that list is always in the order Fix this works through it
+  $('cats').hidden = state.tab === 'queued' || (kinds.length < 2 && !state.first);
   $('cats').replaceChildren(el('span', { textContent: 'Put first:' }), ...kinds.map(([category, label]) => {
     const b = el('button', { type: 'button', title: state.first === category ? 'Back to the usual order' : `${label} findings at the top of the list` },
                  [label, el('span', { className: 'n', textContent: count(category) })]);
@@ -1139,15 +1200,21 @@ function render() {
   // A path in a title may wrap after any /, rather than overflowing the card
   const breakAfterSlashes = (text) => text.split('/').flatMap((part, i) => i ? ['/', el('wbr'), part] : [part]);
 
+  const places = state.tab === 'queued' ? queuePlaces() : [];
   $('list').replaceChildren(...(items.length ? items.map((f) => {
+    const place = places.indexOf(f);
     // A div, not a button: its text must stay selectable and copyable
-    const b = el('div', { className: 'item', tabIndex: 0 }, [
+    // On the Queued tab the next one stands out most, and the two after it a little: the nearer its turn, the larger
+    const b = el('div', { className: 'item' + (place === 0 ? ' q-next' : place > 0 && place < 3 ? ' q-soon' : ''), tabIndex: 0 }, [
       el('div', { className: 'top' }, [
+        ...(place >= 0 ? [el('span', { className: 'qpos', textContent: place === 0 ? 'Next' : `${place + 1}`,
+                                       title: place === 0 ? 'Fix this works on this one next' : `Number ${place + 1} in the queue` })] : []),
         el('span', { className: 'cat', textContent: f.category }),
         ...(isItem(f) ? [] : [el('span', { className: 'prio', textContent: `P ${f.priority.toFixed(2)}` })]),
         el('span', { className: 'num', textContent: `#${f.id}` }),
       ]),
       el('div', { className: 't' }, breakAfterSlashes(f.title)),
+      ...(place >= 0 ? [el('span', { className: 'why-here', textContent: whyHere(f, places) })] : []),
       el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && !state.from ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
                                          TREND[f.trend] || f.trend, '·', statusLabel(f),
                                          ...(f.rating && !state.tab.startsWith('rated-') ? ['·', RATED_LABEL[f.rating]] : []),
@@ -1864,12 +1931,73 @@ function renderFixQueue() {
                                        ? `Prepared, staged several at a time when none of them changes the same file (${ready.length}): `
                                        : `Prepared, staged one at a time when your working tree is free (${ready.length}): `,
                                      ...withFindingLinks(ready.map((f) => `#${f.id}`).join(', '))])] : []),
-    ...(queued.length ? [el('p', {}, [`Queued (${queued.length}, ${queuedTests(queued)}), in this order${state.overview?.fix_efficient ? ', fixes to the same files together' : ''}: `,
-                                      ...withFindingLinks(queued.map((f) => `#${f.id}`).join(', '))]),
+    queueBoard({ queued: queuePlaces(), running, ready, staging, staged: stagedAll }),
+    ...(queued.length ? [el('p', { className: 'sub' }, [`Queued: ${queued.length}, ${queuedTests(queued)}.`]),
+                         el('p', { className: 'sub', textContent: state.overview?.fix_efficient
+                           ? 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then findings that change the same files together, each group where its most important finding would be, then the parts of feature requests.'
+                           : 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then by your rating (Urgent, Important, Relevant), then by priority, then the parts of feature requests.' }),
                          el('p', { className: 'queue-tests' }, [
                            queueTestsButton('Fix all queued with tests', true, queued.every((f) => f.fix_tests !== 0)),
                            queueTestsButton('Fix all queued without tests', false, queued.every((f) => f.fix_tests === 0))])] : []),
     ...(ended.length ? [el('p', { className: 'sub', textContent: `So far: ${ended.join(', ')}` })] : []));
+}
+
+// The queue as a board, left to right: the waiting ones (the last in the queue furthest left), the next one, the one
+// being fixed inside a tunnel, the prepared ones, and those staged in your working tree to commit. A card opens its
+// finding.
+function queueBoard({ queued, running, ready, staging, staged }) {
+  const card = (f, why) => {
+    const c = el('div', { className: 'kb-card', tabIndex: 0, title: f.title }, [
+      el('div', {}, [el('span', { className: 'kb-id', textContent: `#${f.id}` }), el('span', { className: 'kb-cat', textContent: f.category })]),
+      el('div', { className: 'kb-title', textContent: f.title }),
+      ...(why ? [el('div', { className: 'kb-why', textContent: why })] : []),
+    ]);
+    c.onclick = () => goToFinding(f.id);
+    c.onkeydown = (e) => { if (e.key === 'Enter') goToFinding(f.id); };
+    return c;
+  };
+  const lane = (cls, title, cards, empty) => el('div', { className: `kb-lane ${cls}` }, [
+    el('h4', { textContent: title }),
+    el('div', { className: 'kb-row' }, cards.length ? cards : [el('div', { className: 'kb-empty', textContent: empty })]),
+  ]);
+  const arrow = () => el('span', { className: 'kb-arrow', textContent: '→', ariaHidden: 'true' });
+  const [next, ...after] = queued;
+  const waitingLane = lane('kb-waiting', `Waiting (${after.length})`, after.slice().reverse().map((f) => card(f, whyHere(f, queued))), 'Nothing else queued');
+  const prepared = [...(staging ? [staging] : []), ...ready];
+  const board = el('div', { className: 'kb', ariaLabel: 'The Fix this queue, from waiting to commit' }, [
+    waitingLane, arrow(),
+    lane('kb-next', 'Next', next ? [card(next, whyHere(next, queued))] : [], 'Nothing next'),
+    arrow(),
+    el('div', { className: 'kb-lane kb-tunnel' }, [
+      el('h4', { textContent: 'Being fixed' }),
+      el('div', { className: 'kb-row' }, running ? [card(running, running.fix_tests === 0 ? 'Without tests' : 'With tests')] : [el('div', { className: 'kb-empty', textContent: 'Nothing being fixed' })]),
+      ...(running ? [tunnelSaid(running)] : []),
+    ]),
+    ...(prepared.length ? [arrow(), lane('kb-prepared', `Prepared (${prepared.length})`, prepared.map((f) => card(f, f === staging ? 'Moving to To commit' : 'Waits for your working tree')), '')] : []),
+    arrow(),
+    lane('kb-commit', 'To commit', staged.map((f) => card(f, 'Commit or Discard it')), 'Nothing to commit'),
+  ]);
+  // The waiting lane scrolls; start at its right end, beside Next
+  requestAnimationFrame(() => { const row = waitingLane.querySelector('.kb-row'); row.scrollLeft = row.scrollWidth; });
+  return board;
+}
+
+// Under the card in the tunnel: Claude's latest note on the fix being made (as under What Claude did), fetched again
+// at most every few seconds while it runs
+const TUNNEL_REFRESH_MS = 5000;
+function tunnelSaid(f) {
+  const box = el('div', { className: 'kb-said' });
+  const shown = state.tunnelSaid;
+  const show = (text) => box.replaceChildren(...(text ? [el('b', { textContent: 'Claude: ' }), text] : []));
+  if (shown && shown.id === f.id) show(shown.text);
+  if (shown && shown.id === f.id && Date.now() - shown.at < TUNNEL_REFRESH_MS) return box;
+  state.tunnelSaid = { id: f.id, text: shown && shown.id === f.id ? shown.text : '', at: Date.now() };
+  api(`/api/findings/${f.id}/fix-log`).then((steps) => {
+    const note = (steps || []).filter((step) => step.kind === 'note').pop();
+    state.tunnelSaid = { id: f.id, text: note ? note.text : '', at: Date.now() };
+    if (box.isConnected) show(state.tunnelSaid.text);
+  }).catch(() => {});
+  return box;
 }
 
 // A tape-machine icon for the queue: 'pause' (two amber bars) or 'play' (a green triangle)
@@ -2533,6 +2661,16 @@ const ICONS = {
 };
 const ago = (seconds) => seconds < 90 ? `${Math.max(0, Math.round(seconds))}s ago`
   : seconds < 5400 ? `${Math.round(seconds / 60)} min ago` : `${(seconds / 3600).toFixed(1)}h ago`;
+// Plain words for how long ago: "just now", "12 minutes ago", "about 5 hours ago", "2 days ago"
+const hoursAgo = (ts) => {
+  const minutes = Math.round((Date.now() / 1000 - ts) / 60);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `about ${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
+};
 const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const daysAgo = (ts) => {
   const days = Math.floor((Date.now() / 1000 - ts) / 86400);

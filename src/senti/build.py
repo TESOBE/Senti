@@ -25,6 +25,7 @@ import re
 import subprocess
 import threading
 import time
+from datetime import datetime
 
 import httpx
 
@@ -117,7 +118,8 @@ def latest_finished(runs: list[dict], workflows: tuple[str, ...] = ()) -> dict:
 
 
 def status(config: Config) -> dict | None:
-    """{state: ok | failing | running | unknown, text, url}, or None when the service has no build."""
+    """{state: ok | failing | running | unknown, text, url, at}, or None when the service has no build. `at`: when the
+    run shown finished (or started, while it runs), in Unix seconds, when GitHub said."""
     where = pushed_to(config.obp_api_source)
     if not where:
         return None
@@ -149,7 +151,7 @@ def check(repo: str, branch: str | None, workflows: tuple[str, ...] = ()) -> dic
             why = [f"job {j['name']} failed" + (f" at step {s['name']}" if (s := next(
                 (s for s in j.get("steps", []) if s.get("conclusion") == "failure"), None)) else "")
                    for j in jobs if j.get("conclusion") not in PASSED | {None}]
-            return {"state": "failing", "url": run["html_url"],
+            return {"state": "failing", "url": run["html_url"], "at": _when(run.get("updated_at")),
                     "text": f"{run['name']} {run['conclusion'].replace('_', ' ')} at {run['head_sha'][:9]} in {repo}{on}"
                             + (f": {'; '.join(why)}" if why else "")}
         newest = max(latest.values(), key=lambda r: r["created_at"])
@@ -158,15 +160,25 @@ def check(repo: str, branch: str | None, workflows: tuple[str, ...] = ()) -> dic
             before = _failed(latest_finished(runs, tuple(r["name"] for r in going)))
             if before:
                 return {"state": "running", "url": going[0]["html_url"], "fixable": True,
+                        "at": _when(going[0].get("run_started_at") or going[0].get("created_at")),
                         "text": f"{going[0]['name']} is running at {going[0]['head_sha'][:9]} in {repo}{on}; its run before, "
                                 f"at {before[0]['head_sha'][:9]}, {before[0]['conclusion'].replace('_', ' ')}"}
             return {"state": "running", "url": going[0]["html_url"],
+                    "at": _when(going[0].get("run_started_at") or going[0].get("created_at")),
                     "text": f"{going[0]['name']} is running at {going[0]['head_sha'][:9]} in {repo}{on}; the others passed"}
-        return {"state": "ok", "url": newest["html_url"],
+        return {"state": "ok", "url": newest["html_url"], "at": _when(newest.get("updated_at")),
                 "text": f"Build OK: the latest run of each workflow in {repo}{on} passed, up to {newest['head_sha'][:9]}"}
     except (httpx.HTTPError, KeyError, ValueError) as e:
         logger.warning("Could not read the build of %s: %s", repo, e)
         return {"state": "unknown", "text": f"Could not read the build from GitHub: {e}"[:300], "url": url}
+
+
+def _when(stamp: str | None) -> int | None:
+    """GitHub's time (2026-12-09T12:47:43Z) in Unix seconds, or None."""
+    try:
+        return int(datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()) if stamp else None
+    except ValueError:
+        return None
 
 
 def _details(repo: str, run: dict) -> str:
