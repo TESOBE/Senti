@@ -15,6 +15,8 @@ from senti.kinds import Toolchain
 from senti.packs.obp.toolchain import TOOLCHAIN
 
 PROPS = "obp-api/src/main/resources/props"
+A, A_TEST = "obp-api/src/A.scala", "obp-api/src/ATest.scala"  # the fake fix, and its regression test
+C, C_TEST = "obp-api/src/C.scala", "obp-api/src/CTest.scala"
 
 
 @pytest.fixture
@@ -44,13 +46,15 @@ def claude_that(worktree, answer, change=True):
     def run(*args, **kwargs):
         if change:
             (worktree / "obp-api/src/A.scala").write_text("fixed\n")
+            (worktree / "obp-api/src/ATest.scala").write_text("fails without the fix\n")  # its regression test
         args[3]("tool", f"Edit: {worktree}/obp-api/src/A.scala")
         args[3]("result", "The file has been updated.")
         return None, 0.5, answer, None
     return run
 
 
-FIXED = "Fixed: it checks.\nTests: passed: CustomerAddressTest, 9 tests.\nCommit: Update Customer Address checks the bank."
+FIXED = ("Fixed: it checks.\nTests: passed: CustomerAddressTest, 9 tests.\n"
+         "Regression test: ATest.scala, refuses another bank's customer.\nCommit: Update Customer Address checks the bank.")
 
 
 def new_finding(cfg):
@@ -75,10 +79,10 @@ def test_a_fix_is_staged_in_the_persons_working_tree_for_them_to_commit(cfg, tre
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
     assert fixer.fix(cfg, fid) == "staged"
     assert (source / "obp-api/src/A.scala").read_text() == "fixed\n"
-    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"  # staged: seen in the IDE
+    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [A, A_TEST]  # staged: seen in the IDE
     assert fixer.git(str(worktree), "status", "--porcelain") == ""  # Senti's worktree is clean again
     f = row(cfg, fid)
-    assert f["fix_message"] == "Fix: Update Customer Address checks the bank" and f["fix_files"] == '["obp-api/src/A.scala"]'
+    assert f["fix_message"] == "Fix: Update Customer Address checks the bank" and json.loads(f["fix_files"]) == [A, A_TEST]
     store = Store(cfg.db_path)
     kinds = [s["kind"] for s in fixer.log_of(store, fid)]
     store.close()
@@ -99,7 +103,7 @@ def test_stage_and_commit_from_the_page_commit_only_when_pressed(cfg, trees, mon
     assert fixer.fix(cfg, fid) == "staged"
     assert fixer.git(str(source), "log", "--format=%s") == "first"  # nothing committed until Commit is pressed
     (source / "obp-api/src/A.scala").write_text("fixed, and tidied in the IDE\n")
-    assert fixer.stage(cfg, fid) == {"staged": ["obp-api/src/A.scala"]}
+    assert fixer.stage(cfg, fid) == {"staged": [A, A_TEST]}
     (source / "obp-api/src/B.scala").write_text("something else\n")
     fixer.git(str(source), "add", "obp-api/src/B.scala")
     with pytest.raises(ValueError, match="B.scala"):  # never commits anything but the fix
@@ -120,12 +124,12 @@ def test_a_fix_only_unstaged_in_the_ide_is_still_there_to_stage(cfg, trees, monk
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
     monkeypatch.setattr(fixer, "start", lambda config: None)
     assert fixer.fix(cfg, fid) == "staged"
-    git(source, "restore", "--staged", "obp-api/src/A.scala")  # unstaged, still changed
+    git(source, "restore", "--staged", A, A_TEST)  # unstaged, still changed
     assert fixer.waiting(cfg).startswith(f"#{fid} is staged") and row(cfg, fid)["fix_status"] == "staged"
     with pytest.raises(ValueError, match="press Stage"):
         fixer.commit(cfg, fid)
     fixer.stage(cfg, fid)
-    assert fixer.unstage(cfg, fid) == {"unstaged": ["obp-api/src/A.scala"]}
+    assert fixer.unstage(cfg, fid) == {"unstaged": [A, A_TEST]}
     assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""
     assert (source / "obp-api/src/A.scala").read_text() == "fixed\n"  # still changed
     assert row(cfg, fid)["fix_status"] == "staged" and fixer.waiting(cfg).startswith(f"#{fid}")
@@ -158,8 +162,9 @@ def test_a_fix_unstaged_then_undone_in_the_ide_is_discarded(cfg, trees, monkeypa
     monkeypatch.setattr(fixer, "run_claude", claude_that(worktree, FIXED))
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
     assert fixer.fix(cfg, fid) == "staged"
-    git(source, "restore", "--staged", "obp-api/src/A.scala")
-    git(source, "restore", "obp-api/src/A.scala")
+    git(source, "restore", "--staged", A, A_TEST)
+    git(source, "restore", A)
+    (source / A_TEST).unlink()
     assert fixer.waiting(cfg) is None and row(cfg, fid)["fix_status"] == "discarded"
 
 
@@ -396,10 +401,57 @@ def test_a_fix_committed_or_taken_out_outside_sentinel_lets_the_queue_go_on(cfg,
     f = row(cfg, committed)
     assert f["fix_status"] == "committed" and f["fix_message"] == "Committed in the IDE" and f["status"] == "fixed"
     (source / "obp-api/src/A.scala").write_text("broken\n")  # back to how it was, for the next fix to change
+    (source / A_TEST).unlink()  # and without its test, for the next fix to add
     git(source, "commit", "-qam", "back")
     assert fixer.fix(cfg, taken_out) == "staged"
     git(source, "reset", "-q", "--hard")  # taken out with git, not Discard
     assert fixer.waiting(cfg) is None and row(cfg, taken_out)["fix_status"] == "discarded"
+
+
+def test_test_files_are_known_in_each_kinds_layout():
+    for path in ("obp-api/src/test/scala/code/api/v6_0_0/CustomerTest.scala", "app/tests/routes.ts", "a/__tests__/b.ts",
+                 "svc/handler_test.go", "src/senti/test_fixer.py", "src/lib/api.test.ts", "src/lib/api.spec.ts",
+                 "src/CustomerSpec.scala", "src/CustomerSuite.scala"):
+        assert fixer.changes_a_test(f" M {path}"), path
+    for path in ("obp-api/src/main/scala/code/api/Customer.scala", "src/lib/contest.ts", "src/testing.py"):
+        assert not fixer.changes_a_test(f" M {path}"), path
+    assert fixer.changes_a_test("M obp-api/src/A.scala\n?? obp-api/src/ATest.scala")
+
+
+def test_a_fix_without_a_regression_test_is_not_staged_and_says_why(cfg, trees, monkeypatch):
+    source, worktree = trees
+    fid = new_finding(cfg)
+    def run(*args, **kwargs):
+        (worktree / A).write_text("fixed\n")  # the fix alone, no test
+        return None, 0.5, FIXED, None
+    monkeypatch.setattr(fixer, "run_claude", run)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    assert fixer.fix(cfg, fid) == "failed"
+    assert (source / A).read_text() == "broken\n" and fixer.git(str(worktree), "status", "--porcelain") == ""
+    assert row(cfg, fid)["fix"].startswith("Not staged, because the fix adds no test that would catch the bug again")
+
+
+def test_a_fix_no_test_can_reach_is_staged_with_the_reason(cfg, trees, monkeypatch):
+    source, worktree = trees
+    fid = new_finding(cfg)
+    answer = FIXED.replace("Regression test: ATest.scala, refuses another bank's customer.",
+                           "Regression test: none: the change is to a log message, which no test reads.")
+    def run(*args, **kwargs):
+        (worktree / A).write_text("fixed\n")
+        return None, 0.5, answer, None
+    monkeypatch.setattr(fixer, "run_claude", run)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    assert fixer.fix(cfg, fid) == "staged"
+    assert "Regression test: none: the change is to a log message" in row(cfg, fid)["fix"]  # for the reviewer to judge
+
+
+def test_the_prompt_asks_for_a_regression_test_with_or_without_running_tests(cfg, trees):
+    _, worktree = trees
+    for tests in (True, False):
+        text = fixer.prompt({"title": "t", "evidence": "e", "hypothesis": "h", "files": "f", "suggested_fix": "s"},
+                            str(worktree), TOOLCHAIN, tests=tests)
+        assert "regression test" in text and "fails on the code as it was and passes with your change" in text
+        assert "Regression test: <the test file" in text and fixer.NO_TEST in text
 
 
 def test_a_fix_whose_tests_did_not_pass_is_not_staged_and_says_why(cfg, trees, monkeypatch):
@@ -688,6 +740,7 @@ def claude_editing(worktree, name, text="fixed\n"):
     """Claude, fixing by writing `text` into obp-api/src/`name`."""
     def run(*args, **kwargs):
         (worktree / "obp-api/src" / name).write_text(text)
+        (worktree / "obp-api/src" / name.replace(".", "Test.", 1)).write_text(text)  # its regression test
         return None, 0.5, FIXED, None
     return run
 
@@ -728,7 +781,7 @@ def test_a_prepared_fix_is_staged_once_the_persons_working_tree_is_free(cfg, tre
     assert fixer._job(cfg) == ("stage", second)
     assert fixer.stage_ready(cfg, second) == "staged"
     assert (source / "obp-api/src/C.scala").read_text() == "fixed\n"
-    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/C.scala"
+    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [C, C_TEST]
     assert row(cfg, second)["fix_message"] == "Fix: Update Customer Address checks the bank"
 
 
@@ -886,16 +939,17 @@ def test_a_fix_can_come_with_a_script_for_what_senti_may_not_change(cfg, trees, 
 
     def run(*args, **kwargs):
         (worktree / "obp-api/src/A.scala").write_text("fixed\n")
+        (worktree / "obp-api/src/ATest.scala").write_text("fails without the fix\n")
         (worktree / fixer.BY_HAND).write_text("# Pin the action to a commit\nprintf 'pinned\\n' > pinned.txt\n")
         return None, 0.5, FIXED.replace("\nTests:", "\nBy hand: pinned.txt\nTests:"), None
     monkeypatch.setattr(fixer, "run_claude", run)
     assert fixer.fix(cfg, finding_id) == "staged"
     f = row(cfg, finding_id)
-    assert json.loads(f["fix_files"]) == ["obp-api/src/A.scala", "pinned.txt"]
+    assert json.loads(f["fix_files"]) == [A, A_TEST, "pinned.txt"]
     assert "printf 'pinned" in f["fix_by_hand"] and "the fix of finding" in f["fix_by_hand"]
-    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"  # the script is not run
+    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [A, A_TEST]  # the script is not run
     subprocess.run(["bash", fixer.by_hand_path(cfg, "finding", finding_id)], check=True)
-    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == ["obp-api/src/A.scala", "pinned.txt"]
+    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [A, A_TEST, "pinned.txt"]
 
 
 def test_the_queue_starts_after_a_restart_even_while_another_instance_holds_the_fix_lock(cfg, monkeypatch):
@@ -934,7 +988,7 @@ def test_after_a_commit_the_next_prepared_fix_is_staged_at_once_when_its_files_w
     monkeypatch.setattr(fixer, "compiles", no_compiling)
     fixer.commit(cfg, first)  # A.scala: the second fix's C.scala is untouched since it was prepared
     assert row(cfg, second)["fix_status"] == "staged"
-    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/C.scala"
+    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [C, C_TEST]
     head = fixer.git(str(source), "rev-parse", "HEAD")
     assert not fixer.touched_since(str(source), head, head, ["obp-api/src/C.scala"])
     assert fixer.touched_since(str(source), f"{head}~1", head, ["obp-api/src/A.scala"])
@@ -977,10 +1031,10 @@ def test_with_the_efficient_order_fixes_that_change_different_files_are_staged_t
     assert fixer._ready(cfg) == [second, third]
     fixer.set_efficient(cfg, True)  # C.scala is staged beside A.scala; the third changes A.scala too, so it waits
     assert row(cfg, second)["fix_status"] == "staged" and row(cfg, third)["fix_status"] == "ready"
-    assert set(fixer.git(str(source), "diff", "--cached", "--name-only").splitlines()) == {"obp-api/src/A.scala", "obp-api/src/C.scala"}
+    assert set(fixer.git(str(source), "diff", "--cached", "--name-only").splitlines()) == {A, A_TEST, C, C_TEST}
     fixer.commit(cfg, second)  # only its own file: A.scala stays staged for its own commit
-    assert fixer.git(str(source), "show", "--name-only", "--format=", "HEAD") == "obp-api/src/C.scala"
-    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"
+    assert fixer.git(str(source), "show", "--name-only", "--format=", "HEAD").splitlines() == [C, C_TEST]
+    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [A, A_TEST]
     assert row(cfg, first)["fix_status"] == "staged"
     fixer.set_efficient(cfg, False)  # Undo queue order: what is staged stays; one at a time from now on
     assert fixer.waiting(cfg, third)

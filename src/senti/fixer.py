@@ -3,7 +3,7 @@
 Queued with the Fix this button on the page. One at a time, in the background, Claude works in Senti's own git
 worktree of the service's checkout (its path with -sentinel-fixes after it, made the first time it is needed), set to
 the commit the person's checkout is at, with its own build. It first checks that the problem is really in the code,
-then makes the smallest change, compiles and runs the tests that cover it. How to build and test, and what a fix may
+then makes the smallest change with a regression test, compiles and runs the tests that cover it. How to build and test, and what a fix may
 change, come from the kind's toolchain (kinds/; OBP-API's is packs/obp/toolchain.py): a kind without one cannot be
 fixed yet. Claude may edit files in the worktree, run the build there and read git; nothing else (no commit, no push). Senti itself compiles again and, if
 that passes, applies the change to the person's checkout and stages it (git apply --index, which refuses rather
@@ -164,6 +164,9 @@ def where_committed(source: str, sha: str, running: str | None) -> dict:
 
 
 DOCKERFILE = re.compile(r"(^|/)Dockerfile[^/]*$")
+# A test file, in any of the kinds' layouts: a test or spec folder, or a name like ATest.scala, a_test.go, test_a.py, a.spec.ts
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?)/|(Test|Tests|Spec|Suite)\.\w+$|_test\.\w+$|(^|/)test_[^/]*\.py$|\.(test|spec)\.\w+$")
+NO_TEST = "Regression test: none:"  # how Claude says why a fix has no test; anything else needs a changed test file
 
 
 def dockerfiles(worktree: str) -> tuple[str, ...]:
@@ -237,6 +240,12 @@ def by_hand_path(config, kind: str, item_id: int) -> str:
 def fix_paths(worktree: str, toolchain: Toolchain) -> tuple[str, ...]:
     """What a fix may change: the toolchain's source folders, and the Dockerfiles."""
     return toolchain.source_dirs + dockerfiles(worktree)
+
+
+def changes_a_test(porcelain: str) -> bool:
+    """Whether `git status --porcelain` lists a change to a test file."""
+    # The path is the last word of each line (after "->" for a rename)
+    return any(TEST_PATH.search(line.split()[-1]) for line in porcelain.splitlines() if line.strip())
 
 
 def only_dockerfiles(porcelain: str) -> bool:
@@ -386,8 +395,10 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
         "only Dockerfiles, skip steps 4 and 5, because there is nothing to compile or test here: the image is built in "
         "the cloud (CI) once it is pushed, so reply Tests: not run: only Dockerfiles changed.\n"
         + f"4. Compile: {compile_command}\n"
-        "5. Add a test for each new check (the request it refuses, and the code and error message it returns), "
-        "next to the tests of that code, "
+        "5. Add a regression test next to the tests of that code: one that fails on the code as it was and passes "
+        "with your change, so the bug cannot come back unnoticed. For a new check, test the request it refuses, and the "
+        "code and error message it returns. Only when no test can reach the change (for example a setting, a log message "
+        "or a build file), add none and say why in your reply. "
         + (f"then run only the tests that cover the code you changed: {build} {toolchain.test_goal}\n"
            "   Never run every test.\n" if tests else
            "and make sure it compiles (step 4), but do not run any tests: this fix is \"without tests\", they run in "
@@ -404,6 +415,8 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
            "  or, if any test failed or could not run, Tests: did not pass: <in words, which tests and why, e.g. "
            "\"another test run held the test server's port, so CustomerTest could not start\">\n" if tests else
            "Tests: not run: <the suites and scenarios you added or changed, for CI to run>\n")
+        + "Regression test: <the test file and the test's name, and in a few words what it checks>\n"
+        f"  or, only when no test can reach the change, {NO_TEST} <one sentence: why>\n"
         + "Commit: <the commit message: one line starting \"Fix: Make sure that\", in plain words saying what is now "
         f"ensured, never that something was wrong before, at most {COMMIT_MAX} characters, no #number, no full stop, "
         "e.g. Fix: Make sure that Update Customer Address checks the bank>\n"
@@ -1149,6 +1162,14 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
             discard(worktree, toolchain)  # never staged untested: the reason is kept with the finding, Try fixing again redoes it
             log("sentinel", "Not staged: the tests did not pass")
             _record(config, finding_id, "failed", f"Not staged, because the tests did not pass.\n{answer}"[:2000])
+            return "failed"
+        # Every fixed bug gets a test that would catch it again, unless Claude said why none can reach it
+        if (not only_dockerfiles(changed) and not only_nosonar(worktree) and answer and answer.startswith("Fixed:")
+                and changed and not changes_a_test(changed) and NO_TEST not in answer):
+            discard(worktree, toolchain)  # the reason is kept with the finding, Try fixing again redoes it
+            log("sentinel", "Not staged: the fix has no regression test")
+            _record(config, finding_id, "failed", f"Not staged, because the fix adds no test that would catch the bug "
+                                                  f"again, and does not say why none can.\n{answer}"[:2000])
             return "failed"
         if not error and answer and answer.startswith("Already fixed:"):
             discard(worktree, toolchain)
