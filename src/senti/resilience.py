@@ -3,7 +3,7 @@ its checkout and always shown with its parts and its trend, never as a bare numb
 
 It is made of five inputs. Each is scored from 0 to 100; the score is their weighted mean, of those that could be
 measured (WEIGHTS):
-- Careless-edit probes, which weigh most. Through Fix this's queue, after the findings and the parts of feature
+- Careless-edit probes, which weigh most. Through Fix this's queue, after the findings and the feature
   requests, Claude makes one small, plausible mistake in Senti's worktree, drawn from the service's own conventions
   (its CLAUDE.md, its guard tests, the kinds of bugs Senti has seen fixed there), and runs the checks that should catch
   it. Senti compiles the change itself, then always throws it away: a probe never reaches the person's checkout. The
@@ -20,8 +20,8 @@ measured (WEIGHTS):
   checked by hand.
 
 Senti also suggests what would make the code harder to break. A probe that gets through, or a kind of bug (classes.py)
-fixed RECURRING times, becomes a feature request for a guard test or shared helper, planned by Claude and built only
-when the person presses Go on the Feature requests page. At most SUGGESTIONS_PER_DAY a day, and never twice for the
+fixed RECURRING times, becomes a feature request for a guard test or shared helper, built only
+when the person presses Fix this. At most SUGGESTIONS_PER_DAY a day, and never twice for the
 same thing.
 
 Measured every CHECK_SECONDS while `senti run` runs, in the first instance of each checkout and folder. Every measure
@@ -610,7 +610,7 @@ def class_request(bug_class: str, count: int) -> str:
 
 
 def suggest(config: Config, key: str, text: str) -> int | None:
-    """Add a feature request and start planning it, unless it was suggested before or one was suggested today."""
+    """Add a feature request, unless it was suggested before or one was suggested today."""
     store = Store(config.db_path)
     try:
         if store.get_state(f"resilience-suggested:{key}") is not None:
@@ -630,10 +630,6 @@ def suggest(config: Config, key: str, text: str) -> int | None:
         store.commit()
     finally:
         store.close()
-    try:
-        wanted.start_planning(config, wanted_id)
-    except ValueError as e:
-        logger.warning("Could not plan feature request %s: %s", wanted_id, e)
     return wanted_id
 
 
@@ -677,7 +673,7 @@ def measure_of(store: Store, key: str) -> dict | None:
 
 
 def address(config: Config, key: str, kind: str, text: str) -> dict:
-    """Address an issue: add the feature request (and start planning it), the observation, or the goal (measured by
+    """Address an issue: add the feature request, the observation, or the goal (measured by
     the issue's item, so that it is met when the issue is gone), once per issue key.
     Returns {"kind", "id"}, with "already" when the issue was addressed before. An observation's analysis is started
     by the caller, which holds the analyst."""
@@ -706,11 +702,6 @@ def address(config: Config, key: str, kind: str, text: str) -> dict:
         store.commit()
     finally:
         store.close()
-    if kind == "wanted":
-        try:
-            wanted.start_planning(config, made_id)
-        except ValueError as e:
-            logger.warning("Could not plan feature request %s: %s", made_id, e)
     return {"kind": kind, "id": made_id}
 
 

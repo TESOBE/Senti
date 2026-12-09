@@ -48,7 +48,7 @@ UNDO_PATH = re.compile(r"^/api/findings/(\d+)/undo$")
 TRACE_PATH = re.compile(r"^/api/findings/(\d+)/trace$")
 RECHECK_PATH = re.compile(r"^/api/findings/(\d+)/recheck$")
 FIX_PATH = re.compile(r"^/api/findings/(\d+)/fix$")
-FIX_ACTION_PATH = re.compile(r"^/api/findings/(\d+)/fix/(stage|unstage|commit|discard|front)$")  # front: Move to front
+FIX_ACTION_PATH = re.compile(r"^/api/findings/(\d+)/fix/(stage|unstage|commit|discard|front|unqueue)$")  # front: Move to front; unqueue: Remove from queue
 FIX_LOG_PATH = re.compile(r"^/api/findings/(\d+)/fix-log$")
 LINES_PATH = re.compile(r"^/api/findings/(\d+)/lines$")  # the lines of code the finding names
 SWEEP_PATH = "/api/findings/recheck-security"
@@ -70,11 +70,9 @@ PROBE_PATH = "/api/resilience/probe"  # queue a careless-edit probe now
 COVERAGE_PATH = "/api/resilience/coverage"  # queue a measure of test coverage now
 GOALS_PATH = "/api/goals"  # the instance's goals, each with its steps; POST: add one
 GOAL_ACTION_PATH = re.compile(r"^/api/goals/(\d+)/(step|close|reopen)$")
+WANTED_TEXT_PATH = re.compile(r"^/api/wanted/(\d+)/text$")  # Edit a feature request: body {"text"}
 ITEM_ACTION_PATH = re.compile(r"^/api/items/(noticed|wanted|goal)/(\d+)/(delete|move)$")  # body for move: {"to"}
 ADDRESS_PATH = "/api/resilience/address"  # Address this: an issue on the page, as a feature request or an observation
-WANTED_ACTION_PATH = re.compile(r"^/api/wanted/(\d+)/(plan|parts|start|remove)$")
-PART_ACTION_PATH = re.compile(r"^/api/wanted/parts/(\d+)/(stage|unstage|commit|discard|front)$")  # front: Move to front
-PART_LOG_PATH = re.compile(r"^/api/wanted/parts/(\d+)/log$")
 COMMIT_HASH = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")  # at least one letter: not a plain number
 SLOW_REQUEST_SECONDS = 1.0  # a request that takes this long or longer is logged, with how long it took
 _commits: dict[tuple[str, str], dict | None] = {}  # commits never change, so neither do their dates and authors
@@ -432,15 +430,14 @@ def findings(store: Store, config: Config) -> list[dict]:
     return placed_items(store, config, result)
 
 
-# Where a feature request is on the board, by its state (wanted.state_of): To review until it is started, then with its
-# current part through Queued, Being fixed and To commit, and Done when every part is
-FEATURE_PLACE = {"planning": ("suggested", None), "planned": ("suggested", None), "failed": ("suggested", None),
-                 "stopped": ("suggested", None), "waiting": ("suggested", "staged"), "done": ("fixed", None)}
+# Where a feature request is on the board: Done once committed (or found done already), else where its build puts it,
+# as a finding's fix does: To review, Queued, Being fixed or To commit
+FEATURE_DONE = "fixed"
 
 
 def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]:
-    """The feature requests' and observations' rows among `result`, with what the page shows of them (the request, its
-    plan and parts; the observation and the analyst's answer) and their place on the board."""
+    """The feature requests' and observations' rows among `result`, with what the page shows of them (the request and
+    where its build is; the observation and the analyst's answer) and their place on the board."""
     if not any(item["kind"] != "finding" for item in result):
         return result
     requests = {r["id"]: r for r in wanted.requests(config)} if any(i["kind"] == "feature" for i in result) else {}
@@ -448,18 +445,17 @@ def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]
     for item in result:
         if item["kind"] == "feature" and (request := requests.get(item["id"])):
             item["request"] = request
-            place = FEATURE_PLACE.get(request["state"])
-            if request["state"] == "building":  # its current part, queued or being built
-                part = next((p for p in request["parts"] if p["fix_status"] in ("queued", "running")), None)
-                place = ("suggested", part["fix_status"] if part else None)
-            snoozed = item["status"] == "later" and not (place and place[1])  # Snooze, until it comes back
-            item["status"], item["fix_status"] = (item["status"], None) if snoozed else place or (item["status"], None)
-            # Its current part's fix, in a finding's fields: the page's To commit panel and buttons show and act on it
-            if part := wanted.current_part(request["parts"]):
-                item.update(fix=part["fix"], fix_at=part["fix_at"], fix_message=part["fix_message"] or part["title"],
-                            fix_files=part["fix_files"], fix_index=part.get("index"), fix_by_hand=part.get("fix_by_hand"),
-                            by_hand_path=part.get("by_hand_path"), fix_tests=request["tests"],
-                            fix_progress=part.get("progress"))
+            # Snoozed, it stays put until it comes back, unless it is being built or waits to be committed
+            snoozed = item["status"] == "later" and request["state"] not in ("building", "waiting")
+            if not snoozed:
+                item["status"] = FEATURE_DONE if request["state"] == "done" else "suggested"
+            # Its build, in a finding's fields: the page's Fix this, To commit panel and buttons show and act on it
+            item.update(fix_status=None if snoozed else request["fix_status"], fix=request["fix"], fix_at=request["fix_at"],
+                        fix_message=request["fix_message"] or request["text"].splitlines()[0],
+                        fix_files=request["fix_files"], fix_index=request.get("index"),
+                        fix_by_hand=request.get("fix_by_hand"), by_hand_path=request.get("by_hand_path"),
+                        fix_tests=request["tests"], fix_progress=request.get("progress"),
+                        fix_front=request["fix_front"])
         elif item["kind"] == "observation" and (seen := observed.get(item["id"])):
             item["observation"] = seen
             # Done once the analyst looked into it, unless the person rated, skipped or fixed it themselves
@@ -599,16 +595,12 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return
             if path == "/peer":  # one other Senti: what it is doing, and messages to and from it
                 return self._send(HTTPStatus.OK, page("peer.html"), "text/html; charset=utf-8")
-            if path == WANTED_PATH:  # the instance's feature requests, their plans and parts
+            if path == WANTED_PATH:  # the instance's feature requests
                 if config := self._instance():
                     self._json(HTTPStatus.OK, {"requests": wanted.requests(config),
                                                "unavailable": fixer.unavailable_reason(config) or unavailable_reason(config, scheduled=False),
                                                "waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
                                                "paused": fixer.paused()})
-                return
-            if log := PART_LOG_PATH.match(path):
-                if config := self._instance():
-                    self._json(HTTPStatus.OK, wanted.log_of(config, int(log.group(1))))
                 return
             if path == NOTICED_PATH:  # what people noticed on the instance, and what the analyst made of it
                 if config := self._instance():
@@ -672,11 +664,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return
             if log := FIX_LOG_PATH.match(path):
                 if config := self._instance():
-                    if self._kind(config, int(log.group(1))) == "feature":  # what Claude did for its current part
-                        try:
-                            return self._json(HTTPStatus.OK, wanted.log_of(config, wanted.current_part_id(config, int(log.group(1)))))
-                        except ValueError:
-                            return self._json(HTTPStatus.OK, [])
+                    if self._kind(config, int(log.group(1))) == "feature":  # what Claude did building it
+                        return self._json(HTTPStatus.OK, wanted.log_of(config, int(log.group(1))))
                     self._json(HTTPStatus.OK, self._with_store(config, lambda s: fixer.log_of(s, int(log.group(1)))))
                 return
             if lines := LINES_PATH.match(path):
@@ -721,10 +710,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._add_noticed()
             if path == WANTED_PATH:
                 return self._add_wanted()
-            if action := WANTED_ACTION_PATH.match(path):
-                return self._wanted_action(int(action.group(1)), action.group(2))
-            if action := PART_ACTION_PATH.match(path):
-                return self._part_action(int(action.group(1)), action.group(2))
+            if edited := WANTED_TEXT_PATH.match(path):
+                if (config := self._instance()) and (body := self._body(NOTICED_BODY_BYTES)) is not None:
+                    try:
+                        self._json(HTTPStatus.OK, wanted.edit(config, int(edited.group(1)), body.get("text")))
+                    except ValueError as e:
+                        self._json(HTTPStatus.CONFLICT, {"error": str(e)})
+                return
             if path == "/api/source/scanner":
                 return self._turn_scanner()
             if path == CLAUDE_CHECK_PATH:
@@ -866,18 +858,22 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return
             if action := FIX_ACTION_PATH.match(path):
                 if config := self._instance():
+                    if action.group(2) == "unqueue":  # Remove from queue: needs no Claude, so it always works
+                        finding_id = int(action.group(1))
+                        try:
+                            if self._kind(config, finding_id) == "feature":
+                                return self._json(HTTPStatus.OK, wanted.unqueue(config, finding_id))
+                            return self._json(HTTPStatus.OK, fixer.unqueue(config, finding_id))
+                        except ValueError as e:
+                            return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
                     if reason := fixer.unavailable_reason(config):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     act = {"stage": fixer.stage, "unstage": fixer.unstage, "commit": fixer.commit,
                            "discard": fixer.take_back, "front": fixer.to_front}[action.group(2)]
                     finding_id = int(action.group(1))
-                    if self._kind(config, finding_id) == "feature":  # a feature request: the same, on its current part
+                    if self._kind(config, finding_id) == "feature":  # a feature request: the same, on its build
                         act = {"stage": wanted.stage, "unstage": wanted.unstage, "commit": wanted.commit,
                                "discard": wanted.take_back, "front": wanted.to_front}[action.group(2)]
-                        try:
-                            finding_id = wanted.current_part_id(config, finding_id)
-                        except ValueError as e:
-                            return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
                     try:
                         length = int(self.headers.get("Content-Length") or 0)
                         body = json.loads(self.rfile.read(min(length, MAX_BODY_BYTES)) or b"{}")
@@ -949,18 +945,12 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 self._with_store(config, record)
             except ValueError as e:
                 return self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
-            if kind == "feature" and verdict == COMMENT:  # a comment on a feature request: Claude plans it again with it
-                try:
-                    return self._json(HTTPStatus.OK, {"ok": True, "planning": True,
-                                                      **wanted.start_planning(config, int(match.group(1)), comment)})
-                except ValueError as e:
-                    return self._json(HTTPStatus.OK, {"ok": True, "not_planned": str(e)})
             if kind == "feature" and verdict == "urgent":  # Urgent: built next
                 try:
                     return self._json(HTTPStatus.OK, {"ok": True, **wanted.build_it(config, int(match.group(1)), first=True)})
                 except ValueError as e:
                     return self._json(HTTPStatus.OK, {"ok": True, "not_queued": str(e)})
-            if kind == "feature":  # a feature request's other ratings: recorded, nothing more
+            if kind == "feature":  # a feature request's other ratings, and comments (Fix this follows them): recorded
                 return self._json(HTTPStatus.OK, {"ok": True})
             if verdict == COMMENT:  # the agent answers it, and may act on it
                 if reason := unavailable_reason(config, scheduled=False):
@@ -1064,7 +1054,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
 
         def _address_issue(self):
             """Address this, on the Resilience page: the issue's suggested request, as the person edited it, becomes a
-            feature request (planned now) or an observation (looked into now), once per issue."""
+            feature request or an observation (looked into now), once per issue."""
             config = self._instance()
             if config is None:
                 return
@@ -1073,8 +1063,6 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if body is None:
                 return
             kind = body.get("kind")
-            if kind == "wanted" and (reason := unavailable_reason(kept, scheduled=False)):
-                return self._json(HTTPStatus.CONFLICT, {"error": reason})
             try:
                 made = resilience.address(kept, body.get("key"), kind, body.get("text"))
             except ValueError as e:
@@ -1096,8 +1084,6 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if body is None:
                 return
             to = body.get("to")
-            if action == "move" and to == "wanted" and (reason := unavailable_reason(config, scheduled=False)):
-                return self._json(HTTPStatus.CONFLICT, {"error": reason})
             try:
                 if action == "delete":
                     return self._json(HTTPStatus.OK, items.delete(config, kind, item_id))
@@ -1112,7 +1098,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             self._json(HTTPStatus.OK, moved)
 
         def _goal_action(self, path: str):
-            """Add a goal, ask for the next step towards one now (a feature request, planned now), close one, or
+            """Add a goal, ask for the next step towards one now (a feature request), close one, or
             open it again."""
             config = self._instance()
             if config is None:
@@ -1126,8 +1112,6 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 match = GOAL_ACTION_PATH.match(path)
                 goal_id, action = int(match.group(1)), match.group(2)
                 if action == "step":
-                    if reason := unavailable_reason(config, scheduled=False):
-                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     return self._json(HTTPStatus.OK, {"wanted_id": goals.suggest_step(config, goal_id)})
                 return self._json(HTTPStatus.OK, goals.set_status(config, goal_id, "closed" if action == "close" else "open"))
             except ValueError as e:
@@ -1150,7 +1134,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             return body
 
         def _add_wanted(self):
-            """Feature request: what the person wants the service to do, and a file such as a spec. Claude plans it now."""
+            """Feature request: what the person wants the service to do, and a file such as a spec. Fix this builds it."""
             config = self._instance()
             if config is None:
                 return
@@ -1177,55 +1161,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if not isinstance(tests, bool):
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": "tests must be true or false."})
             wanted_id = wanted.add(config, text, (name or "").strip()[:200] or None, attachment, tests, asked_by=asked_by)
-            self._json(HTTPStatus.OK, {"id": wanted_id, **wanted.start_planning(config, wanted_id)})
-
-        def _wanted_action(self, wanted_id: int, action: str):
-            """Plan again (with a note), save the edited parts, Start or Carry on (with a note), or Remove."""
-            config = self._instance()
-            if config is None:
-                return
-            body = self._body(200_000)
-            if body is None:
-                return
-            note = body.get("note")
-            if note is not None and not isinstance(note, str):
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": "note must be text."})
-            try:
-                if action == "plan":
-                    if reason := unavailable_reason(config, scheduled=False):
-                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
-                    return self._json(HTTPStatus.OK, wanted.start_planning(config, wanted_id, note))
-                if action == "parts":
-                    return self._json(HTTPStatus.OK, wanted.save_parts(config, wanted_id, body.get("parts")))
-                if action == "start":
-                    if reason := unavailable_reason(config, scheduled=False):
-                        return self._json(HTTPStatus.CONFLICT, {"error": reason})
-                    return self._json(HTTPStatus.OK, wanted.go(config, wanted_id, note))
-                return self._json(HTTPStatus.OK, wanted.remove(config, wanted_id))
-            except ValueError as e:
-                return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
-
-        def _part_action(self, part_id: int, action: str):
-            """Stage, Unstage, Commit (with the person's edit of the message) or Discard a staged part, or move a queued
-            one to the front of the queue."""
-            config = self._instance()
-            if config is None:
-                return
-            if reason := fixer.unavailable_reason(config):
-                return self._json(HTTPStatus.CONFLICT, {"error": reason})
-            body = self._body()
-            if body is None:
-                return
-            message = body.get("message")
-            if message is not None and not isinstance(message, str):
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": "message must be text."})
-            try:
-                if action == "commit":
-                    return self._json(HTTPStatus.OK, wanted.commit(config, part_id, message))
-                act = {"stage": wanted.stage, "unstage": wanted.unstage, "discard": wanted.take_back, "front": wanted.to_front}[action]
-                return self._json(HTTPStatus.OK, act(config, part_id))
-            except ValueError as e:
-                return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
+            self._json(HTTPStatus.OK, {"id": wanted_id})
 
         def _save_focus(self):
             length = int(self.headers.get("Content-Length") or 0)

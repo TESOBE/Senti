@@ -34,7 +34,7 @@ def test_an_observation_moves_to_a_feature_request_with_its_file_and_on_to_a_goa
     try:
         row = store.db.execute("SELECT * FROM wanted WHERE id = ?", (made["id"],)).fetchone()
         assert (row["text"], row["attachment_name"], row["attachment"]) == ("Exports would help", "app.log", "line 1\n")
-        store.db.execute("UPDATE wanted SET notes = ? WHERE id = ?", (json.dumps(["As CSV"]), made["id"]))
+        store.add_feedback(made["id"], "comment", "As CSV", 7)  # a comment on it goes with it
         store.commit()
     finally:
         store.close()

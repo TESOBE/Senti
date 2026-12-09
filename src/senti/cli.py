@@ -211,8 +211,8 @@ def cmd_noticed(args, config: Config, store: Store) -> None:
 
 
 def cmd_wanted(args, config: Config, store: Store) -> None:
-    """Feature requests on this instance (the Feature requests page): add one and plan it now, list them, or show one
-    with its plan and parts."""
+    """Feature requests on this instance (the Feature requests page): add one, list them, or show one. Fix this on
+    the page builds one."""
     from . import wanted
     if args.action == "add":
         if not args.text:
@@ -223,9 +223,8 @@ def cmd_wanted(args, config: Config, store: Store) -> None:
                 attachment = fh.read()
         wanted_id = wanted.add(config, args.text, os.path.basename(args.file) if args.file else None, attachment,
                                tests=not args.without_tests)
-        print(f"Feature request {wanted_id}: Claude is planning it")
-        wanted.plan(config, wanted_id)
-        args.text = str(wanted_id)
+        print(f"Feature request {wanted_id} added. Press Fix this on its page to build it.")
+        return
     shown = wanted.requests(config)
     if args.action == "list":
         for request in shown:
@@ -235,17 +234,8 @@ def cmd_wanted(args, config: Config, store: Store) -> None:
     if not request:
         sys.exit(f"No feature request {args.text}")
     print(f"Feature request {request['id']} ({request['state']}):\n{request['text']}")
-    if request["plan_error"]:
-        print(f"\n{request['plan_error']}")
-    if request["plan"]:
-        print(f"\nThe plan: {request['plan']}")
-    for i, question in enumerate(request["questions"], start=1):
-        print(f"  Question {i}: {question}")
-    for part in request["parts"]:
-        print(f"\n{part['position']}. {part['title']} [{part['fix_status'] or 'not built yet'}]"
-              + (f"\n{part['summary']}" if part["summary"] else "") + f"\n{part['detail']}")
-        if part["fix"]:
-            print(f"  {part['fix']}")
+    if request["fix"]:
+        print(f"\n{request['fix']}")
 
 
 def cmd_digest(args, config: Config, store: Store) -> None:
@@ -296,7 +286,7 @@ def cmd_resilience(args, config: Config, store: Store) -> None:
         store.commit()
         Path(in_home(fixer.LOCK_FILE)).parent.mkdir(exist_ok=True)
         with open(in_home(fixer.LOCK_FILE), "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)  # waits while a fix, part or probe is being worked on
+            fcntl.flock(lock, fcntl.LOCK_EX)  # waits while a fix, feature request or probe is being worked on
             print(f"Probe {probe_id}: {resilience.probe(config, probe_id)}")
     done = resilience.measure(config)
     print(f"Resilience score of {config.service} at {done['git_commit'][:12]}: "
@@ -553,11 +543,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--all", action="store_true", help="include those already answered (list)")
     p.set_defaults(func=cmd_noticed)
 
-    p = sub.add_parser("wanted", help="feature requests on this instance: add and plan one, list them, show one")
+    p = sub.add_parser("wanted", help="feature requests on this instance: add one, list them, show one")
     p.add_argument("action", choices=("list", "show", "add"))
     p.add_argument("text", nargs="?", help="the request's id (show), or what the feature should do (add)")
     p.add_argument("--file", help="a file to attach, such as a spec (add)")
-    p.add_argument("--without-tests", action="store_true", help="build its parts without running tests (add)")
+    p.add_argument("--without-tests", action="store_true", help="build it without running tests (add)")
     p.set_defaults(func=cmd_wanted)
 
     p = sub.add_parser("digest", help="write the next digest of top suggestions")

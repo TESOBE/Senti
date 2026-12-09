@@ -8,22 +8,22 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
 // The theme chosen on the main page, if any
-try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme') || 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }  // navy, as on senti.tesobe.com, unless Light mode was chosen (saved as senti-theme, so a choice made before the navy look is forgotten)
 </script>
 <style>
 :root {
-  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --accent: #0B5F5B;
+  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B;
   --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -73,21 +73,13 @@ button.primary:disabled { opacity: .6; cursor: default; }
 button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: inherit; cursor: pointer; }
 button:disabled { opacity: .6; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
-.parts { padding-left: 24px; margin: 8px 0; }
-.parts > li { margin: 10px 0; }
-.part-title { font-weight: 600; }
-.part-state { color: var(--muted); font-size: 14px; }
-.part-state.staged { color: var(--accent); font-weight: 600; }
 .detail { white-space: pre-wrap; margin: 2px 0; font-size: 15px; }
-.part-summary { margin: 2px 0; }
-.builder > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .report { white-space: pre-wrap; margin: 4px 0; font-size: 15px; }
-input[type=text] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; width: 100%; }
-.item textarea { min-height: 70px; background: var(--bg); }
 .check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
 .check input { width: auto; }
-.edit-part { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 8px 0; }
-.log { max-height: 320px; overflow: auto; font: 12px/1.4 var(--mono); white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-top: 6px; }
+
+/* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
+th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter-spacing: .12em; }
 </style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
 </head>
@@ -100,11 +92,11 @@ input[type=text] { font: inherit; color: inherit; background: var(--bg); border:
 </header>
 <main>
 <h1>Feature requests</h1>
-<p class="lead">Ask Senti to build something a service does not do yet. Claude reads the code and plans it in parts, each the size of one commit. When you press Start, Senti builds the first part and stages it in your working tree. You review and commit it, and Senti goes on with the next part.</p>
+<p class="lead">Ask Senti to build something a service does not do yet. It goes to To review on the main page, where Fix this builds it and stages it in your working tree for you to review and commit, as it does a fix. Something big is best asked for as several feature requests: name one in another by its number, such as #12.</p>
 <form id="form">
   <label for="service">Service</label>
   <select id="service" required></select>
-  <label for="instance">Instance <span class="hint">its checkout is where the parts are staged</span></label>
+  <label for="instance">Instance <span class="hint">its checkout is where the change is staged</span></label>
   <select id="instance" required></select>
   <label for="text">What the feature should do</label>
   <p class="hint">What it is for, who uses it, and what you expect to see. Leave out passwords and other secrets.</p>
@@ -112,9 +104,9 @@ input[type=text] { font: inherit; color: inherit; background: var(--bg); border:
   <label for="file">Attach a file <span class="hint">optional, such as a spec</span></label>
   <input type="file" id="file">
   <p class="hint" id="file-note" hidden></p>
-  <label class="check"><input type="checkbox" id="tests" checked> Build each part with its tests</label>
+  <label class="check"><input type="checkbox" id="tests" checked> Build it with its tests</label>
   <p class="hint">Without them, Claude adds tests and checks they compile, and your CI runs them.</p>
-  <button type="submit" class="primary" id="send">Plan it</button>
+  <button type="submit" class="primary" id="send">Add it</button>
   <p class="status" id="status" role="status"></p>
 </form>
 <h2 id="list-head">Feature requests</h2>
@@ -122,23 +114,18 @@ input[type=text] { font: inherit; color: inherit; background: var(--bg); border:
 <p><button type="button" id="pause-queue" title="Let what is being built finish, then start nothing more until you resume" hidden>Pause queue</button></p>
 <div id="list"><p class="meta">Choose an instance.</p></div>
 </main>
-<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script>
 // What is shown comes from Senti's databases and from people: set as text, never as HTML.
 const ATTACHMENT_MAX_CHARS = 1000000;
-const FOLLOW_SECONDS = 5;  // how often the page looks again while Claude is planning or building
+const FOLLOW_SECONDS = 5;  // how often the page looks again while one is being built
 const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const $ = (id) => document.getElementById(id);
 const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleString() : '';
 const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? 'just now' : `${m} min ago`; };
 let instances = [], attachment = null, timer = null;
-let editing = null;  // the request whose parts are being edited: {id, parts}
-const openLogs = new Set();  // parts whose log is shown
-const openDetails = new Set();  // parts whose instructions for the builder are shown
-const STATES = { planning: 'Being planned', failed: 'Could not be planned', planned: 'Planned: not started', building: 'Being built',
-  waiting: 'Waiting for you: a part is staged', stopped: 'Stopped: press Carry on to go on', done: 'Done' };
-const PART_STATES = { queued: 'Queued', running: 'Being built', staged: 'Staged in your working tree: review it, then Commit or Discard',
-  committed: 'Committed', discarded: 'Discarded', failed: 'Not built', skipped: 'Found done already' };
+const STATES = { new: 'Not built yet: press Fix this on it', tried: 'Not built: Fix this tries again', building: 'Being built',
+  waiting: 'Waiting for you: staged in your working tree', done: 'Done' };
 
 const instance = () => $('instance').value;
 const api = async (path, body) => {
@@ -159,7 +146,7 @@ function queueIcon(kind) {
   return svg;
 }
 
-// Pause queue: a part (or fix) already being built finishes, and nothing more starts until Resume queue, so the person can commit without the next part running
+// Pause queue: what is being built or fixed finishes, and nothing more starts until Resume queue, so the person can commit without the next one running
 function showPauseButton(answer) {
   $('pause-queue').hidden = Boolean(answer.unavailable);
   $('pause-queue').replaceChildren(queueIcon(answer.paused ? 'play' : 'pause'), answer.paused ? 'Resume queue' : 'Pause queue');
@@ -214,11 +201,11 @@ function scrollToTarget(kindName, instanceName, say) {
 window.addEventListener('hashchange', () => { scrolledToTarget = false; location.reload(); });
 
 // Delete, or Move to one of the other two kinds (observations, feature requests, goals). A moved item opens on its
-// new page; what was made of the old one (an answer, a plan, a measure) is said before and not kept.
+// new page; what was made of the old one (an answer, a measure) is said before and not kept.
 const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/goals' };
 const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
 const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
-const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Its plan is not kept; commits made for it stay.',
+const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Commits made for it stay.',
   goal: 'Its goal steps become ordinary feature requests; its measure is not kept.' };
 function itemActions(kind, item, instanceName, afterDelete) {
   const said = el('span', { className: 'said' });
@@ -247,152 +234,55 @@ function itemActions(kind, item, instanceName, afterDelete) {
     'delete', {}, afterDelete), said];
 }
 
-// A button that runs `act`, shows its error next to it, and reads the list again
-function button(label, act, title) {
-  const b = el('button', { type: 'button', textContent: label, title: title || '' });
-  b.addEventListener('click', async () => {
-    b.disabled = true;
-    const said = b.parentElement.querySelector('.said');
-    try { await act(); if (said) said.textContent = ''; } catch (e) { if (said) said.textContent = e.message; }
-    b.disabled = false;
-    show();
-  });
-  return b;
-}
+// A finding or feature request named in the text (#57) links to it on the main page
+const linked = (text, name) => String(text).split(/(#\d+)/).map((piece) => /^#\d+$/.test(piece)
+  ? el('a', { href: '/#' + encodeURIComponent(name) + '/' + piece.slice(1), textContent: piece }) : piece);
 
-async function showLog(part, box) {
-  try {
-    const steps = await api(`/api/wanted/parts/${part.id}/log`);
-    box.textContent = steps.map((s) => `${new Date(s.ts * 1000).toLocaleTimeString()} ${s.kind}: ${s.text}`).join('\n') || 'Nothing yet.';
-  } catch (e) { box.textContent = 'Could not read it: ' + e.message; }
-}
-
-function partItem(part) {
-  const li = el('li', {}, [el('div', { className: 'part-title', textContent: part.title })]);
-  // The plain summary is for the person; the detail is Claude's brief for the builder, so it starts folded away.
-  // Parts planned before summaries existed have none, and show their detail as before.
-  if (part.summary) {
-    li.append(el('p', { className: 'part-summary', textContent: part.summary }));
-    if (part.detail) {
-      const builder = el('details', { className: 'builder', open: openDetails.has(part.id) },
-        [el('summary', { textContent: 'Instructions for the builder' }), el('p', { className: 'detail', textContent: part.detail })]);
-      builder.addEventListener('toggle', () => { if (builder.open) openDetails.add(part.id); else openDetails.delete(part.id); });
-      li.append(builder);
-    }
-  } else if (part.detail) li.append(el('p', { className: 'detail', textContent: part.detail }));
-  if (part.fix_status) {
-    let state = PART_STATES[part.fix_status] || part.fix_status;
-    if (part.fix_status === 'running' && part.progress) state += `, started ${ago(part.progress.started)}. Now: ${part.progress.step}`;
-    li.append(el('p', { className: 'part-state' + (part.fix_status === 'staged' ? ' staged' : ''), textContent: state }));
-  }
-  if (part.fix && part.fix_status !== 'queued') li.append(el('p', { className: 'report', textContent: part.fix }));
-  if (part.fix_status === 'queued') {  // Move to front: built next, ahead of the parts and fixes queued before it
-    li.append(el('div', { className: 'actions' }, [
-      button(part.fix_front ? 'Move to front again' : 'Move to front', () => api(`/api/wanted/parts/${part.id}/front`, {}),
-             'Build this part next, ahead of the parts and fixes queued before it. Only a fix for a failing build goes ahead of it.'),
-      el('span', { className: 'said status error' }),
-    ]));
-  }
-  if (part.fix_status === 'staged') {
-    // Each file opens the Changes page of the service's checkout with that file's changes shown
-    const files = part.fix_files.flatMap((name, n) => [...(n ? [', '] : []), el('a', { textContent: name, title: `See the changes of ${name}`,
-      href: `/changes?service=${encodeURIComponent($('service').value)}&path=${encodeURIComponent(name)}` })]);
-    li.append(el('p', { className: 'meta' }, ['Files: ', ...files,
-      part.index === 'unstaged' ? ' (unstaged: press Stage before Commit)' : part.index === 'partly' ? ' (partly staged)' : '']));
-    if (part.fix_by_hand) {  // part of the change is in files Senti may not change: a script for the person to run
-      li.append(el('p', { className: 'meta' }, ['Run this script yourself before you commit. Senti never runs it. It stages what it changes: ',
-                                                 el('code', { textContent: `bash ${part.by_hand_path}` })]),
-                el('details', { className: 'builder' }, [el('summary', { textContent: 'The script' }),
-                                                         el('pre', { className: 'detail', textContent: part.fix_by_hand })]));
-    }
-    const message = el('input', { type: 'text', value: part.fix_message || part.title, 'aria-label': 'Commit message' });
-    li.append(el('label', { textContent: 'Commit message' }), message,
-      el('div', { className: 'actions' }, [
-        button('Stage', () => api(`/api/wanted/parts/${part.id}/stage`, {}), 'git add its files again, with your changes'),
-        button('Unstage', () => api(`/api/wanted/parts/${part.id}/unstage`, {})),
-        button('Commit', () => api(`/api/wanted/parts/${part.id}/commit`, { message: message.value }), 'Commit it, then Senti builds the next part'),
-        button('Discard', () => api(`/api/wanted/parts/${part.id}/discard`, {}), 'Take it back out of your working tree; the request stops until Carry on'),
-        el('span', { className: 'said status error' }),
-      ]));
-  }
-  if (part.fix_status && part.fix_status !== 'queued') {
-    const box = el('div', { className: 'log', hidden: !openLogs.has(part.id) });
-    const toggle = el('button', { type: 'button', textContent: openLogs.has(part.id) ? 'Hide what Claude did' : 'What Claude did' });
-    toggle.addEventListener('click', () => {
-      if (openLogs.has(part.id)) { openLogs.delete(part.id); box.hidden = true; toggle.textContent = 'What Claude did'; }
-      else { openLogs.add(part.id); box.hidden = false; toggle.textContent = 'Hide what Claude did'; showLog(part, box); }
+// Edit: the new wording is what the next build reads. Not while one is being built or waits in To commit, which were
+// built from the old wording. While a request is being edited, the list is not drawn again under the person.
+let editing = null;  // {id, text}
+function textOf(request, name) {
+  if (editing && editing.id === request.id) {
+    const box = el('textarea', { value: editing.text, 'aria-label': 'What the feature should do' });
+    box.addEventListener('input', () => { editing.text = box.value; });
+    const said = el('span', { className: 'said status error' });
+    const save = el('button', { type: 'button', textContent: 'Save' });
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try { await api(`/api/wanted/${request.id}/text`, { text: box.value }); editing = null; show(); }
+      catch (e) { said.textContent = e.message; save.disabled = false; }
     });
-    if (openLogs.has(part.id)) showLog(part, box);
-    li.append(el('div', { className: 'actions' }, [toggle]), box);
+    const cancel = el('button', { type: 'button', textContent: 'Cancel' });
+    cancel.addEventListener('click', () => { editing = null; show(); });
+    return [box, el('div', { className: 'actions' }, [save, cancel, said])];
   }
-  return li;
+  // A step towards a goal shows only its first line: older steps also held how to build them
+  const shown = [el('p', { className: 'detail' }, linked(request.goal_id ? request.text.split('\n')[0] : request.text, name))];
+  if (!['running', 'staged'].includes(request.fix_status)) {
+    const edit = el('button', { type: 'button', textContent: 'Edit', title: 'Change what it asks for; the next build reads the new wording' });
+    edit.addEventListener('click', () => { editing = { id: request.id, text: request.text }; show(); });
+    shown.push(el('div', { className: 'actions' }, [edit]));
+  }
+  return shown;
 }
-
-function editor(request) {
-  const box = el('div', {});
-  const draw = () => {
-    box.replaceChildren(...editing.parts.map((part, i) => {
-      const title = el('input', { type: 'text', value: part.title, 'aria-label': `Part ${i + 1} title` });
-      const summary = el('textarea', { value: part.summary || '', placeholder: 'Summary: what the part does and why, in plain words', 'aria-label': `Part ${i + 1} summary` });
-      const detail = el('textarea', { value: part.detail, placeholder: 'Instructions for the builder: what changes, where, and how it is tested', 'aria-label': `Part ${i + 1} instructions for the builder` });
-      title.addEventListener('input', () => { part.title = title.value; });
-      summary.addEventListener('input', () => { part.summary = summary.value; });
-      detail.addEventListener('input', () => { part.detail = detail.value; });
-      const move = (by) => { const j = i + by; if (j < 0 || j >= editing.parts.length) return; [editing.parts[i], editing.parts[j]] = [editing.parts[j], editing.parts[i]]; draw(); };
-      const up = el('button', { type: 'button', textContent: 'Up', disabled: i === 0 }); up.addEventListener('click', () => move(-1));
-      const down = el('button', { type: 'button', textContent: 'Down', disabled: i === editing.parts.length - 1 }); down.addEventListener('click', () => move(1));
-      const drop = el('button', { type: 'button', textContent: 'Remove' }); drop.addEventListener('click', () => { editing.parts.splice(i, 1); draw(); });
-      return el('div', { className: 'edit-part' }, [el('p', { className: 'meta', textContent: `Part ${request.parts.filter(done).length + i + 1}` }), title, summary, detail, el('div', { className: 'actions' }, [up, down, drop])]);
-    }));
-    const add = el('button', { type: 'button', textContent: 'Add a part' }); add.addEventListener('click', () => { editing.parts.push({ title: '', summary: '', detail: '' }); draw(); });
-    const save = button('Save the parts', async () => { await api(`/api/wanted/${request.id}/parts`, { parts: editing.parts }); editing = null; });
-    const cancel = el('button', { type: 'button', textContent: 'Cancel' }); cancel.addEventListener('click', () => { editing = null; show(); });
-    box.append(el('div', { className: 'actions' }, [add, save, cancel, el('span', { className: 'said status error' })]));
-  };
-  draw();
-  return box;
-}
-
-const done = (part) => part.fix_status === 'committed' || part.fix_status === 'skipped';
 
 function requestItem(request) {
+  const name = instance();
+  let state = STATES[request.state] || request.state;
+  if (request.fix_status === 'running' && request.progress) state += `, started ${ago(request.progress.started)}. Now: ${request.progress.step}`;
   const item = el('div', { className: 'item' }, [
-    el('p', { className: 'meta', textContent: `${request.goal_id ? 'Goal step' : 'Feature request'} #${request.id} · ${fmt(request.ts)} · ${STATES[request.state] || request.state}` + (request.tests ? '' : ' · without tests')
+    el('p', { className: 'meta', textContent: `${request.goal_id ? 'Goal step' : 'Feature request'} #${request.id} · ${fmt(request.ts)} · ${state}` + (request.tests ? '' : ' · without tests')
       + (request.attachment_chars ? ` · attached ${request.attachment_name || 'a file'}` : '') }),
-    // A step towards a goal shows only its first line: older steps also held how to plan them
-    el('p', { className: 'detail', textContent: request.goal_id ? request.text.split('\n')[0] : request.text }),
   ]);
+  item.append(...textOf(request, name));
   markTarget(item, request.id);
-  if (request.asked_by === 'claude') item.append(el('p', { className: 'meta', textContent: 'Suggested by Claude, through Senti\'s API. Nothing is built until you press Start.' }));
+  if (request.asked_by === 'claude') item.append(el('p', { className: 'meta', textContent: 'Suggested by Claude, through Senti\'s API. Nothing is built until you press Fix this.' }));
   if (request.goal_id) item.append(el('p', { className: 'meta' }, ['A step towards ',
-    el('a', { href: '/goals?instance=' + encodeURIComponent(instance()) + '#' + request.goal_id, textContent: `goal ${request.goal_id}` })]));
-  for (const note of request.notes) item.append(el('p', { className: 'detail meta', textContent: 'Added: ' + note }));
-  if (request.planning) item.append(el('p', { className: 'status', textContent: `Claude is planning it, started ${ago(request.planning.started)}.` + (request.planning.step ? ` Now: ${request.planning.step}` : '') }));
-  if (request.state === 'failed') item.append(el('p', { className: 'status error', textContent: request.plan_error }));
-  if (request.plan) item.append(el('h3', { textContent: 'The plan' }), el('p', { className: 'detail', textContent: request.plan }));
-  const idle = ['planned', 'stopped', 'failed', 'done'].includes(request.state);
-  if (request.questions.length) item.append(el('h3', { textContent: 'Questions from Claude' }), el('ol', {}, request.questions.map((q) => el('li', { textContent: q }))));
-  if (request.questions.length && request.state === 'planned')
-    item.append(el('p', { className: 'meta', textContent: 'Answer them in the note below and press Plan again, or Start if the plan is right as it is.' }));
-  const editingThis = editing && editing.id === request.id;
-  if (request.parts.length) {
-    item.append(el('h3', { textContent: 'Parts' }));
-    const shown = editingThis ? request.parts.filter(done) : request.parts;
-    item.append(el('ol', { className: 'parts' }, shown.map(partItem)));
-    if (editingThis) item.append(editor(request));
-  }
-  if (idle && !editingThis) {
-    const note = el('textarea', { placeholder: 'A note for Claude (optional): answers to its questions, or what to do differently', 'aria-label': 'Note' });
-    const buttons = [];
-    if (request.state === 'planned' || request.state === 'stopped')
-      buttons.push(button(request.state === 'planned' ? 'Start' : 'Carry on', () => api(`/api/wanted/${request.id}/start`, { note: note.value }),
-        'Build the next part; the note goes with it'));
-    buttons.push(button('Plan again', () => api(`/api/wanted/${request.id}/plan`, { note: note.value }), 'Plan the parts not done yet again, with the note'));
-    if (request.parts.some((p) => !done(p)))
-      buttons.push(button('Edit the parts', async () => { editing = { id: request.id, parts: request.parts.filter((p) => !done(p)).map((p) => ({ title: p.title, summary: p.summary || '', detail: p.detail })) }; }));
-    item.append(note, el('div', { className: 'actions' }, [...buttons, el('span', { className: 'said status error' })]),
-      el('div', { className: 'actions' }, itemActions('wanted', request, instance(), show)));
-  }
+    el('a', { href: '/goals?instance=' + encodeURIComponent(name) + '#' + request.goal_id, textContent: `goal ${request.goal_id}` })]));
+  if (request.fix && request.fix_status !== 'queued') item.append(el('p', { className: 'report', textContent: request.fix }));
+  item.append(el('p', {}, [el('a', { href: '/#' + encodeURIComponent(name) + '/' + request.id, textContent: 'Open it on the main page' }),
+    ': Fix this, comments, and its change to review and commit.']));
+  if (!['building', 'waiting'].includes(request.state)) item.append(el('div', { className: 'actions' }, itemActions('wanted', request, name, show)));
   return item;
 }
 
@@ -402,24 +292,15 @@ async function show() {
   if (!name) return $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Choose an instance.' }));
   history.replaceState(null, '', '/features?instance=' + encodeURIComponent(name) + keepHash(name));
   clearTimeout(timer);
-  // While a note, a commit message or the parts are being written, the list is not drawn again under the person
-  const writing = document.activeElement && document.activeElement.closest('#list') && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName);
   try {
     const answer = await api('/api/wanted');
     if (name !== instance()) return;
     $('queue').hidden = !(answer.unavailable || answer.waiting);
-    // A finding named in it (#57) links to it on the main page, and a feature request to it here
-    const linked = (text) => String(text).split(/(#\d+|\bfeature request \d+\b)/i).map((part) => {
-      const finding = part.match(/^#(\d+)$/), request = part.match(/^feature request (\d+)$/i);
-      return finding ? el('a', { href: '/#' + encodeURIComponent(name) + '/' + finding[1], textContent: part })
-        : request ? el('a', { href: '#' + request[1], textContent: part }) : part;
-    });
-    $('queue').replaceChildren(...(answer.unavailable ? [`Parts cannot be built here: ${answer.unavailable}.`]
-      : answer.waiting ? ['The queue waits: ', ...linked(answer.waiting), '.'] : []));
+    $('queue').replaceChildren(...(answer.unavailable ? [`Feature requests cannot be built here: ${answer.unavailable}.`]
+      : answer.waiting ? ['The queue waits: ', ...linked(answer.waiting, name), '.'] : []));
     showPauseButton(answer);
-    const busy = answer.requests.some((r) => ['planning', 'building'].includes(r.state));
-    if (busy) timer = setTimeout(show, FOLLOW_SECONDS * 1000);
-    if (writing) { if (!busy) timer = setTimeout(show, FOLLOW_SECONDS * 1000); return; }
+    if (answer.requests.some((r) => r.state === 'building')) timer = setTimeout(show, FOLLOW_SECONDS * 1000);
+    if (editing && document.activeElement && document.activeElement.matches('#list textarea')) return;  // not under the person
     $('list').replaceChildren(...(answer.requests.length ? answer.requests.map(requestItem) : [el('p', { className: 'meta', textContent: 'None yet.' })]));
     scrollToTarget('feature request', name, (text) => { $('status').className = 'status error'; $('status').textContent = text; });
   } catch (e) {
@@ -452,11 +333,8 @@ $('form').addEventListener('submit', async (event) => {
   $('status').textContent = 'Sending…';
   try {
     const made = await api('/api/wanted', { text, attachment_name: attachment?.name ?? null, attachment: attachment?.text ?? null, tests: $('tests').checked });
-    // To the place it was put: To review on the main page, where its plan shows when it is ready
+    // To the place it was put: To review on the main page, where Fix this builds it
     location.href = '/#' + encodeURIComponent(instance()) + '/' + made.id;
-    $('status').textContent = 'Claude is reading the code and planning it. The plan shows below when it is ready, usually in a few minutes.';
-    $('text').value = ''; $('file').value = ''; attachment = null; $('file-note').hidden = true;
-    show();
   } catch (e) {
     $('status').className = 'status error';
     $('status').textContent = 'Could not send it: ' + e.message;

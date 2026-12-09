@@ -875,9 +875,7 @@ def test_move_to_front_puts_a_queued_item_next_but_never_ahead_of_a_failing_buil
     store = Store(cfg.db_path)
     try:
         build_id = finding(store, key="build:ci.yml")
-        store.db.execute("INSERT INTO wanted (id, ts, text) VALUES (1, 0, 'A feature')")
-        store.db.execute("INSERT INTO wanted_parts (id, wanted_id, position, title, detail, fix_status, fix_at) "
-                         "VALUES (1, 1, 1, 'Part one', 'd', 'queued', 1)")
+        store.db.execute("INSERT INTO wanted (id, ts, text, fix_status, fix_at) VALUES (1, 0, 'A feature', 'queued', 1)")
         store.commit()
     finally:
         store.close()
@@ -888,8 +886,8 @@ def test_move_to_front_puts_a_queued_item_next_but_never_ahead_of_a_failing_buil
     fixer.to_front(cfg, third)
     fixer.to_front(cfg, second)  # moved later, so it goes first
     assert fixer._next_item(cfg) == ("finding", second)
-    wanted.to_front(cfg, 1)  # a feature request part moved later still goes before the findings
-    assert fixer._next_item(cfg) == ("part", 1)
+    wanted.to_front(cfg, 1)  # a feature request moved later still goes before the findings
+    assert fixer._next_item(cfg) == ("feature", 1)
     fixer.queue(cfg, build_id)  # a failing build always goes first, whatever was moved after it
     store = Store(cfg.db_path)
     store.db.execute("UPDATE findings SET fix_front = NULL WHERE id = ?", (build_id,))
@@ -1038,3 +1036,45 @@ def test_with_the_efficient_order_fixes_that_change_different_files_are_staged_t
     assert row(cfg, first)["fix_status"] == "staged"
     fixer.set_efficient(cfg, False)  # Undo queue order: what is staged stays; one at a time from now on
     assert fixer.waiting(cfg, third)
+
+
+def test_remove_from_queue_takes_a_waiting_fix_out_and_throws_a_prepared_one_away(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    waiting, prepared, working, other = findings(cfg, 4)
+    for finding_id in (waiting, prepared, working, other):
+        fixer.queue(cfg, finding_id)
+    fixer.to_front(cfg, waiting)
+    store = Store(cfg.db_path)
+    store.db.execute("UPDATE findings SET fix_status = 'ready', fix_patch = 'diff', fix_base = 'abc' WHERE id = ?",
+                     (prepared,))
+    store.db.execute("UPDATE findings SET fix_status = 'running' WHERE id = ?", (working,))
+    store.commit()
+    store.close()
+    assert fixer.unqueue(cfg, waiting) == {"removed": waiting}
+    assert fixer.unqueue(cfg, prepared) == {"removed": prepared}
+    store = Store(cfg.db_path)
+    try:
+        rows = {r["id"]: r for r in store.db.execute("SELECT * FROM findings")}
+    finally:
+        store.close()
+    assert [rows[i]["fix_status"] for i in (waiting, prepared, working, other)] == [None, None, "running", "queued"]
+    assert rows[waiting]["fix_front"] is None and rows[prepared]["fix_patch"] is None
+    assert fixer.queue_order(cfg) == [other]
+    with pytest.raises(ValueError, match="Only a fix that is waiting in the queue can be removed"):
+        fixer.unqueue(cfg, working)
+    assert fixer.queue(cfg, waiting)["fix_status"] == "queued"  # Fix this queues it again
+
+
+def test_dismiss_takes_a_finding_out_of_the_queue(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    dismissed, snoozed = findings(cfg, 2)
+    fixer.queue(cfg, dismissed)
+    fixer.queue(cfg, snoozed)
+    store = Store(cfg.db_path)
+    try:
+        store.add_feedback(dismissed, "dismissed", "Not a problem here", snooze_days=7)
+        store.add_feedback(snoozed, "later", None, snooze_days=7)  # Snooze puts it off, but leaves the fix queued
+        store.commit()
+    finally:
+        store.close()
+    assert fixer.queue_order(cfg) == [snoozed]

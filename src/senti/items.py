@@ -1,24 +1,22 @@
 """Delete an observation, a feature request or a goal, or move it to another of the three: the person's text (and an
 attached file, which a goal cannot keep) goes into a new one of the other kind, and the old one is deleted.
 
-What was made of the old one goes with it: an observation's answer from the analyst, a feature request's plan and
-questions (its notes are kept, added to the text), a goal's measure. Commits made for a feature request stay in git,
+What was made of the old one goes with it: an observation's answer from the analyst, a feature request's comments
+(kept, added to the text), a goal's measure. Commits made for a feature request stay in git,
 and a goal's steps stay as feature requests of their own. The Resilience page's Address this follows: an issue
 addressed by what was moved links to the new one, and one addressed by what was deleted can be addressed again.
 
-A moved observation or feature request is looked into or planned as a new one would be (the caller starts the
-observation's analysis, as it holds the analyst).
+A moved observation is looked into as a new one would be (the caller starts the analysis, as it holds the analyst).
+A moved feature request is built when the person presses Fix this, as a new one is.
 """
 
 import json
-import logging
 
-from . import goals, wanted
+from . import fixer, goals, wanted
 from .config import Config
 from .resilience import ADDRESSED
 from .store import Store
 
-logger = logging.getLogger(__name__)
 
 KINDS = ("noticed", "wanted", "goal")
 NAMES = {"noticed": "observation", "wanted": "feature request", "goal": "goal"}
@@ -32,8 +30,8 @@ def _read(store: Store, kind: str, item_id: int) -> dict:
         raise ValueError(f"No {NAMES[kind]} {item_id}")
     row = dict(row)
     text = row["text"]
-    if kind == "wanted" and (notes := json.loads(row["notes"] or "[]")):
-        text += "\n\n" + "\n".join(f"Added later: {note}" for note in notes)
+    if kind == "wanted" and (comments := fixer.comments_of(store, item_id)):
+        text += "\n\n" + "\n".join(f"Added later: {comment}" for comment in comments)
     return {"text": text, "attachment_name": row.get("attachment_name"), "attachment": row.get("attachment")}
 
 
@@ -49,7 +47,7 @@ def _repoint(store: Store, kind: str, item_id: int, to: dict | None) -> None:
 
 def _delete(config: Config, kind: str, item_id: int) -> None:
     if kind == "wanted":
-        wanted.remove(config, item_id)  # refused while it is planned or a part is queued, being built or staged
+        wanted.remove(config, item_id)  # refused while it is queued, being built or staged
     store = Store(config.db_path)
     try:
         if kind == "noticed":
@@ -109,11 +107,6 @@ def move(config: Config, kind: str, item_id: int, to: str) -> dict:
         store.commit()
     finally:
         store.close()
-    if to == "wanted":
-        try:
-            wanted.start_planning(config, new_id)
-        except ValueError as e:
-            logger.warning("Could not plan feature request %s: %s", new_id, e)
     moved = {"kind": to, "id": new_id}
     if to == "goal" and item["attachment"]:
         moved["dropped"] = item["attachment_name"] or "the attached file"

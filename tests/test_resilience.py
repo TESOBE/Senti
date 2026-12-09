@@ -7,6 +7,7 @@ import pytest
 from senti import fixer, resilience, wanted
 from senti.store import Store, now
 from test_fixer import cfg, trees  # noqa: F401 (fixtures)
+from test_goals import made_requests
 from test_history import git
 
 CAUGHT = ("Convention: Request headers are read through the shared helper\n"
@@ -34,7 +35,9 @@ def prober(worktree, monkeypatch, answer, planned=None):
     monkeypatch.setattr(resilience, "run_claude", run)
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
     monkeypatch.setattr(fixer, "start", lambda config: None)
-    monkeypatch.setattr(wanted, "start_planning", lambda config, wanted_id: (planned if planned is not None else []).append(wanted_id))
+    if planned is not None:  # the feature requests added, by number
+        add = wanted.add
+        monkeypatch.setattr(wanted, "add", lambda *a, **k: (lambda wanted_id: planned.append(wanted_id) or wanted_id)(add(*a, **k)))
 
 
 def probes(cfg):
@@ -134,7 +137,7 @@ def test_a_probe_that_gets_through_is_thrown_away_and_becomes_one_feature_reques
     planned = []
     prober(worktree, monkeypatch, MISSED, planned)
     probe_id = resilience.queue_probe(cfg)["queued"]
-    assert fixer._next_item(cfg) == ("probe", probe_id)  # after the findings and parts, of which there are none
+    assert fixer._next_item(cfg) == ("probe", probe_id)  # after the findings and feature requests, of which there are none
     assert resilience.probe(cfg, probe_id) == "missed"
     assert (worktree / "obp-api/src/A.scala").read_text() == "broken\n"  # thrown away
     assert fixer.git(str(source), "status", "--porcelain") == ""  # never in the person's checkout
@@ -187,8 +190,7 @@ def test_probes_are_due_by_the_day_and_can_be_turned_off(cfg, monkeypatch):
 
 
 def test_a_kind_of_bug_fixed_three_times_is_suggested_once(cfg, monkeypatch):
-    planned = []
-    monkeypatch.setattr(wanted, "start_planning", lambda config, wanted_id: planned.append(wanted_id))
+    planned = made_requests(monkeypatch)
     store = Store(cfg.db_path)
     for n in range(3):
         finding_id = finding(store, f"c{n}")

@@ -7,24 +7,15 @@ from senti.store import Store
 from test_fixer import cfg, new_finding, trees  # noqa: F401 (fixtures)
 from test_history import git
 
-PLAN = {"summary": "Adds a CSV export of the findings.", "questions": ["Should it include dismissed findings?"],
-        "parts": [{"title": "Add the export function", "detail": "In A.scala, with a test."},
-                  {"title": "Add the export button", "detail": "In B.scala."}]}
+BUILT = "Built: it exports.\nTests: passed: ExportTest, 3 tests.\nCommit: Export the findings as CSV"
 
 
-def planned(cfg, monkeypatch, plan=PLAN):
-    monkeypatch.setattr(wanted, "run_claude", lambda *a, **k: (None, 0.4, f"Here it is.\n```json\n{json.dumps(plan)}\n```", None))
-    wanted_id = wanted.add(cfg, "Export the findings as CSV")
-    wanted.plan(cfg, wanted_id)
-    return wanted_id
-
-
-def builder(worktree, monkeypatch, answer="Built: it exports.\nTests: passed: ExportTest, 3 tests.\nCommit: Export the findings as CSV"):
-    """Claude, building whichever part it is asked for: it writes the part's file."""
+def builder(worktree, monkeypatch, answer=BUILT, prompts=None):
+    """Claude, building the request: it writes A.scala."""
     def run(cmd, *args, **kwargs):
-        text = cmd[2]
-        name = "A.scala" if "This part, 1:" in text else "B.scala"
-        (worktree / "obp-api/src" / name).write_text(f"built {name}\n")
+        if prompts is not None:
+            prompts.append(cmd[2])
+        (worktree / "obp-api/src/A.scala").write_text("built\n")
         return None, 0.5, answer, None
     monkeypatch.setattr(wanted, "run_claude", run)
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
@@ -35,157 +26,175 @@ def request(cfg, wanted_id):
     return next(r for r in wanted.requests(cfg) if r["id"] == wanted_id)
 
 
-def test_a_plan_is_kept_with_its_parts_and_questions(cfg, monkeypatch):
-    wanted_id = planned(cfg, monkeypatch)
-    shown = request(cfg, wanted_id)
-    assert shown["state"] == "planned" and shown["plan"] == PLAN["summary"] and shown["questions"] == PLAN["questions"]
-    assert [(p["position"], p["title"]) for p in shown["parts"]] == [(1, "Add the export function"), (2, "Add the export button")]
-
-
-def test_an_answer_without_a_plan_is_reported_and_can_be_planned_again(cfg, monkeypatch):
-    monkeypatch.setattr(wanted, "run_claude", lambda *a, **k: (None, 0.1, "I could not decide.", None))
-    wanted_id = wanted.add(cfg, "Something")
-    wanted.plan(cfg, wanted_id)
-    shown = request(cfg, wanted_id)
-    assert shown["state"] == "failed" and "no plan in JSON" in shown["plan_error"]
-
-
-def test_each_part_is_built_staged_and_committed_before_the_next(cfg, trees, monkeypatch):
-    source, worktree = trees
-    wanted_id = planned(cfg, monkeypatch)
-    builder(worktree, monkeypatch)
-    assert wanted.go(cfg, wanted_id) == {"queued": 1}
-    kind, part_id = fixer._next_item(cfg)
-    assert kind == "part" and wanted.build(cfg, part_id) == "staged"
-    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"
-    assert request(cfg, wanted_id)["state"] == "waiting"
-    assert fixer.waiting(cfg).startswith(f"part 1 of feature request #{wanted_id} is staged")
-    assert fixer._next_item(cfg) is None  # part 2 waits until part 1 is committed
-    assert wanted.commit(cfg, part_id)["fix_status"] == "committed"
-    assert fixer.git(str(source), "log", "-1", "--format=%s") == "Export the findings as CSV"
-    kind, second = fixer._next_item(cfg)
-    assert (kind, second) != ("part", part_id) and wanted.build(cfg, second) == "staged"
-    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/B.scala"
-    git(source, "commit", "-qm", "The export button")  # committed in the IDE, not on the page
-    assert fixer.waiting(cfg) is None
-    shown = request(cfg, wanted_id)
-    assert shown["state"] == "done" and shown["parts"][1]["fix"].endswith("The export button")
-
-
-def test_a_finding_queued_for_fix_this_goes_before_a_part(cfg, trees, monkeypatch):
-    wanted_id = planned(cfg, monkeypatch)
-    monkeypatch.setattr(fixer, "start", lambda config: None)
-    wanted.go(cfg, wanted_id)
-    finding_id = new_finding(cfg)
-    fixer.queue(cfg, finding_id)
-    assert fixer._next_item(cfg) == ("finding", finding_id)
-
-
-def test_discarding_a_part_stops_the_request_until_carry_on_with_a_note(cfg, trees, monkeypatch):
-    source, worktree = trees
-    wanted_id = planned(cfg, monkeypatch)
-    builder(worktree, monkeypatch)
-    wanted.go(cfg, wanted_id)
-    part_id = wanted.next_part(cfg)
-    wanted.build(cfg, part_id)
-    with pytest.raises(ValueError, match="staged"):
-        wanted.save_parts(cfg, wanted_id, [{"title": "Something else"}])  # the plan stays while a part is staged
-    assert wanted.take_back(cfg, part_id) == {"fix_status": "discarded"}
-    assert fixer.git(str(source), "status", "--porcelain") == ""
-    assert request(cfg, wanted_id)["state"] == "stopped" and wanted.next_part(cfg) is None
-    wanted.go(cfg, wanted_id, "Use a semicolon, not a comma")
+def comment(cfg, wanted_id, text):
     store = Store(cfg.db_path)
-    comment = store.db.execute("SELECT comment, fix_status FROM wanted_parts WHERE id = ?", (part_id,)).fetchone()
-    store.close()
-    assert tuple(comment) == ("Use a semicolon, not a comma", "queued")
-
-
-def test_a_part_whose_tests_did_not_pass_is_not_staged(cfg, trees, monkeypatch):
-    source, worktree = trees
-    wanted_id = planned(cfg, monkeypatch)
-    builder(worktree, monkeypatch, "Built: it exports.\nTests: did not pass: ExportTest failed.\nCommit: Export")
-    wanted.go(cfg, wanted_id)
-    assert wanted.build(cfg, wanted.next_part(cfg)) == "failed"
-    assert fixer.git(str(source), "status", "--porcelain") == ""
-    assert request(cfg, wanted_id)["state"] == "stopped"
-
-
-def test_planning_again_keeps_the_parts_already_committed(cfg, trees, monkeypatch):
-    source, worktree = trees
-    wanted_id = planned(cfg, monkeypatch)
-    builder(worktree, monkeypatch)
-    wanted.go(cfg, wanted_id)
-    part_id = wanted.next_part(cfg)
-    wanted.build(cfg, part_id)
-    wanted.commit(cfg, part_id)
-    store = Store(cfg.db_path)
-    store.db.execute("UPDATE wanted_parts SET fix_status = NULL WHERE fix_status = 'queued'")  # not started yet
-    store.commit()
-    store.close()
-    prompts = []
-    again = {"summary": "The button, as a link.", "questions": [], "parts": [{"title": "Add an export link", "detail": "In B.scala."}]}
-    monkeypatch.setattr(wanted, "run_claude", lambda cmd, *a, **k: (prompts.append(cmd[2]), (None, 0.2, json.dumps(again), None))[1])
-    wanted.plan(cfg, wanted_id)
-    assert "Already built and committed" in prompts[0] and "Add the export function" in prompts[0]
-    shown = request(cfg, wanted_id)
-    assert [(p["position"], p["title"], p["fix_status"]) for p in shown["parts"]] == [
-        (1, "Add the export function", "committed"), (2, "Add an export link", None)]
-
-
-def test_the_person_can_edit_reorder_and_remove_parts(cfg, monkeypatch):
-    wanted_id = planned(cfg, monkeypatch)
-    wanted.save_parts(cfg, wanted_id, [{"title": "  The button  first ", "detail": "B"}, {"title": "Then the function"}])
-    assert [(p["position"], p["title"], p["detail"]) for p in request(cfg, wanted_id)["parts"]] == [
-        (1, "The button first", "B"), (2, "Then the function", "")]
-    with pytest.raises(ValueError, match="title"):
-        wanted.save_parts(cfg, wanted_id, [{"title": " "}])
-
-
-def test_each_part_keeps_a_plain_summary_for_the_person_apart_from_the_builders_detail(cfg, monkeypatch):
-    plan = {**PLAN, "parts": [{"title": "Add the export", "summary": "Lets you  download the findings\n as a CSV file.",
-                               "detail": "- In A.scala, add export().\n- Test it in ATest.scala."},
-                              {"title": "Add the button", "detail": "In B.scala."}]}  # an older plan's part has no summary
-    wanted_id = planned(cfg, monkeypatch, plan)
-    first, second = request(cfg, wanted_id)["parts"]
-    assert first["summary"] == "Lets you download the findings as a CSV file."
-    assert first["detail"] == "- In A.scala, add export().\n- Test it in ATest.scala."
-    assert second["summary"] is None and second["detail"] == "In B.scala."
-    wanted.save_parts(cfg, wanted_id, [{"title": "Add the button", "summary": "A button for it.", "detail": "In B.scala."}])
-    assert [(p["summary"], p["detail"]) for p in request(cfg, wanted_id)["parts"]] == [("A button for it.", "In B.scala.")]
-    with pytest.raises(ValueError):
-        wanted.save_parts(cfg, wanted_id, [{"title": "Add the button", "summary": ["not", "text"]}])
-
-
-def test_the_planner_is_asked_for_a_summary_for_the_person_and_a_detail_for_the_builder():
-    text = wanted.plan_prompt({"text": "Export the findings", "attachment": None, "attachment_name": None, "notes": None},
-                              [], "", "/src")
-    assert '"summary": "<one or two plain sentences for the person' in text and "for the builder" in text
-
-
-def test_a_database_made_before_part_summaries_gets_the_column(tmp_path):
-    import sqlite3
-    path = str(tmp_path / "old.db")
-    db = sqlite3.connect(path)
-    db.execute("CREATE TABLE wanted_parts (id INTEGER PRIMARY KEY, wanted_id INTEGER NOT NULL, position INTEGER NOT NULL, "
-               "title TEXT NOT NULL, detail TEXT NOT NULL, comment TEXT, fix_status TEXT, fix TEXT, fix_at INTEGER, "
-               "fix_message TEXT, fix_files TEXT, fix_patch TEXT)")
-    db.commit()
-    db.close()
-    store = Store(path)
     try:
-        assert "summary" in {r[1] for r in store.db.execute("PRAGMA table_info(wanted_parts)")}
+        store.add_feedback(wanted_id, "comment", text, 7)
+        store.commit()
     finally:
         store.close()
 
 
-def test_the_page_adds_plans_and_starts_a_request(cfg, trees, monkeypatch):
+def test_a_request_is_built_as_one_change_staged_and_committed(cfg, trees, monkeypatch):
+    source, worktree = trees
+    prompts = []
+    builder(worktree, monkeypatch, prompts=prompts)
+    wanted_id = wanted.add(cfg, "Export the findings as CSV")
+    assert request(cfg, wanted_id)["state"] == "new" and fixer._next_item(cfg) is None  # nothing until Fix this
+    comment(cfg, wanted_id, "Leave out dismissed findings")
+    assert wanted.build_it(cfg, wanted_id) == {"fix_status": "queued", "already": False}
+    assert wanted.build_it(cfg, wanted_id) == {"fix_status": "queued", "already": True}  # pressed again
+    assert fixer._next_item(cfg) == ("feature", wanted_id)
+    assert wanted.build(cfg, wanted_id) == "staged"
+    assert "Export the findings as CSV" in prompts[0] and "Leave out dismissed findings" in prompts[0]
+    assert "part" not in prompts[0].lower().replace("partly", "")
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == "obp-api/src/A.scala"
+    assert request(cfg, wanted_id)["state"] == "waiting"
+    assert fixer.waiting(cfg).startswith(f"feature request #{wanted_id} is staged")
+    assert wanted.commit(cfg, wanted_id)["fix_status"] == "committed"
+    assert fixer.git(str(source), "log", "-1", "--format=%s") == "Export the findings as CSV"
+    assert request(cfg, wanted_id)["state"] == "done"
+    with pytest.raises(ValueError, match="new feature request"):
+        wanted.build_it(cfg, wanted_id)  # more is a new request
+
+
+def test_a_request_committed_with_git_is_done(cfg, trees, monkeypatch):
+    source, worktree = trees
+    builder(worktree, monkeypatch)
+    wanted_id = wanted.add(cfg, "Export the findings as CSV")
+    wanted.build_it(cfg, wanted_id)
+    wanted.build(cfg, wanted_id)
+    git(source, "commit", "-qm", "The export")  # committed in the IDE, not on the page
+    assert fixer.waiting(cfg) is None
+    shown = request(cfg, wanted_id)
+    assert shown["state"] == "done" and shown["fix"].endswith("The export")
+
+
+def test_a_finding_queued_for_fix_this_goes_before_a_feature_request(cfg, trees, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    wanted_id = wanted.add(cfg, "Export the findings as CSV")
+    wanted.build_it(cfg, wanted_id)
+    finding_id = new_finding(cfg)
+    fixer.queue(cfg, finding_id)
+    assert fixer._next_item(cfg) == ("finding", finding_id)
+    wanted.to_front(cfg, wanted_id)  # moved to the front later than the finding: it goes first
+    assert fixer._next_item(cfg) == ("feature", wanted_id)
+
+
+def test_a_discarded_request_is_tried_again_with_what_happened_before(cfg, trees, monkeypatch):
+    source, worktree = trees
+    prompts = []
+    builder(worktree, monkeypatch, prompts=prompts)
+    wanted_id = wanted.add(cfg, "Export the findings as CSV")
+    wanted.build_it(cfg, wanted_id)
+    wanted.build(cfg, wanted_id)
+    assert wanted.take_back(cfg, wanted_id) == {"fix_status": "discarded"}
+    assert fixer.git(str(source), "status", "--porcelain") == ""
+    assert request(cfg, wanted_id)["state"] == "tried" and wanted.next_request(cfg) is None
+    comment(cfg, wanted_id, "Use a semicolon, not a comma")
+    wanted.build_it(cfg, wanted_id)
+    wanted.build(cfg, wanted_id)
+    assert "What happened when it was tried before:\nBuilt: it exports." in prompts[1]
+    assert "Use a semicolon, not a comma" in prompts[1]
+
+
+def test_a_request_whose_tests_did_not_pass_is_not_staged(cfg, trees, monkeypatch):
+    source, worktree = trees
+    builder(worktree, monkeypatch, "Built: it exports.\nTests: did not pass: ExportTest failed.\nCommit: Export")
+    wanted_id = wanted.add(cfg, "Export the findings as CSV")
+    wanted.build_it(cfg, wanted_id)
+    assert wanted.build(cfg, wanted_id) == "failed"
+    assert fixer.git(str(source), "status", "--porcelain") == ""
+    assert request(cfg, wanted_id)["state"] == "tried"
+
+
+def test_the_builder_is_told_what_the_requests_and_findings_it_names_are(cfg, trees, monkeypatch):
+    source, worktree = trees
+    prompts = []
+    builder(worktree, monkeypatch, prompts=prompts)
+    first = wanted.add(cfg, "Export the findings as CSV")
+    finding_id = new_finding(cfg)
+    second = wanted.add(cfg, f"Add a button for the export in #{first}, and mind #{finding_id}")
+    wanted.build_it(cfg, second)
+    wanted.build(cfg, second)
+    assert f"#{first}, a feature request (not built yet): Export the findings as CSV" in prompts[0]
+    assert f"#{finding_id}, a finding: " in prompts[0]
+
+
+def test_remove_from_queue_and_delete(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    wanted_id = wanted.add(cfg, "Export the findings as CSV")
+    wanted.build_it(cfg, wanted_id)
+    with pytest.raises(ValueError, match="Remove from queue"):
+        wanted.remove(cfg, wanted_id)
+    assert wanted.unqueue(cfg, wanted_id) == {"removed": wanted_id}
+    assert request(cfg, wanted_id)["state"] == "new" and wanted.next_request(cfg) is None
+    with pytest.raises(ValueError, match="waiting in the queue"):
+        wanted.unqueue(cfg, wanted_id)
+    assert wanted.remove(cfg, wanted_id) == {"removed": wanted_id}
+    assert all(r["id"] != wanted_id for r in wanted.requests(cfg))
+
+
+def test_a_database_with_feature_request_parts_loses_them(tmp_path):
+    """A request planned in parts becomes one request: one built in part is not built, and knows what was committed;
+    one with a part staged keeps that change; the person's notes become their comments."""
+    path = str(tmp_path / "old.db")
+    store = Store(path)  # today's tables, then the old ones in place of wanted's
+    for number, text in ((1, "Export the findings"), (2, "Add a button"), (3, "Planned only")):
+        store.add_item_finding("feature", number, text)
+    store.db.execute("DROP TABLE wanted_steps")
+    store.db.execute("DROP TABLE wanted")
+    store.db.executescript("""
+        CREATE TABLE wanted (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, text TEXT NOT NULL, attachment_name TEXT,
+            attachment TEXT, notes TEXT NOT NULL DEFAULT '[]', tests INTEGER NOT NULL DEFAULT 1, plan_status TEXT,
+            plan_pid INTEGER, plan TEXT, questions TEXT NOT NULL DEFAULT '[]', plan_error TEXT, planned_at INTEGER,
+            goal_id INTEGER, asked_by TEXT);
+        CREATE TABLE wanted_parts (id INTEGER PRIMARY KEY, wanted_id INTEGER NOT NULL, position INTEGER NOT NULL,
+            title TEXT NOT NULL, summary TEXT, detail TEXT NOT NULL, comment TEXT, fix_status TEXT, fix TEXT,
+            fix_at INTEGER, fix_message TEXT, fix_files TEXT, fix_patch TEXT, fix_by_hand TEXT, fix_front INTEGER);
+        CREATE TABLE wanted_steps (id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL, ts INTEGER NOT NULL,
+            kind TEXT NOT NULL, text TEXT NOT NULL);
+        INSERT INTO wanted (id, ts, text, notes, plan_status, plan) VALUES
+            (1, 100, 'Export the findings', '["Leave out dismissed ones"]', 'planned', 'In two parts'),
+            (2, 100, 'Add a button', '[]', 'planned', 'One part'),
+            (3, 100, 'Planned only', '[]', 'planned', 'Three parts');
+        INSERT INTO wanted_parts (wanted_id, position, title, detail, comment, fix_status, fix, fix_at) VALUES
+            (1, 1, 'The function', 'd', NULL, 'committed', 'abc on main: Add the export function', 5),
+            (1, 2, 'The button', 'd', 'Make it blue', 'discarded', 'Built: a button.', 6),
+            (2, 1, 'The button', 'd', NULL, 'staged', 'Built: a button.', 7),
+            (3, 1, 'One', 'd', NULL, NULL, NULL, NULL);
+        INSERT INTO wanted_steps (part_id, ts, kind, text) VALUES (1, 5, 'tool', 'Edit');
+    """)
+    store.db.execute("UPDATE wanted_parts SET fix_files = '[\"A.scala\"]', fix_message = 'Add a button', "
+                     "fix_patch = 'diff' WHERE wanted_id = 2")
+    store.commit()
+    store.close()
+    store = Store(path)
+    try:
+        tables = {r[0] for r in store.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        columns = {r[1] for r in store.db.execute("PRAGMA table_info(wanted)")}
+        rows = {r["id"]: dict(r) for r in store.db.execute("SELECT * FROM wanted")}
+        comments = fixer.comments_of(store, 1)
+        step_columns = {r[1] for r in store.db.execute("PRAGMA table_info(wanted_steps)")}
+    finally:
+        store.close()
+    assert "wanted_parts" not in tables and not columns & {"plan", "plan_status", "questions", "notes"}
+    assert "wanted_id" in step_columns
+    assert rows[1]["fix_status"] is None and rows[1]["fix"] == "Committed before: abc on main: Add the export function"
+    assert (rows[2]["fix_status"], rows[2]["fix_files"], rows[2]["fix_patch"]) == ("staged", '["A.scala"]', "diff")
+    assert rows[3]["fix_status"] is None and rows[3]["fix"] is None
+    assert comments == ["Leave out dismissed ones", "Make it blue"]
+    assert (tmp_path / "old.db.before-one-change.bak").exists()
+
+
+def test_the_page_adds_a_request_and_fix_this_builds_it(cfg, trees, monkeypatch):
     import threading
     from http.server import ThreadingHTTPServer
     from senti.web import make_handler
     from test_web import request as http
 
     monkeypatch.setattr("senti.web.unavailable_reason", lambda config, scheduled=True: None)
-    monkeypatch.setattr(wanted, "run_claude", lambda *a, **k: (None, 0.4, json.dumps(PLAN), None))
+    monkeypatch.setattr(fixer, "unavailable_reason", lambda config: None)
     monkeypatch.setattr(fixer, "start", lambda config: None)
     allowed = set()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler([cfg], allowed))
@@ -199,40 +208,36 @@ def test_the_page_adds_plans_and_starts_a_request(cfg, trees, monkeypatch):
         status, data = http(port, "POST", "/api/wanted", {"text": " "}, json_headers)
         assert status == 400
         status, data = http(port, "POST", "/api/wanted", {"text": "Export the findings as CSV", "tests": False}, json_headers)
-        wanted_id = json.loads(data)["id"]
         assert status == 200
-        for _ in range(50):  # planned in the background
-            if request(cfg, wanted_id)["state"] == "planned":
-                break
-            threading.Event().wait(0.05)
+        wanted_id = json.loads(data)["id"]
         status, data = http(port, "GET", "/api/wanted", headers={"Host": f"127.0.0.1:{port}"})
         [shown] = json.loads(data)["requests"]
-        assert shown["state"] == "planned" and shown["tests"] == 0 and len(shown["parts"]) == 2 and "attachment" not in shown
-        status, data = http(port, "POST", f"/api/wanted/{wanted_id}/start", {"note": "Keep it short"}, json_headers)
-        assert status == 200 and json.loads(data) == {"queued": 1}
-        status, data = http(port, "POST", f"/api/wanted/{wanted_id}/remove", {}, json_headers)
-        assert status == 409 and "queued" in json.loads(data)["error"]
-        # Claude may post one through the API from this machine; it is planned, and built only after Start
+        assert shown["state"] == "new" and shown["tests"] == 0 and "attachment" not in shown and "fix_patch" not in shown
+        status, data = http(port, "POST", f"/api/findings/{wanted_id}/feedback", {"verdict": "comment", "comment": "Keep it short"}, json_headers)
+        assert status == 200 and json.loads(data) == {"ok": True}  # kept for the build; nobody answers it
+        status, data = http(port, "POST", f"/api/wanted/{wanted_id}/text", {"text": "Export the findings as CSV, sorted"}, json_headers)
+        assert status == 200 and request(cfg, wanted_id)["text"] == "Export the findings as CSV, sorted"  # Edit
+        status, data = http(port, "POST", f"/api/wanted/{wanted_id}/text", {"text": ""}, json_headers)
+        assert status == 409
+        status, data = http(port, "POST", f"/api/findings/{wanted_id}/fix", {"tests": False}, json_headers)
+        assert status == 200 and json.loads(data)["fix_status"] == "queued"
+        status, data = http(port, "POST", f"/api/findings/{wanted_id}/feedback", {"verdict": "dismissed"}, json_headers)
+        assert status == 409 and "Remove from queue" in json.loads(data)["error"]
+        # Claude may post one through the API from this machine; it is built only after Fix this
         status, data = http(port, "POST", "/api/wanted", {"text": "Fix the flaky test", "asked_by": "someone"}, json_headers)
         assert status == 400
         status, data = http(port, "POST", "/api/wanted", {"text": "Fix the flaky test", "asked_by": "claude"}, json_headers)
         assert status == 200
         claude_id = json.loads(data)["id"]
-        for _ in range(50):
-            if request(cfg, claude_id)["state"] == "planned":
-                break
-            threading.Event().wait(0.05)
-        shown = next(r for r in json.loads(http(port, "GET", "/api/wanted", headers={"Host": f"127.0.0.1:{port}"})[1])["requests"]
-                     if r["id"] == claude_id)
-        assert shown["asked_by"] == "claude" and all(p["fix_status"] is None for p in shown["parts"])
+        shown = request(cfg, claude_id)
+        assert shown["asked_by"] == "claude" and shown["state"] == "new"
     finally:
         httpd.shutdown()
         httpd.server_close()
 
 
-def test_a_part_that_needs_a_file_senti_may_not_change_comes_with_a_script_for_the_person(cfg, trees, monkeypatch):
+def test_a_request_that_needs_a_file_senti_may_not_change_comes_with_a_script_for_the_person(cfg, trees, monkeypatch):
     source, worktree = trees
-    wanted_id = planned(cfg, monkeypatch)
 
     def run(cmd, *args, **kwargs):  # Claude changes nothing it may change, and writes the script for the rest
         assert "by-hand.sh" in cmd[2] and f"Edit(/{worktree.resolve()}/{fixer.BY_HAND})" in cmd
@@ -246,18 +251,40 @@ def test_a_part_that_needs_a_file_senti_may_not_change_comes_with_a_script_for_t
     (source / "sonar-project.properties").write_text("old\n")
     git(source, "add", "sonar-project.properties")
     git(source, "commit", "-qm", "SonarCloud settings")
-    wanted.go(cfg, wanted_id)
-    _, part_id = fixer._next_item(cfg)
-    assert wanted.build(cfg, part_id) == "staged"
+    wanted_id = wanted.add(cfg, "Give SonarCloud the settings file it reads")
+    wanted.build_it(cfg, wanted_id)
+    assert wanted.build(cfg, wanted_id) == "staged"
     assert not (worktree / fixer.BY_HAND).exists()  # taken out of the worktree
-    part = request(cfg, wanted_id)["parts"][0]
-    assert part["fix_files"] == [".sonarcloud.properties", "sonar-project.properties"]
-    script = part["fix_by_hand"]
-    assert script.startswith("#!/usr/bin/env bash\n# Written by Claude for Senti: part 1 of feature request")
+    shown = request(cfg, wanted_id)
+    assert shown["fix_files"] == [".sonarcloud.properties", "sonar-project.properties"]
+    script = shown["fix_by_hand"]
+    assert script.startswith(f"#!/usr/bin/env bash\n# Written by Claude for Senti: feature request #{wanted_id}")
     assert f"cd '{source}'" in script and "for path in '.sonarcloud.properties' 'sonar-project.properties'; do" in script
     assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""  # Senti ran nothing
     import subprocess
-    subprocess.run(["bash", part["by_hand_path"]], check=True)  # the person runs it
-    assert wanted.commit(cfg, part_id)["fix_status"] == "committed"
+    subprocess.run(["bash", shown["by_hand_path"]], check=True)  # the person runs it
+    assert wanted.commit(cfg, wanted_id)["fix_status"] == "committed"
     assert fixer.git(str(source), "show", "--name-only", "--format=", "HEAD").splitlines() == [
         ".sonarcloud.properties", "sonar-project.properties"]
+
+
+def test_the_person_can_edit_a_request_until_it_is_being_built(cfg, trees, monkeypatch):
+    source, worktree = trees
+    prompts = []
+    builder(worktree, monkeypatch, prompts=prompts)
+    wanted_id = wanted.add(cfg, "Export the findings")
+    assert wanted.edit(cfg, wanted_id, "  Export the findings as CSV\nWith a header line  ") == {"edited": wanted_id}
+    store = Store(cfg.db_path)
+    try:
+        title = store.db.execute("SELECT title FROM findings WHERE id = ?", (wanted_id,)).fetchone()["title"]
+    finally:
+        store.close()
+    assert title == "Export the findings as CSV"  # its row on the page shows the new wording
+    with pytest.raises(ValueError, match="Say what"):
+        wanted.edit(cfg, wanted_id, " ")
+    wanted.build_it(cfg, wanted_id)
+    wanted.edit(cfg, wanted_id, "Export the findings as CSV, with a header line")  # queued: the build reads this
+    wanted.build(cfg, wanted_id)
+    assert "What they want:\nExport the findings as CSV, with a header line\n" in prompts[0]
+    with pytest.raises(ValueError, match="To commit"):
+        wanted.edit(cfg, wanted_id, "Something else")  # staged: built from the old wording

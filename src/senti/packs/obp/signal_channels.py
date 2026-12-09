@@ -214,17 +214,14 @@ def status_now(configs: list[Config]) -> dict:
                     done.append({**item, "commit": _commit(f["fix"]), "at": f["fix_at"]})
                 else:
                     working.append({**item, "state": f["fix_status"], "since": f["fix_at"]})
-            for p in store.db.execute("SELECT p.*, w.text, (SELECT COUNT(*) FROM wanted_parts q WHERE q.wanted_id = w.id) AS parts "
-                                      "FROM wanted_parts p JOIN wanted w ON w.id = p.wanted_id WHERE p.fix_status IN "
-                                      "('queued', 'running', 'ready', 'staging', 'staged') OR (p.fix_status = 'committed' AND p.fix_at >= ?)", (since,)):
-                feature = p["text"].strip().splitlines()[0][:120]
-                item = {"kind": "feature", "service": config.service,
-                        "title": f"{feature}: part {p['position']} of {p['parts']}, {p['title']}"[:TEXT_MAX],
-                        "key": f"feature-{p['wanted_id']}-{p['position']}", "files": _files(p["fix_files"])}
-                if p["fix_status"] == "committed":
-                    done.append({**item, "commit": _commit(p["fix"]), "at": p["fix_at"]})
+            for w in store.db.execute("SELECT id, text, fix_status, fix, fix_at, fix_files FROM wanted WHERE fix_status IN "
+                                      "('queued', 'running', 'staged') OR (fix_status = 'committed' AND fix_at >= ?)", (since,)):
+                item = {"kind": "feature", "service": config.service, "title": w["text"].strip().splitlines()[0][:TEXT_MAX],
+                        "key": f"feature-{w['id']}", "files": _files(w["fix_files"])}
+                if w["fix_status"] == "committed":
+                    done.append({**item, "commit": _commit(w["fix"]), "at": w["fix_at"]})
                 else:
-                    working.append({**item, "state": p["fix_status"], "since": p["fix_at"]})
+                    working.append({**item, "state": w["fix_status"], "since": w["fix_at"]})
         finally:
             store.close()
     working.sort(key=lambda w: (WORKING_ORDER.get(w["state"], len(WORKING_ORDER)), w["since"] or 0))

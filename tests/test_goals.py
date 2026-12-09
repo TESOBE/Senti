@@ -8,22 +8,25 @@ from senti.store import Store, now
 from test_fixer import cfg, trees  # noqa: F401 (fixtures)
 
 
+def made_requests(monkeypatch) -> list[int]:
+    """The feature requests added from now on, by number, as they are added."""
+    made, add = [], wanted.add
+    monkeypatch.setattr(wanted, "add", lambda *a, **k: (lambda wanted_id: made.append(wanted_id) or wanted_id)(add(*a, **k)))
+    return made
+
+
 @pytest.fixture
 def quiet(monkeypatch):
-    """Planning and Claude's availability, stood in for: the steps planned are listed."""
-    planned = []
-    monkeypatch.setattr(wanted, "start_planning", lambda config, wanted_id, note=None: planned.append(wanted_id))
+    """Claude's availability, stood in for: the feature requests added are listed."""
     monkeypatch.setattr(goals, "unavailable_reason", lambda config, scheduled=False: None)
-    return planned
+    return made_requests(monkeypatch)
 
 
 def finish(cfg, wanted_id):
-    """The person committed the step's only part: the feature request is done."""
+    """The person committed the step: the feature request is done."""
     store = Store(cfg.db_path)
     try:
-        store.db.execute("UPDATE wanted SET plan_status = 'planned' WHERE id = ?", (wanted_id,))
-        store.db.execute("INSERT INTO wanted_parts (wanted_id, position, title, detail, fix_status) "
-                         "VALUES (?, 1, 't', 'd', 'committed')", (wanted_id,))
+        store.db.execute("UPDATE wanted SET fix_status = 'committed' WHERE id = ?", (wanted_id,))
         store.commit()
     finally:
         store.close()
@@ -58,7 +61,7 @@ def test_a_step_is_a_feature_request_and_the_next_waits_until_it_is_done(cfg, qu
         goals.suggest_step(cfg, goal_id)
     finish(cfg, first)
     second = goals.suggest_step(cfg, goal_id)
-    assert "Steps done so far:\n- Next step towards the goal" in goals.step_brief(cfg, goal_id, second)  # for the planner
+    assert "Steps done so far:\n- Next step towards the goal" in goals.step_brief(cfg, goal_id, second)  # for the builder
     assert [s["id"] for s in goals.view(cfg)[0]["steps"]] == [first, second]
 
 
@@ -93,7 +96,8 @@ def test_a_goal_from_a_resilience_issue_is_met_when_the_issue_is_gone(cfg, quiet
         goals.suggest_step(cfg, goal["id"])
 
 
-def test_a_step_reads_as_one_line_and_its_plan_has_only_parts(cfg, quiet, monkeypatch):
+def test_a_step_reads_as_one_line_and_its_builder_is_told_where_the_goal_stands(cfg, trees, quiet, monkeypatch):
+    from senti import fixer
     goal_id = goals.add(cfg, "Test coverage of 80 % or more")
     store = Store(cfg.db_path)
     store.db.execute("UPDATE goals SET progress = '62 %.' WHERE id = ?", (goal_id,))
@@ -103,18 +107,16 @@ def test_a_step_reads_as_one_line_and_its_plan_has_only_parts(cfg, quiet, monkey
     step = next(r for r in wanted.requests(cfg) if r["id"] == step_id)
     assert step["text"] == "Next step towards the goal: Test coverage of 80 % or more"
     prompts = []
-    plan = {"summary": "Long words about the plan.", "questions": ["Shall I?"],
-            "parts": [{"title": "Test the account endpoints", "summary": "Adds tests.", "detail": "- In A.scala."}]}
 
     def run(command, *a, **k):
         prompts.append(" ".join(command))
-        return None, 0.2, f"```json\n{json.dumps(plan)}\n```", None
+        return None, 0.2, "Could not build: not in this test.", None
     monkeypatch.setattr(wanted, "run_claude", run)
-    wanted.plan(cfg, step_id)
-    assert "How to plan this step:\nWhere it stands now: 62 %.\n" in prompts[0]  # one full stop, not two
-    assert "ask no questions" in prompts[0]
-    step = next(r for r in wanted.requests(cfg) if r["id"] == step_id)
-    assert step["plan"] == "" and step["questions"] == [] and [p["title"] for p in step["parts"]] == ["Test the account endpoints"]
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    wanted.build_it(cfg, step_id)
+    assert wanted.build(cfg, step_id) == "failed"
+    assert "How to build this step:\nWhere it stands now: 62 %.\n" in prompts[0]  # one full stop, not two
+    assert "choose the likeliest answer yourself" in prompts[0]
 
 
 def test_a_step_towards_a_goal_is_called_a_goal_step(cfg, quiet):

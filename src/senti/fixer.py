@@ -13,7 +13,7 @@ Discard it. Senti commits only when they press Commit. The next fix is staged on
 it: one commit per fix. Meanwhile Senti prepares the next findings in the queue in the background, up to SENTINEL_FIX_AHEAD
 (config.fix_ahead) of them: each is fixed, tested and compiled in the worktree as usual, then kept as a patch (fix_status ready) instead of
 being staged. When the person's working tree is free, the oldest ready fix is staged; if their checkout has moved on
-since it was prepared, Senti first checks that it still applies and compiles there, and fixes it again if not. The parts of feature requests (wanted.py) share this queue, after the findings. Everything Claude did,
+since it was prepared, Senti first checks that it still applies and compiles there, and fixes it again if not. Feature requests (wanted.py) share this queue, after the findings. Everything Claude did,
 tool results too, is kept with the finding (fix_steps) and shown on the page as it happens.
 """
 
@@ -43,7 +43,7 @@ TIMEOUT_MINUTES = 45
 COMPILE_TIMEOUT_SECONDS = 1200
 GIT_READ_COMMANDS = ("status", "diff", "log", "show", "grep")
 LOCK_FILE = "work/fixer.lock"  # one fix at a time across Senti processes: they share the worktree
-PAUSED_FILE = "work/fix-queue-paused"  # while it is there, no fix or part starts, in any instance or Senti process
+PAUSED_FILE = "work/fix-queue-paused"  # while it is there, no fix or feature request starts, in any instance or Senti process
 COMMENT_MAX = 80  # a code comment a fix adds: one plain line
 COMMIT_MAX = 72  # the commit message Claude is asked for: one short line in plain English, starting "Fix: "
 MESSAGE_MAX = 500  # the longest commit message kept: Claude's line when it goes over COMMIT_MAX, or the person's edit
@@ -176,7 +176,7 @@ def dockerfiles(worktree: str) -> tuple[str, ...]:
     return tuple(path for path in listed if DOCKERFILE.search(path))
 
 
-# For a change a fix or part also needs outside the files Senti may change (the repository's root, .github/, scripts):
+# For a change a fix or feature request also needs outside the files Senti may change (the repository's root, .github/, scripts):
 # Claude writes it as a bash script here in the worktree, Senti keeps it with the fix, saves it in its home and shows
 # it, and the person reads and runs it in their checkout. Senti never runs it.
 BY_HAND = ".senti/by-hand.sh"
@@ -185,7 +185,7 @@ BY_HAND_LINE = "By hand:"  # the reply line listing the files the script changes
 
 
 def by_hand_note(worktree: str, allowed: str) -> str:
-    """What every fix and part is told about changes outside the files it may change."""
+    """What every fix and feature request is told about changes outside the files it may change."""
     return (f"   You may change files only in {allowed}. If the change also needs a file outside them (for example at the "
             "root of the repository, in .github/ or in scripts/), do not try to change it: write a bash script with "
             f"Write to {worktree}/{BY_HAND} that makes just those changes, for the person to read and run in their own "
@@ -198,7 +198,7 @@ def by_hand_note(worktree: str, allowed: str) -> str:
 
 def take_by_hand(worktree: str, source: str, answer: str | None, what: str) -> tuple[str | None, list[str]]:
     """The by-hand script Claude wrote, made ready to run (or None), and the files it changes from the reply's By hand:
-    line; the worktree's copy is removed. `what` names the fix or part in the script's first comment."""
+    line; the worktree's copy is removed. `what` names the fix or feature request in the script's first comment."""
     path = Path(worktree) / BY_HAND
     if not path.exists():
         return None, []
@@ -225,7 +225,7 @@ def take_by_hand(worktree: str, source: str, answer: str | None, what: str) -> t
 
 
 def save_by_hand(config, kind: str, item_id: int, script: str) -> str:
-    """Save a by-hand script in Senti's home, ready to run: `kind` is finding or part. Returns its path."""
+    """Save a by-hand script in Senti's home, ready to run: `kind` is finding or feature. Returns its path."""
     path = Path(in_home(f"work/by-hand/{config.name}-{kind}-{item_id}.sh"))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(script)
@@ -456,8 +456,8 @@ def queue(config: Config, finding_id: int, tests: bool = True, first: bool = Fal
         row = store.db.execute("SELECT fix_status, kind FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             raise ValueError(f"No finding {finding_id}")
-        if row["kind"] == "feature":  # a feature request is built part by part (wanted.build_it)
-            raise ValueError(f"#{finding_id} is a feature request: it is built part by part, not fixed")
+        if row["kind"] == "feature":  # a feature request is built by wanted.build_it
+            raise ValueError(f"#{finding_id} is a feature request: it is built, not fixed")
         already = row["fix_status"] in ("queued", "running", "ready", "staging", "staged", "committed")  # pressed again: nothing to add
         if not already:
             store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = ?, "
@@ -489,6 +489,29 @@ def to_front(config: Config, finding_id: int) -> dict:
         store.close()
     start(config)
     return {"moved": finding_id}
+
+
+# A fix in these states has not reached the person's working tree, so taking it out of the queue loses nothing of
+# theirs: queued (waiting its turn) or ready (prepared in the background, waiting to be staged)
+UNQUEUE_STATES = ("queued", "ready")
+
+
+def unqueue(config: Config, finding_id: int) -> dict:
+    """Remove from queue: the finding is not fixed after all, and a fix prepared for it in the background is thrown
+    away. It goes back to where it was before Fix this, with its comments and rating; Fix this queues it again."""
+    store = Store(config.db_path)
+    try:
+        row = store.db.execute("SELECT fix_status FROM findings WHERE id = ?", (finding_id,)).fetchone()
+        if not row:
+            raise ValueError(f"There is no finding {finding_id}")
+        if row["fix_status"] not in UNQUEUE_STATES:
+            raise ValueError("Only a fix that is waiting in the queue can be removed from it. A fix being worked on "
+                             "now can be discarded once it reaches To commit.")
+        store.unqueue_fix(finding_id)
+        store.commit()
+    finally:
+        store.close()
+    return {"removed": finding_id}
 
 
 # The order the queued findings are fixed in: a failing build first, then those moved to the front (Move to front,
@@ -601,7 +624,7 @@ def set_queued_tests(config: Config, tests: bool) -> dict:
 
 
 def resume(config: Config) -> None:
-    """When Senti starts: a fix, part or probe it was in the middle of goes back in the queue, and the queue is worked through."""
+    """When Senti starts: a fix, feature request or probe it was in the middle of goes back in the queue, and the queue is worked through."""
     if unavailable_reason(config):
         return
     # Only when no live Senti process is working through this instance's queue (work.py): one that is keeps its fix.
@@ -612,7 +635,7 @@ def resume(config: Config) -> None:
         try:
             store.db.execute("UPDATE findings SET fix_status = 'queued' WHERE fix_status = 'running'")
             store.db.execute("UPDATE findings SET fix_status = 'ready' WHERE fix_status = 'staging'")  # staged again
-            store.db.execute("UPDATE wanted_parts SET fix_status = 'queued' WHERE fix_status = 'running'")
+            store.db.execute("UPDATE wanted SET fix_status = 'queued' WHERE fix_status = 'running'")
             store.db.execute("UPDATE probes SET status = 'queued' WHERE status = 'running'")
             store.db.execute("UPDATE coverage_runs SET status = 'queued' WHERE status = 'running'")
             store.commit()
@@ -710,7 +733,7 @@ def queue_order(config: Config) -> list[int]:
 
 def room_for(config: Config, finding_id: int) -> bool:
     """With the efficient order on: whether a prepared fix can be staged beside those already staged: fewer than
-    BATCH_MAX are, no feature request part is, none of them changes a file it changes, and nothing else is staged."""
+    BATCH_MAX are, no feature request is, none of them changes a file it changes, and nothing else is staged."""
     from . import wanted
     store = Store(config.db_path)
     try:
@@ -720,7 +743,7 @@ def room_for(config: Config, finding_id: int) -> bool:
         mine = store.db.execute("SELECT fix_files FROM findings WHERE id = ?", (finding_id,)).fetchone()
     finally:
         store.close()
-    if not mine or len(staged) >= BATCH_MAX or wanted.staged_part(config):
+    if not mine or len(staged) >= BATCH_MAX or wanted.staged_request(config):
         return False
     theirs = set().union(*(set(json.loads(r["fix_files"] or "[]")) for r in staged))
     files = set(json.loads(mine["fix_files"] or "[]"))
@@ -729,37 +752,37 @@ def room_for(config: Config, finding_id: int) -> bool:
 
 
 def _next_item(config: Config) -> tuple[str, int] | None:
-    """The next thing to work on: ("finding", id); when no finding is queued, ("part", id) of a feature request; when
+    """The next thing to work on: ("finding", id); when no finding is queued, ("feature", id), a feature request; when
     neither is, ("probe", id), a careless-edit probe for the Resilience score; then ("coverage", id), a measure of
     test coverage."""
     from . import covered, resilience, wanted  # all use this module
-    finding_id, part_id = _next(config), wanted.next_part(config)
-    # A feature request part moved to the front goes before the findings, unless one of them was moved there later
-    # or fixes a failing build
-    if part_id and finding_id is not None and _moved_later(config, part_id, finding_id):
-        return "part", part_id
+    finding_id, wanted_id = _next(config), wanted.next_request(config)
+    # A feature request moved to the front goes before the findings, unless one of them was moved there later or
+    # fixes a failing build
+    if wanted_id and finding_id is not None and _moved_later(config, wanted_id, finding_id):
+        return "feature", wanted_id
     if finding_id is not None:
         return "finding", finding_id
-    if part_id:
-        return "part", part_id
+    if wanted_id:
+        return "feature", wanted_id
     if probe_id := resilience.next_probe(config):
         return "probe", probe_id
     run_id = covered.next_run(config)
     return ("coverage", run_id) if run_id else None
 
 
-def _moved_later(config: Config, part_id: int, finding_id: int) -> bool:
-    """Whether the part was moved to the front after the finding was (or the finding never was), and the finding is
-    not a fix of a failing build."""
+def _moved_later(config: Config, wanted_id: int, finding_id: int) -> bool:
+    """Whether the feature request was moved to the front after the finding was (or the finding never was), and the
+    finding is not a fix of a failing build."""
     store = Store(config.db_path)
     try:
-        part = store.db.execute("SELECT fix_front FROM wanted_parts WHERE id = ?", (part_id,)).fetchone()
+        request = store.db.execute("SELECT fix_front FROM wanted WHERE id = ?", (wanted_id,)).fetchone()
         finding = store.db.execute("SELECT key, fix_front FROM findings WHERE id = ?", (finding_id,)).fetchone()
     finally:
         store.close()
-    if not part["fix_front"] or finding["key"].startswith(build.KEY_PREFIX):
+    if not request["fix_front"] or finding["key"].startswith(build.KEY_PREFIX):
         return False
-    return finding["fix_front"] is None or part["fix_front"] > finding["fix_front"]
+    return finding["fix_front"] is None or request["fix_front"] > finding["fix_front"]
 
 
 def _ready(config: Config) -> list[int]:
@@ -841,7 +864,7 @@ def paused() -> bool:
 
 
 def pause() -> dict:
-    """Pause the queue: a fix or part already being worked on finishes, and nothing after it starts until Resume."""
+    """Pause the queue: a fix or feature request already being worked on finishes, and nothing after it starts until Resume."""
     Path(in_home(PAUSED_FILE)).parent.mkdir(exist_ok=True)
     Path(in_home(PAUSED_FILE)).write_text(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
     return {"paused": True}
@@ -856,9 +879,9 @@ def unpause(config: Config) -> dict:
 
 
 def waiting(config: Config, finding_id: int | None = None) -> str | None:
-    """Why the next fix or part of a feature request waits for a person, or None if it need not: one commit each.
+    """Why the next fix or feature request waits for a person, or None if it need not: one commit each.
     With `finding_id`, a prepared fix that can be staged beside those already staged (room_for) need not wait."""
-    from . import wanted  # its parts share this queue, and it uses this module
+    from . import wanted  # it shares this queue, and uses this module
     if paused():
         return "the queue is paused: press Resume queue to go on"
     settle(config)
@@ -872,9 +895,8 @@ def waiting(config: Config, finding_id: int | None = None) -> str | None:
         return None
     if row:
         return f"#{row[0]} is staged in your working tree: Commit or Discard it first"
-    if part := wanted.staged_part(config):
-        return (f"part {part['position']} of {part.get('name', 'feature request')} #{part['wanted_id']} is staged in "
-                "your working tree: Commit or Discard it first")
+    if request := wanted.staged_request(config):
+        return f"{request['name']} #{request['id']} is staged in your working tree: Commit or Discard it first"
     if git(config.obp_api_source, "diff", "--cached", "--name-only"):
         return "your working tree has staged changes: commit or unstage them first"
     return None
@@ -882,7 +904,7 @@ def waiting(config: Config, finding_id: int | None = None) -> str | None:
 
 def _job(config: Config) -> tuple[str, int] | None | bool:
     """What the worker does next: ("stage", id) a ready fix; ("finding", id) fix and stage one; ("prepare", id) fix one
-    in the background while the person's working tree is busy; ("part", id), ("probe", id) or ("coverage", id). True when there is
+    in the background while the person's working tree is busy; ("feature", id), ("probe", id) or ("coverage", id). True when there is
     nothing to do yet (wait and look again), None when the queue is empty and nothing is ready."""
     held = paused()  # read before waiting(), which settles what the person did
     why = waiting(config)
@@ -899,7 +921,7 @@ def _job(config: Config) -> tuple[str, int] | None | bool:
         return item  # a probe or a coverage measure stages nothing, so it need not wait for the person
     if what == "finding" and len(ready) < config.fix_ahead:
         return "prepare", item_id
-    return True  # a feature request part waits its turn, as does a finding beyond fix_ahead
+    return True  # a feature request waits its turn, as does a finding beyond fix_ahead
 
 
 def _next_job(config: Config) -> tuple[str, int] | None | bool:
@@ -935,7 +957,7 @@ def _work(config: Config) -> None:
                 try:
                     status = (fix(config, item_id) if what == "finding" else fix(config, item_id, stage=False)
                               if what == "prepare" else stage_ready(config, item_id) if what == "stage"
-                              else wanted.build(config, item_id) if what == "part"
+                              else wanted.build(config, item_id) if what == "feature"
                               else covered.run(config, item_id) if what == "coverage" else resilience.probe(config, item_id))
                 except Exception as e:
                     logger.exception("Working on %s %s (%s) failed", what, item_id, config.name)
@@ -963,7 +985,7 @@ def _holder(config: Config) -> str:
 
 
 BUSY_NAMES = {"finding": "fixing a finding", "prepare": "preparing a fix in the background", "stage": "moving a fix to To commit",
-              "part": "building a part of a feature request", "probe": "running a careless-edit probe",
+              "feature": "building a feature request", "probe": "running a careless-edit probe",
               "coverage": "measuring test coverage, which runs all the tests"}
 
 

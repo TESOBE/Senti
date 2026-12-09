@@ -6,7 +6,7 @@ Senti works towards the open goals in three ways:
 - Every AI run on the service is told them (context.py), and marks a finding that stands in the way of one, or would
   move towards one, `in_focus`, which raises its priority as the Focus does.
 - At most once a day per instance (STEP_SECONDS), Senti suggests the next step towards one: a feature request, linked
-  to the goal, that Claude plans and builds only when the person presses Start. A goal whose step is not done yet gets
+  to the goal, that Claude builds only when the person presses Fix this. A goal whose step is not done yet gets
   no other, and the goal that waited longest goes first. The person can also ask for a step on the page.
 - A goal made from a Resilience issue (Address this) has a measure: the Resilience item it came from. Senti shows the
   item's latest value as its progress, and marks the goal met when the item no longer notes an issue.
@@ -15,14 +15,12 @@ The person can close a goal, and open it again.
 """
 
 import json
-import logging
 
 from . import wanted
 from .analyst import unavailable_reason
 from .config import Config
 from .store import Store, now
 
-logger = logging.getLogger(__name__)
 
 TEXT_MAX = 20_000
 STEP_SECONDS = 86400  # at most one step suggested by Senti by itself a day, on each instance
@@ -113,13 +111,14 @@ def _steps(requests: list[dict], goal_id: int) -> list[dict]:
 
 
 def step_text(goal: dict) -> str:
-    """What the person reads on a step Senti suggested: one line. How to plan it goes to the planner (step_brief)."""
+    """What the person reads on a step Senti suggested: one line. Where the goal stands goes to the builder
+    (step_brief)."""
     return f"Next step towards the goal: {goal['text']}"
 
 
 def step_brief(config: Config, goal_id: int, wanted_id: int) -> str:
-    """For the planner of a step towards a goal: where the goal stands, the steps done, and to plan only the next one,
-    with no questions and no summary (Senti suggested the step; nobody waits to answer)."""
+    """For the builder of a step towards a goal: where the goal stands, the steps done, and to build only the next
+    one (Senti suggested the step; nobody waits to answer questions)."""
     store = Store(config.db_path)
     try:
         goal = _goal(store, goal_id)
@@ -129,13 +128,14 @@ def step_brief(config: Config, goal_id: int, wanted_id: int) -> str:
     progress = (goal.get("progress") or "").strip().rstrip(".")
     return ((f"Where it stands now: {progress}.\n" if progress else "")
             + ("Steps done so far:\n" + "".join(f"- {s['text'].splitlines()[0][:300]}\n" for s in done) if done else "")
-            + "Plan only the next step: the change that moves furthest towards the goal while fitting in one to three "
-              "commits, each leaving the service working. Senti suggests the step after once this one is done.")
+            + "Build only the next step: the change that moves furthest towards the goal while fitting in one commit "
+              "that leaves the service working. Where something is unclear, choose the likeliest answer yourself. "
+              "Senti suggests the step after once this one is done.")
 
 
 def suggest_step(config: Config, goal_id: int) -> int:
-    """Add the next step towards the goal as a feature request, and start planning it. Refused while the goal is not
-    open, or a step towards it is not done yet (planned, being built, waiting or stopped)."""
+    """Add the next step towards the goal as a feature request. Refused while the goal is not open, or a step towards
+    it is not done yet."""
     requests = wanted.requests(config)
     store = Store(config.db_path)
     try:
@@ -150,10 +150,6 @@ def suggest_step(config: Config, goal_id: int) -> int:
         store.commit()
     finally:
         store.close()
-    try:
-        wanted.start_planning(config, wanted_id)
-    except ValueError as e:
-        logger.warning("Could not plan feature request %s: %s", wanted_id, e)
     return wanted_id
 
 
@@ -205,6 +201,6 @@ def view(config: Config) -> list[dict]:
         store.close()
     for goal in rows:
         goal["measure"] = json.loads(goal["measure"]) if goal["measure"] else None
-        goal["steps"] = [{"id": s["id"], "text": s["text"], "plan": s.get("plan"), "state": s["state"], "ts": s["ts"]}
+        goal["steps"] = [{"id": s["id"], "text": s["text"], "state": s["state"], "ts": s["ts"]}
                          for s in _steps(requests, goal["id"])]
     return rows

@@ -8,24 +8,24 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
 // The theme chosen with the header's switch, if any, before the page is drawn
-try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme') || 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }  // navy, as on senti.tesobe.com, unless Light mode was chosen (saved as senti-theme, so a choice made before the navy look is forgotten)
 </script>
 <style>
 :root {
-  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --line-strong: #C4C8C0;
-  --accent: #0B5F5B; --danger: #9A3A0A; --good: #1E7B34; --warn: #8A5A00; --on-accent: #FFFFFF;
+  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --line-strong: #BDC4C8;
+  --accent: #15759B; --danger: #9A3A0A; --good: #1E7B34; --warn: #8A5A00; --on-accent: #FFFFFF;
   --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
 }
 /* Dark: the system's choice, unless the header's switch chose (data-theme on <html>) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --line-strong: #444A50;
-    --accent: #4FB3AC; --danger: #F0925C; --good: #5CC27A; --warn: #E3B341; --on-accent: #0B0C0E;
+    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --line-strong: #3B4766;
+    --accent: #49B5D2; --danger: #F0925C; --good: #5CC27A; --warn: #E3B341; --on-accent: #0B0C0E;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --line-strong: #444A50;
-  --accent: #4FB3AC; --danger: #F0925C; --good: #5CC27A; --warn: #E3B341; --on-accent: #0B0C0E;
+  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --line-strong: #3B4766;
+  --accent: #49B5D2; --danger: #F0925C; --good: #5CC27A; --warn: #E3B341; --on-accent: #0B0C0E;
 }
 :root { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -115,9 +115,6 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 #detail:not(.item) #d-item { display: none; }
 #detail.feature .not-feature { display: none !important; }
 #d-item .text { white-space: pre-wrap; }
-#d-item ol.parts { padding-left: 20px; }
-#d-item ol.parts li { margin: 0 0 12px; }
-#d-item .part-title { font-weight: 600; }
 #d-item textarea, #d-item input[type=text] { width: 100%; box-sizing: border-box; font: inherit; }
 #d-item .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .cats button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; }
@@ -158,32 +155,55 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 .item.q-next .top .qpos { font-size: 15px; background: var(--accent, #2b6cb0); color: #fff; }
 .item.q-soon .t { font-size: 1.1em; font-weight: 600; }
 /* The queue as a board, read left to right: waiting, next, being fixed (in a tunnel), prepared, to commit */
-.kb { display: flex; align-items: stretch; gap: 10px; margin: 10px 0 12px; overflow-x: auto; padding-bottom: 4px; }
-.kb-lane { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
+.kb { display: flex; align-items: center; gap: 10px; margin: 12px 0 14px; overflow-x: auto; padding: 4px 2px 8px; }
+.kb-lane { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; align-self: stretch; }
 .kb-lane > h4 { margin: 0; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.kb-row { display: flex; gap: 6px; align-items: stretch; flex: 1; }
+.kb-row { display: flex; gap: 6px; align-items: center; flex: 1; }
 .kb-waiting { flex: 1 1 0; min-width: 0; }
 .kb-waiting .kb-row { overflow-x: auto; }
 .kb-arrow { align-self: center; color: var(--line-strong); font-size: 22px; flex: 0 0 auto; }
-.kb-card { width: 140px; flex: 0 0 auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; font-size: 12px; line-height: 1.3; }
-.kb-card:hover, .kb-card:focus { border-color: var(--accent); outline: none; }
+/* Between the lanes: a dotted track that flows to the right, as items move along it */
+.kb-flow { align-self: center; flex: 0 0 auto; width: 30px; height: 4px; margin-top: 18px; border-radius: 2px;
+           background: radial-gradient(circle, #49B5D2 1.6px, transparent 2px) 0 50% / 8px 4px repeat-x; opacity: .55; animation: kb-flow 1.2s linear infinite; }
+@keyframes kb-flow { to { background-position: 8px 50%; } }
+/* Being fixed: a panel in the style of the Senti product page (navy, monospace, Senti blue), a live dot, and a scan
+   beam that sweeps left to right while Claude works */
+.kb-working { position: relative; width: 270px; align-self: stretch; overflow: hidden; isolation: isolate; border-radius: 10px; padding: 10px 12px 12px;
+              background: #11162A; border: 1px solid #2C3550; color: #C9D3E3; display: flex; flex-direction: column; gap: 8px; }
+.kb-working > h4 { margin: 0; display: flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: #49B5D2; }
+.kb-working .kb-live { width: 7px; height: 7px; border-radius: 50%; background: #5DD39E; position: relative; }
+.kb-working .kb-live::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #5DD39E; animation: kb-pulse 1.4s ease-out infinite; }
+@keyframes kb-pulse { from { transform: scale(.6); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
+.kb-working.idle .kb-live { background: #5A6378; }
+.kb-working.idle .kb-live::after { display: none; }
+.kb-working.busy::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 70px; z-index: -1;
+                           background: linear-gradient(90deg, transparent, rgba(73,181,210,.22), transparent); animation: kb-scan 2.8s ease-in-out infinite; }
+@keyframes kb-scan { from { transform: translateX(-80px); } to { transform: translateX(290px); } }
+.kb-working .kb-card { width: 100%; font-size: 14px; color: var(--ink); border: 1px solid #49B5D2; box-shadow: 0 0 0 3px rgba(73,181,210,.15); }
+.kb-working .kb-empty { color: #8C97AD; font-family: var(--mono); font-size: 11.5px; width: auto; }
+.kb-working .kb-said { font-family: var(--mono); font-size: 11.5px; line-height: 1.45; color: #C9D3E3;
+                       display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.kb-working .kb-said b { font-weight: 500; color: #49B5D2; }
+.kb-working .kb-dots { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: middle; }
+.kb-working .kb-dots i { width: 4px; height: 4px; border-radius: 50%; background: #49B5D2; animation: kb-dot 1.1s ease-in-out infinite; }
+.kb-working .kb-dots i:nth-child(2) { animation-delay: .18s; }
+.kb-working .kb-dots i:nth-child(3) { animation-delay: .36s; }
+@keyframes kb-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-3px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .kb-flow, .kb-working *, .kb-working::before, .kb-working .kb-live::after { animation: none !important; } }
+/* Cards grow from left to right: --grow is 0 for the last in the queue and 1 for the one about to be next */
+.kb-card { --grow: 1; width: calc(112px + 48px * var(--grow)); font-size: calc(10.5px + 2.5px * var(--grow)); flex: 0 0 auto;
+           background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; line-height: 1.3;
+           opacity: calc(.7 + .3 * var(--grow)); transition: transform .15s ease, box-shadow .15s ease; }
+.kb-card:hover, .kb-card:focus { border-color: var(--accent); outline: none; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.12); opacity: 1; }
 .kb-card .kb-id { font-weight: 700; color: var(--ink); }
-.kb-card .kb-cat { color: var(--muted); margin-left: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.kb-card .kb-cat { color: var(--muted); margin-left: 4px; font-size: .85em; text-transform: uppercase; letter-spacing: .04em; }
 .kb-card .kb-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
-.kb-card .kb-why { color: var(--muted); font-size: 11px; margin-top: 3px; }
-.kb-next .kb-card { width: 200px; border: 2px solid var(--accent); font-size: 13.5px; }
+.kb-card .kb-why { color: var(--muted); font-size: .88em; margin-top: 3px; }
+.kb-next .kb-card { width: 220px; border: 2px solid var(--accent); font-size: 15px; box-shadow: 0 3px 10px rgba(11,95,91,.18); }
 .kb-next .kb-card .kb-title { font-weight: 600; }
-.kb-tunnel { position: relative; width: 220px; border-radius: 60px 60px 10px 10px; padding: 26px 12px 10px; background: linear-gradient(180deg, #2A2F36, #15181C); overflow: hidden; }
-.kb-tunnel::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(255,255,255,.05) 18px 22px); animation: kb-flow 1.6s linear infinite; }
-@keyframes kb-flow { to { background-position: 44px 0; } }
-.kb-tunnel > h4 { position: absolute; top: 8px; left: 0; right: 0; text-align: center; color: #C9CED6; }
-.kb-tunnel .kb-card { position: relative; width: 100%; border-color: var(--warn); }
-.kb-tunnel .kb-empty { position: relative; color: #9AA1AA; }
-.kb-tunnel .kb-said { position: relative; margin-top: 8px; color: #DDE2E8; font-size: 11.5px; line-height: 1.35; font-style: italic; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
-.kb-tunnel .kb-said b { font-style: normal; color: #9FD8D3; }
-.kb-commit .kb-card { border: 2px solid var(--good); }
+/* The tunnel: a stone arch, rings rushing past, a light at the far end, and the road under the card */
+.kb-commit .kb-card { width: 200px; font-size: 15px; border: 2px solid var(--good); box-shadow: 0 3px 10px rgba(30,123,52,.18); }
 .kb-empty { font-size: 12px; color: var(--muted); padding: 6px 2px; width: 110px; }
-@media (prefers-reduced-motion: reduce) { .kb-tunnel::before { animation: none; } }
 .item .why-here { display: block; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
 .item .top .num { font-size: 17px; font-weight: 700; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cat { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -454,6 +474,9 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 .result { white-space: pre-line; font-size: 14px; border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; margin: 0 0 16px; }
 footer.from { margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; text-align: center; }
 footer.from a { color: inherit; }
+
+/* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
+th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter-spacing: .12em; }
 </style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
 </head>
@@ -596,6 +619,7 @@ footer.from a { color: inherit; }
           <div class="act" id="fix-row"><button type="button" class="primary" id="fix-btn" title="Claude fixes and tests it; Senti stages it in your working tree">Fix this</button></div>
           <div class="act" id="fix-fast-row"><button type="button" id="fix-fast-btn" title="The same without running tests; CI runs them once you push">Fix this without tests</button></div>
           <div class="act" id="fix-front-row" hidden><button type="button" id="fix-front-btn" data-testid="fix-front-btn" title="Fix this one next, ahead of everything queued before it. Only a fix for a failing build goes ahead of it.">Move to front</button></div>
+          <div class="act" id="fix-unqueue-row" hidden><button type="button" id="fix-unqueue-btn" data-testid="fix-unqueue-btn" title="Take it out of the Fix this queue without fixing or building it. A fix Senti has prepared for it is thrown away. Fix this queues it again.">Remove from queue</button></div>
           <!-- What the latest fix came to: moved under Fix this or Fix this without tests, whichever made it -->
           <div class="outcome" id="fix-outcome" hidden>
             <p class="now" id="d-fix-now" data-testid="fix-now" hidden></p>
@@ -732,7 +756,7 @@ footer.from a { color: inherit; }
     </details>
   </section>
 </main>
-<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script>
 // Everything shown comes from sentinel.db, partly derived from OBP-API logs: set as text, never as HTML.
 // In the order a finding moves through them, as on a kanban board
@@ -755,7 +779,7 @@ const SOURCES = [['sonarcloud', 'SonarCloud', "SonarCloud's security and reliabi
                  ['image', 'Container image', "Known vulnerabilities in the service's container image (Trivy)"],
                  ['code', 'Code review', "The source scanner's review of the code"],
                  ['analyst', 'Analyst', "The analyst, from the instance's logs, metrics and what people noticed"],
-                 ['feature', 'Feature requests', 'What a person (or Claude) asked the service to do, built part by part'],
+                 ['feature', 'Feature requests', 'What a person (or Claude) asked the service to do, which Fix this builds'],
                  ['observation', 'Observations', 'What a person noticed, for the analyst to look into']];
 const SOURCE_NAME = Object.fromEntries(SOURCES.map(([source, label]) => [source, label]));
 const fromShown = (f) => !state.from || f.source === state.from;
@@ -928,18 +952,18 @@ function serverOrder(a, b) {
   const i = order.indexOf(a.id), j = order.indexOf(b.id);
   return i < 0 || j < 0 ? null : i - j;
 }
-// The whole queue as Fix this works through it: the findings in Senti's own order, then the parts of feature requests,
-// which are built after every finding. Each queued item's place, counted from 1.
+// The whole queue as Fix this works through it: the findings in Senti's own order, then the feature requests, which
+// are built after every finding. Each queued item's place, counted from 1.
 function queuePlaces() {
   const queued = state.findings.filter((f) => f.fix_status === 'queued');
   const findings = queued.filter((f) => !isItem(f)).sort(fixOrder);
-  const parts = queued.filter((f) => isItem(f)).sort(fallbackOrder);
-  return [...findings, ...parts];
+  const requests = queued.filter((f) => isItem(f)).sort(fallbackOrder);
+  return [...findings, ...requests];
 }
 // Why a queued item is where it is, in a few words
 function whyHere(f, places) {
   if (isBuild(f)) return 'Fixes the failing build, so it always goes first';
-  if (isItem(f)) return 'A part of a feature request: parts are built after the findings';
+  if (isItem(f)) return 'A feature request: they are built after the findings';
   if (f.fix_front != null) return f.rating === 'urgent' ? 'Rated Urgent, so moved to the front' : 'Moved to the front';
   if (state.overview?.fix_efficient) {
     const mine = new Set((f.files || []).map((x) => String(x).split(':')[0]));
@@ -1352,12 +1376,8 @@ const ITEM_KINDS = { feature: 'Feature request', observation: 'Observation' };
 const isItem = (f) => Boolean(f && ITEM_KINDS[f.kind]);
 // A feature request made towards a goal is a goal step
 const itemName = (f) => (f.request && f.request.goal_id ? 'Goal step' : ITEM_KINDS[f.kind]);
-const REQUEST_STATES = { planning: 'Claude is planning it', failed: 'Could not be planned: save a comment to plan it again',
-  planned: 'Planned: press Fix this to build it', building: 'Being built', waiting: 'A part is staged: review it, then Commit or Discard',
-  stopped: 'Stopped: press Fix this to carry on',
-  done: 'Done: every part is committed' };
-const PART_STATES = { queued: 'Queued', running: 'Being built', staged: 'Staged in your working tree: see To commit on the right', committed: 'Committed',
-  discarded: 'Discarded', failed: 'Not built', skipped: 'Found done already' };
+const REQUEST_STATES = { new: 'Press Fix this to build it', tried: 'Not built: Fix this tries again', building: 'Being built',
+  waiting: 'Staged: review it, then Commit or Discard', done: 'Done' };
 
 function itemState(f) {
   if (f.kind === 'observation') return f.observation && f.observation.answered_at ? 'The analyst looked into it' : 'Waiting for the analyst';
@@ -1368,10 +1388,10 @@ function itemState(f) {
 function dismissLabel(deletes) {
   const b = document.querySelector('.grades button[data-verdict="dismissed"]');
   b.textContent = deletes ? 'Delete' : 'Dismiss';
-  b.title = deletes ? 'Deletes it, with its plan and parts; commits made for it stay in git' : 'Hides it and its log messages for good';
+  b.title = deletes ? 'Deletes it; commits made for it stay in git' : 'Hides it and its log messages for good';
 }
 
-// A feature request's side panel is a finding's: its rating shown, Fix this builds it, a comment plans it again
+// A feature request's side panel is a finding's: its rating shown, Fix this builds it, and the build follows comments
 function renderFeatureSide(f) {
   dismissLabel(true);
   document.querySelectorAll('.grades button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.verdict === f.rating)));
@@ -1380,14 +1400,11 @@ function renderFeatureSide(f) {
   if (fb) $('d-previous').textContent = fb.verdict === 'comment' ? `Last comment ${fmtDate(fb.ts)}: “${fb.comment}”`
     : `Marked ${fb.verdict} on ${fmtDate(fb.ts)}`;
   $('d-exchange').hidden = true;
-  renderFix(f);  // a finding's Fix this and To commit panel, on its current part (web.placed_items)
-  const r = f.request || {};
-  if (!f.fix_status && !['planned', 'stopped'].includes(r.state)) {  // nothing to build yet, or all of it is built
+  renderFix(f);  // a finding's Fix this and To commit panel, on its build (web.placed_items)
+  if (f.request && f.request.state === 'done') {  // built: anything more is a new feature request
     $('fix-btn').disabled = $('fix-fast-btn').disabled = true;
-    $('fix-btn').title = $('fix-fast-btn').title = r.state === 'planning' ? 'Claude is still planning it'
-      : r.state === 'done' ? 'Every part is committed' : 'Save a comment to plan it again';
+    $('fix-btn').title = $('fix-fast-btn').title = 'It is built. Ask for anything more in a new feature request.';
   }
-  if (r.state === 'stopped') $('fix-btn').textContent = 'Fix this (carry on)';
 }
 
 function renderItem(f) {
@@ -1407,30 +1424,46 @@ function renderItem(f) {
   }
   const r = f.request;
   if (!r) { box.replaceChildren(el('p', { textContent: f.summary || '' })); return; }
-  const parts = r.parts.map((p) => {
-    const li = el('li', {}, [el('div', { className: 'part-title', textContent: p.title })]);
-    if (p.summary || p.detail) li.append(el('p', { textContent: p.summary || p.detail }));
-    if (p.fix_status) {
-      let text = PART_STATES[p.fix_status] || p.fix_status;
-      if (p.fix_status === 'running' && p.progress) text += `, started ${ago(Date.now() / 1000 - p.progress.started)}. Now: ${p.progress.step}`;
-      li.append(el('p', { className: 'meta', textContent: text }));
-    }
-    if (p.fix && !['queued', 'running', 'staged'].includes(p.fix_status)) li.append(el('p', { className: 'previous', textContent: p.fix }));
-    return li;
-  });
   box.replaceChildren(
-    ...(r.asked_by === 'claude' ? [el('p', { className: 'meta', textContent: "Suggested by Claude, through Senti's API. Nothing is built until you press Start." })] : []),
+    ...(r.asked_by === 'claude' ? [el('p', { className: 'meta', textContent: "Suggested by Claude, through Senti's API. Nothing is built until you press Fix this." })] : []),
     ...(r.goal_id ? [el('p', { className: 'meta' }, ['A step towards ', el('a', { href: `/goals?instance=${encodeURIComponent(state.instance)}#${r.goal_id}`, textContent: `goal ${r.goal_id}` })])] : []),
-    el('p', { className: 'text', textContent: r.goal_id ? r.text.split('\n')[0] : r.text }),
+    ...requestText(f, r),
     ...(r.attachment_chars ? [el('p', { className: 'meta', textContent: `Attached: ${r.attachment_name || 'a file'}` })] : []),
-    ...r.notes.map((n) => el('p', { className: 'previous', textContent: `Added: ${n}` })),
-    ...(r.planning ? [el('p', { className: 'meta', textContent: `Claude is planning it, started ${ago(Date.now() / 1000 - r.planning.started)}.` + (r.planning.step ? ` Now: ${r.planning.step}` : '') })] : []),
-    ...(r.state === 'failed' ? [el('p', { className: 'status error', textContent: r.plan_error || 'Planning failed.' })] : []),
-    ...(r.plan ? [el('h3', { textContent: 'The plan' }), el('p', { textContent: r.plan })] : []),
-    ...(r.questions.length ? [el('h3', { textContent: 'Questions from Claude' }), el('ol', {}, r.questions.map((q) => el('li', { textContent: q })))] : []),
-    ...(parts.length ? [el('h3', { textContent: 'Parts' }), el('ol', { className: 'parts' }, parts)] : []),
-    el('p', { className: 'desc' }, [el('a', { href: page('/features'), textContent: 'On the Features page' }),
-                                    ': edit the parts, see what Claude did, move it or remove it.']));
+    el('p', { className: 'desc' }, [el('a', { href: page('/features'), textContent: 'On the Feature requests page' }),
+                                    ': move it to an observation or a goal.']));
+}
+
+// A feature request's text, with Edit: the new wording is what the next build reads. Not while one is being built
+// or waits in To commit, which were built from the old wording. The draft is kept while the page redraws.
+let editingRequest = null;  // {id, text}
+function requestText(f, r) {
+  if (editingRequest && editingRequest.id === f.id) {
+    const box = el('textarea', { rows: 6, value: editingRequest.text, 'aria-label': 'What the feature should do' });
+    box.addEventListener('input', () => { editingRequest.text = box.value; });
+    const said = el('span', { className: 'meta', role: 'status' });
+    const save = el('button', { type: 'button', className: 'primary', textContent: 'Save' });
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        await api(`/api/wanted/${f.id}/text`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: box.value }) });
+        r.text = box.value.trim();
+        f.title = r.text.split('\n')[0];
+        editingRequest = null;
+        setStatus(`Saved the new wording of #${f.id}.`);
+        render();
+      } catch (e) { said.textContent = `Could not save it: ${e.message}`; save.disabled = false; }
+    });
+    const cancel = el('button', { type: 'button', textContent: 'Cancel' });
+    cancel.addEventListener('click', () => { editingRequest = null; render(); });
+    return [box, el('div', { className: 'actions' }, [save, cancel, said])];
+  }
+  const shown = [el('p', { className: 'text' }, withFindingLinks(r.goal_id ? r.text.split('\n')[0] : r.text))];
+  if (!['running', 'staged'].includes(r.fix_status)) {
+    const edit = el('button', { type: 'button', textContent: 'Edit', title: 'Change what it asks for; the next build reads the new wording' });
+    edit.addEventListener('click', () => { editingRequest = { id: f.id, text: r.text }; render(); });
+    shown.push(el('div', { className: 'actions' }, [edit]));
+  }
+  return shown;
 }
 
 // Where a fix is now, from git when the page asked: not what Senti wrote at the time
@@ -1759,6 +1792,11 @@ function renderFix(f) {
   $('fix-front-row').hidden = Boolean(why) || f.fix_status !== 'queued' || (next && next.id === f.id);
   $('fix-front-btn').disabled = false;
   $('fix-front-btn').textContent = 'Move to front';
+  // Remove from queue: for a fix (or a feature request) waiting its turn, or a fix prepared in the background,
+  // not yet in your working tree
+  $('fix-unqueue-row').hidden = !['queued', 'ready'].includes(f.fix_status);
+  $('fix-unqueue-btn').disabled = false;
+  $('fix-unqueue-btn').textContent = 'Remove from queue';
 }
 // What the Fix this button says while the finding's fix is under way or done, when it cannot be pressed
 const FIX_HELD = { queued: '✓ Queued', running: 'Being fixed…', ready: '✓ Fix prepared', staging: 'Moving to To commit…', staged: '✓ Fix staged', committed: '✓ Fix committed' };
@@ -1878,7 +1916,7 @@ function preparedLine(f, named) {
   return [`Prepared, and moves to To commit as soon as Senti has finished ${busy.said} (started at ${since}): `, ...named(f)];
 }
 
-// What the queue's worker is busy with when it is not a finding (those are shown above): a part of a feature request,
+// What the queue's worker is busy with when it is not a finding (those are shown above): a feature request,
 // a probe, a coverage measure, or waiting for another instance's work. Said with when it started, so a long wait
 // is explained.
 function otherWork() {
@@ -1923,7 +1961,7 @@ function renderFixQueue() {
   $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length;
   $('fix-queue').classList.toggle('held', held);
   $('fix-queue').replaceChildren(
-    ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused: no fix or feature part starts until you press Resume queue'])] : []),
+    ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused: no fix or feature request starts until you press Resume queue'])] : []),
     el('p', {}, [el('b', { textContent: 'Fix this: ' }), ...(now || ['nothing being fixed']), pauseQueueButton(held), queueOrderButton()]),
     ...(moving && running ? [el('p', {}, moving)] : []),
     ...(otherWork() ? [el('p', { className: 'sub' }, [otherWork()])] : []),
@@ -1934,8 +1972,8 @@ function renderFixQueue() {
     queueBoard({ queued: queuePlaces(), running, ready, staging, staged: stagedAll }),
     ...(queued.length ? [el('p', { className: 'sub' }, [`Queued: ${queued.length}, ${queuedTests(queued)}.`]),
                          el('p', { className: 'sub', textContent: state.overview?.fix_efficient
-                           ? 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then findings that change the same files together, each group where its most important finding would be, then the parts of feature requests.'
-                           : 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then by your rating (Urgent, Important, Relevant), then by priority, then the parts of feature requests.' }),
+                           ? 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then findings that change the same files together, each group where its most important finding would be, then feature requests.'
+                           : 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then by your rating (Urgent, Important, Relevant), then by priority, then feature requests.' }),
                          el('p', { className: 'queue-tests' }, [
                            queueTestsButton('Fix all queued with tests', true, queued.every((f) => f.fix_tests !== 0)),
                            queueTestsButton('Fix all queued without tests', false, queued.every((f) => f.fix_tests === 0))])] : []),
@@ -1960,16 +1998,21 @@ function queueBoard({ queued, running, ready, staging, staged }) {
     el('h4', { textContent: title }),
     el('div', { className: 'kb-row' }, cards.length ? cards : [el('div', { className: 'kb-empty', textContent: empty })]),
   ]);
-  const arrow = () => el('span', { className: 'kb-arrow', textContent: '→', ariaHidden: 'true' });
+  const arrow = () => el('span', { className: 'kb-flow', ariaHidden: 'true' });
   const [next, ...after] = queued;
-  const waitingLane = lane('kb-waiting', `Waiting (${after.length})`, after.slice().reverse().map((f) => card(f, whyHere(f, queued))), 'Nothing else queued');
+  const waitingCards = after.slice().reverse().map((f, i, all) => {
+    const c = card(f, whyHere(f, queued));
+    c.style.setProperty('--grow', all.length < 2 ? 1 : (i / (all.length - 1)).toFixed(2));  // the last in the queue smallest
+    return c;
+  });
+  const waitingLane = lane('kb-waiting', `Waiting (${after.length})`, waitingCards, 'Nothing else queued');
   const prepared = [...(staging ? [staging] : []), ...ready];
   const board = el('div', { className: 'kb', ariaLabel: 'The Fix this queue, from waiting to commit' }, [
     waitingLane, arrow(),
     lane('kb-next', 'Next', next ? [card(next, whyHere(next, queued))] : [], 'Nothing next'),
     arrow(),
-    el('div', { className: 'kb-lane kb-tunnel' }, [
-      el('h4', { textContent: 'Being fixed' }),
+    el('div', { className: `kb-lane kb-working ${running ? 'busy' : 'idle'}` }, [
+      el('h4', {}, [el('span', { className: 'kb-live', ariaHidden: 'true' }), running ? 'Being fixed' : 'Being fixed · idle']),
       el('div', { className: 'kb-row' }, running ? [card(running, running.fix_tests === 0 ? 'Without tests' : 'With tests')] : [el('div', { className: 'kb-empty', textContent: 'Nothing being fixed' })]),
       ...(running ? [tunnelSaid(running)] : []),
     ]),
@@ -1988,7 +2031,8 @@ const TUNNEL_REFRESH_MS = 5000;
 function tunnelSaid(f) {
   const box = el('div', { className: 'kb-said' });
   const shown = state.tunnelSaid;
-  const show = (text) => box.replaceChildren(...(text ? [el('b', { textContent: 'Claude: ' }), text] : []));
+  const dots = () => el('span', { className: 'kb-dots', ariaHidden: 'true' }, [el('i'), el('i'), el('i')]);
+  const show = (text) => box.replaceChildren(el('b', { textContent: 'claude › ' }), text || 'starting', dots());
   if (shown && shown.id === f.id) show(shown.text);
   if (shown && shown.id === f.id && Date.now() - shown.at < TUNNEL_REFRESH_MS) return box;
   state.tunnelSaid = { id: f.id, text: shown && shown.id === f.id ? shown.text : '', at: Date.now() };
@@ -2010,7 +2054,7 @@ function queueIcon(kind) {
   return svg;
 }
 
-// Pause queue: a fix already being worked on finishes, and no other fix or part of a feature request starts, in any instance, until Resume queue. So the person can commit without the next fix running.
+// Pause queue: a fix already being worked on finishes, and no other fix or feature request starts, in any instance, until Resume queue. So the person can commit without the next fix running.
 const QUEUE_TOGGLE_SETTLE_MS = 1500;  // after Pause or Resume queue, how long the other button waits before it can be pressed
 function pauseQueueButton(held) {
   const btn = el('button', { type: 'button', className: 'pause-queue',
@@ -2128,6 +2172,23 @@ $('fix-front-btn').addEventListener('click', async () => {
     setStatus(`Could not move it to the front: ${e.message}`, true);
     btn.disabled = false;
     btn.textContent = 'Move to front';
+  }
+});
+$('fix-unqueue-btn').addEventListener('click', async () => {
+  const id = state.selected, btn = $('fix-unqueue-btn');
+  btn.disabled = true;
+  btn.textContent = 'Removing…';
+  try {
+    await api(`/api/findings/${id}/fix/unqueue`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const f = state.findings.find((x) => x.id === id);
+    if (f) Object.assign(f, { fix_status: null, fix: null, fix_front: null });
+    setStatus(`#${id} was removed from the Fix this queue. Fix this queues it again.`);
+    if (state.tab !== 'queued') state.kept = id;
+    renderUnlessTyping();
+  } catch (e) {
+    setStatus(`Could not remove it from the queue: ${e.message}`, true);
+    btn.disabled = false;
+    btn.textContent = 'Remove from queue';
   }
 });
 $('fix-fast-btn').addEventListener('click', () => queueFix($('fix-fast-btn'), false));
@@ -2379,9 +2440,9 @@ async function respond(verdict) {
   const id = state.selected;
   if (id == null) return;
   if (verdict === 'fixed' && !confirm(`Mark #${id} as fixed? It moves to Done.`)) return;
-  const deleting = state.findings.find((x) => x.id === id)?.kind === 'feature';  // Dismiss on a feature request deletes it
+  const deleting = state.findings.find((x) => x.id === id)?.kind === 'feature';  // Dismiss on a feature request deletes it, and nobody answers a comment on one
   if (verdict === 'dismissed' && !confirm(deleting
-    ? `Delete #${id}? Its plan and parts are deleted; commits made for it stay in git. This cannot be undone.`
+    ? `Delete #${id}? Commits made for it stay in git. This cannot be undone.`
     : `Dismiss #${id}? It and its log messages are hidden for good; this cannot be undone.`)) return;
   const buttons = document.querySelectorAll('button[data-verdict]');
   buttons.forEach((b) => { b.disabled = true; });
@@ -2410,12 +2471,11 @@ async function respond(verdict) {
       : ' It is at the head of the Fix this queue; Undo leaves it there.';
     setStatus(deleting && verdict === 'dismissed' ? `Deleted #${id}.`
       : verdict !== 'comment' ? `Recorded “${said}” for #${id}.${queue}`
-      : done.planning ? `Comment saved for #${id}. Claude plans it again with your comment.`
-      : done.not_planned ? `Comment saved for #${id}. Not planned again: ${done.not_planned}`
+      : deleting ? `Comment saved for #${id}. Fix this follows it when it builds the feature.`
       : done.not_answered ? `Comment saved for #${id}. Senti cannot answer it here: ${done.not_answered}`
       : `Comment saved for #${id}. Senti is answering it.`);
     if (verdict !== 'dismissed') $('status').append(' ', undoLink(id));
-    if (verdict === 'comment' && !done.not_answered && !done.planning && !done.not_planned) pollWhileRunning(id, 'reply_status');
+    if (verdict === 'comment' && !done.not_answered && !deleting) pollWhileRunning(id, 'reply_status');
     if (verdict === 'urgent' && !done.not_queued) pollWhileRunning(id, 'fix_status');
     loadLearned();
     // The list again, for where the finding is now (a rating can move it): a failure here leaves what was recorded
@@ -3199,7 +3259,7 @@ function renderTheme() { $('theme').textContent = isDark() ? 'Light mode' : 'Dar
 $('theme').addEventListener('click', () => {
   const t = isDark() ? 'light' : 'dark';
   document.documentElement.dataset.theme = t;
-  try { localStorage.setItem('sentinel-theme', t); } catch {}
+  try { localStorage.setItem('senti-theme', t); } catch {}
   renderTheme();
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderTheme);

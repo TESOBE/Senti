@@ -8,22 +8,22 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
 // The theme chosen on the main page, if any
-try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme') || 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }  // navy, as on senti.tesobe.com, unless Light mode was chosen (saved as senti-theme, so a choice made before the navy look is forgotten)
 </script>
 <style>
 :root {
-  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --accent: #0B5F5B;
+  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B;
   --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -47,6 +47,9 @@ h2:first-child, #help > h1:first-child { margin-top: 24px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
 footer.from { margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; text-align: center; }
 footer.from a { color: inherit; }
+
+/* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
+th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter-spacing: .12em; }
 </style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
 </head>
@@ -77,7 +80,8 @@ footer.from a { color: inherit; }
     Important counts twice and Urgent three times. Urgent also puts the finding at the head of the Fix this queue.</li>
   <li><strong>Snooze</strong> puts the finding away for a while. It comes back by itself.</li>
   <li><strong>Dismiss</strong> hides the finding and its log messages for good. Say why in the comment box first: the
-    analyst reads it and will not raise that kind of finding again.</li>
+    analyst reads it and will not raise that kind of finding again. A dismissed finding that is waiting in the Fix this
+    queue leaves the queue, and a fix Senti had prepared for it is thrown away.</li>
   <li>The <strong>Your ratings</strong> tabs list the findings you gave each rating that are not done yet. On the Urgent,
     Important and Relevant tabs, <strong>Fix all</strong> queues Fix this, with tests, for each of them. <strong>Fix all without tests</strong> does the same without running tests; CI runs them once you push.</li>
   <li><strong>From</strong>, above the tabs, shows only the findings from one source, on every tab: SonarCloud, the
@@ -108,6 +112,10 @@ footer.from a { color: inherit; }
     ready as soon as you are. If your code has moved on since one was prepared but none of your commits changed its files, it moves to To commit
     at once. If they did, Senti checks it still applies and compiles, and fixes it again if not. While a prepared fix is on its way into your working tree, it shows as
     <strong>Moving to To commit</strong>.</li>
+  <li><strong>Move to front</strong>, under Fix this while the finding waits in the queue, has it fixed next.
+    <strong>Remove from queue</strong> takes it out of the queue without fixing it, and throws away a fix Senti had
+    prepared for it in the background. The finding keeps its comments and rating, and Fix this queues it again. A fix
+    being worked on cannot be removed: Discard it once it reaches To commit.</li>
   <li><strong>Apply efficient queue order</strong>, beside Pause queue, fixes the queued findings in clusters by the
     files they name, so fixes to the same file come one after another and you review them together, and stages up to
     five prepared fixes at once when none of them changes the same file. Each is still its own commit: Commit commits
@@ -158,11 +166,11 @@ footer.from a { color: inherit; }
   <li><strong>Senti's history</strong> of build breaks, files that keep producing findings and growing allowlists;</li>
   <li><strong>cryptography</strong> that is weak or that a quantum computer breaks.</li>
 </ul>
-<p>A probe that gets through, or a kind of bug fixed three times, becomes a feature request for a guard, which Senti builds only when you press Start. Each issue the page notes has an Address this button, which makes it a goal, a feature request or an observation, with text you can edit first.</p>
+<p>A probe that gets through, or a kind of bug fixed three times, becomes a feature request for a guard, which Senti builds only when you press Fix this. Each issue the page notes has an Address this button, which makes it a goal, a feature request or an observation, with text you can edit first.</p>
 <h3>Goals</h3>
-<p>The <a href="/goals">Goals</a> page keeps medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals, and findings that stand in the way of one come sooner. At most once a day, Senti suggests the next step towards a goal as a goal step: a feature request made for the goal, shown with the findings as Goal step, which Senti builds only when you press Start. You can also ask for a step on the page. A goal made from a Resilience issue is marked met when the issue is gone. You can close a goal, and open it again.</p>
-<p>Feature requests, goal steps and observations are shown with the findings, with the same kind of number and the same buttons. One you add goes to To review on the main page, which opens it. On a feature request or goal step, <strong>Fix this</strong> builds it part by part (or carries on after a stop), <strong>Save comment</strong> has Claude plan it again with your comment, <strong>Urgent</strong> builds it next and <strong>Delete</strong> (in the place of Dismiss) deletes it, with its plan and parts; a staged part shows in the same To commit panel as a finding's fix, where Stage, Unstage, Commit and Discard act on it. It stays in To review until it is built, moves through Queued, Being fixed and To commit with its current part, and goes to Done when every part is committed. An observation is handled like a finding whose evidence is what you noticed: Fix this has Claude fix it, a comment gets Senti's answer, and it goes to Done once the analyst has looked into it, with the answer and the finding it led to. None of them is suggested in a digest, scored or learnt from. The From row picks out each kind.</p>
-<p>Observations, feature requests and goals can each be deleted, or moved to one of the other two with the same text, from their pages. What was made of the old one, such as the analyst's answer or Claude's plan, is not kept; commits stay in git.</p>
+<p>The <a href="/goals">Goals</a> page keeps medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals, and findings that stand in the way of one come sooner. At most once a day, Senti suggests the next step towards a goal as a goal step: a feature request made for the goal, shown with the findings as Goal step, which Senti builds only when you press Fix this. You can also ask for a step on the page. A goal made from a Resilience issue is marked met when the issue is gone. You can close a goal, and open it again.</p>
+<p>Feature requests, goal steps and observations are shown with the findings, with the same kind of number and the same buttons. One you add goes to To review on the main page, which opens it. A feature request is just what someone wants. On a feature request or goal step, <strong>Fix this</strong> builds it, as one change, the way it fixes a finding; <strong>Edit</strong>, under its text, changes what it asks for, until it is being built or waits in To commit; <strong>Save comment</strong> keeps your comment, which the build follows; <strong>Urgent</strong> builds it next; <strong>Remove from queue</strong> takes it back out of the queue; and <strong>Delete</strong> (in the place of Dismiss) deletes it. The change shows in the same To commit panel as a finding's fix, where Stage, Unstage, Commit and Discard act on it. It stays in To review until you press Fix this, moves through Queued, Being fixed and To commit, and goes to Done once it is committed. Something too big for one change is best asked for as several feature requests: name one in another by its number, such as #12, and Claude is told what that one is and whether it is built. An observation is handled like a finding whose evidence is what you noticed: Fix this has Claude fix it, a comment gets Senti's answer, and it goes to Done once the analyst has looked into it, with the answer and the finding it led to. None of them is suggested in a digest, scored or learnt from. The From row picks out each kind.</p>
+<p>Observations, feature requests and goals can each be deleted, or moved to one of the other two with the same text, from their pages. What was made of the old one, such as the analyst's answer, is not kept; commits stay in git.</p>
 <p>Everything Senti numbers has its own link. A finding is <code>/#&lt;instance&gt;/&lt;number&gt;</code>, such as <code>/#local/57</code>, and the address bar follows the finding shown, so you can copy it. Feature requests, goals and observations are their page with <code>#&lt;number&gt;</code>, such as <code>/features?instance=local#12</code>, which marks that one and scrolls to it. Wherever Senti mentions #57, feature request 12, goal 3 or observation 5, it links there. To open a finding by its number, whichever tab it is in, type it into Go to finding above the tabs. You can also type a word from its title, such as balance: a list shows every finding, feature request and observation whose title has it (all of them, with several words), the newest first, with the tab each is in, and pressing one opens it.</p>
 </section>
 <section id="about">
@@ -171,7 +179,7 @@ footer.from a { color: inherit; }
 <p class="source" id="source"></p>
 </section>
 </main>
-<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script>
 // When Senti watches OBP-API, the text is its glossary item OBP-Sentinel (packs/obp/help.py). Only plain text formatting
 // is kept from its HTML. Without OBP-API there is nothing to show, and the section is hidden.

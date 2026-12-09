@@ -8,22 +8,22 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
 // The theme chosen on the main page, if any
-try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme') || 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }  // navy, as on senti.tesobe.com, unless Light mode was chosen (saved as senti-theme, so a choice made before the navy look is forgotten)
 </script>
 <style>
 :root {
-  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --accent: #0B5F5B;
+  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B;
   --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -70,6 +70,9 @@ button:disabled { opacity: .6; cursor: default; }
 .item.done { opacity: .75; }
 .steps { padding-left: 20px; margin: 4px 0; }
 .steps li { margin: 4px 0; }
+
+/* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
+th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter-spacing: .12em; }
 </style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
 </head>
@@ -82,7 +85,7 @@ button:disabled { opacity: .6; cursor: default; }
 </header>
 <main>
 <h1>Goals</h1>
-<p class="lead">Medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals and ranks first what stands in their way. Senti suggests the next step towards one, a goal step, at most once a day, and builds it only when you press Start on it.</p>
+<p class="lead">Medium to long term aims for a service, which one feature request would not reach. Every analysis is told the open goals and ranks first what stands in their way. Senti suggests the next step towards one, a goal step, at most once a day, and builds it only when you press Fix this on it.</p>
 <form id="form">
   <label for="service">Service</label>
   <select id="service" required></select>
@@ -98,19 +101,18 @@ button:disabled { opacity: .6; cursor: default; }
 <p class="status" id="note" role="status" hidden></p>
 <div id="list"><p class="meta">Choose an instance.</p></div>
 </main>
-<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script>
 // What is shown comes from Senti's databases and from people: set as text, never as HTML.
 const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const $ = (id) => document.getElementById(id);
 const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString() : '';
 const STATES = { open: 'Open', met: 'Met', closed: 'Closed' };
-const STEP_STATES = { planning: 'Senti is planning it', failed: 'Senti could not plan it: open it to see why',
-  planned: 'planned, and waiting for you to press Start', building: 'Senti is building it',
-  waiting: 'waiting for you: a part is staged in your working tree', stopped: 'stopped, until you press Carry on', done: 'done' };
-// What a step is, in a line: its plan's summary, or else its request without the words every step starts with
+const STEP_STATES = { new: 'waiting for you to press Fix this', tried: 'not built: Fix this tries again',
+  building: 'Senti is building it', waiting: 'waiting for you: it is staged in your working tree', done: 'done' };
+// What a step is, in a line: its request without the words every step starts with
 const STEP_PREFIX = 'A step towards this goal for the service: ';
-const stepLine = (s) => s.plan || (s.text.startsWith(STEP_PREFIX) ? s.text.slice(STEP_PREFIX.length) : s.text).split('\n')[0].slice(0, 300);
+const stepLine = (s) => (s.text.startsWith(STEP_PREFIX) ? s.text.slice(STEP_PREFIX.length) : s.text).split('\n')[0].slice(0, 300);
 let instances = [], timer = null;
 
 const instance = () => $('instance').value;
@@ -143,11 +145,11 @@ function scrollToTarget(kindName, instanceName, say) {
 window.addEventListener('hashchange', () => { scrolledToTarget = false; location.reload(); });
 
 // Delete, or Move to one of the other two kinds (observations, feature requests, goals). A moved item opens on its
-// new page; what was made of the old one (an answer, a plan, a measure) is said before and not kept.
+// new page; what was made of the old one (an answer, a measure) is said before and not kept.
 const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/goals' };
 const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
 const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
-const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Its plan is not kept; commits made for it stay.',
+const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Commits made for it stay.',
   goal: 'Its goal steps become ordinary feature requests; its measure is not kept.' };
 function itemActions(kind, item, instanceName, afterDelete) {
   const said = el('span', { className: 'said' });
@@ -202,14 +204,14 @@ function goalItem(goal, answer) {
     item.append(el('h3', { textContent: 'Steps' }), el('ol', { className: 'steps' }, goal.steps.map((s) => el('li', {}, [
       el('a', { href: '/#' + encodeURIComponent(instance()) + '/' + s.id, textContent: `Goal step #${s.id}` }),
       ` is ${STEP_STATES[s.state] || s.state}. ${stepLine(s)} `,
-      // Start and Carry on here too, so the step can be built without going to the main page
-      ...(['planned', 'stopped'].includes(s.state) ? [button(s.state === 'planned' ? 'Start' : 'Carry on',
-        () => api(`/api/wanted/${s.id}/start`, { note: '' }), 'Senti builds it part by part and stages each part for you to commit'),
+      // Fix this here too, so the step can be built without going to the main page
+      ...(['new', 'tried'].includes(s.state) ? [button('Fix this',
+        () => api(`/api/findings/${s.id}/fix`, {}), 'Senti builds it and stages it for you to commit'),
         el('span', { className: 'said' })] : [])]))));
   const buttons = [];
   if (goal.status === 'open') {
     const step = button('Suggest the next step', () => api(`/api/goals/${goal.id}/step`, {}),
-      'Add the next goal step now, and plan it');
+      'Add the next goal step now');
     if (pending || answer.unavailable) {
       step.disabled = true;
       step.title = pending ? `Goal step #${pending.id}, the step before, is not done yet` : answer.unavailable;
@@ -237,7 +239,7 @@ async function show() {
     $('list').replaceChildren(...(answer.goals.length ? answer.goals.map((g) => goalItem(g, answer))
       : [el('p', { className: 'meta', textContent: 'None yet.' })]));
     scrollToTarget('goal', name, (text) => { $('status').className = 'status error'; $('status').textContent = text; });
-    if (answer.goals.some((g) => g.steps.some((s) => ['planning', 'building'].includes(s.state)))) timer = setTimeout(show, 10000);
+    if (answer.goals.some((g) => g.steps.some((s) => s.state === 'building'))) timer = setTimeout(show, 10000);
   } catch (e) {
     $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Could not read the goals: ' + e.message }));
   }

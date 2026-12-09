@@ -8,22 +8,22 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
 // The theme chosen on the main page, if any
-try { const t = localStorage.getItem('sentinel-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme') || 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }  // navy, as on senti.tesobe.com, unless Light mode was chosen (saved as senti-theme, so a choice made before the navy look is forgotten)
 </script>
 <style>
 :root {
-  --bg: #F4F5F2; --surface: #FFFFFF; --ink: #16181D; --muted: #5A5F66; --line: #D9DCD5; --accent: #0B5F5B;
+  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B;
   --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #121416; --surface: #1B1E21; --ink: #E8EAE4; --muted: #A2A8AE; --line: #2E3338; --accent: #4FB3AC;
+  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -91,6 +91,9 @@ button:disabled { opacity: 0.6; cursor: default; }
 .address fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
 .address .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 select { font: inherit; padding: 4px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+
+/* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
+th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter-spacing: .12em; }
 </style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
 </head>
@@ -104,7 +107,7 @@ select { font: inherit; padding: 4px 8px; background: var(--surface); color: var
 <main>
 <h1>Resilience</h1>
 <p class="lead">The Resilience score says how likely it is that a careless change to the code would be caught before it does harm. It runs from 0 to 100, and higher is better. Senti works it out every hour, for the commit your checkout is at. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
-<p>Each problem listed below has an Address this button. It opens a suggested request, which you can edit and then send in one of three ways: as a goal, which Senti works towards a step at a time and marks as met when the problem has gone; as a feature request, which Claude plans and builds when you press Go; or as an observation, which the analyst looks into straight away.</p>
+<p>Each problem listed below has an Address this button. It opens a suggested request, which you can edit and then send in one of three ways: as a goal, which Senti works towards a step at a time and marks as met when the problem has gone; as a feature request, which Claude builds when you press Fix this; or as an observation, which the analyst looks into straight away.</p>
 <div id="now"><p>Loading…</p></div>
 <h2>Over time</h2>
 <p>The score and each of its parts, from every hourly measure. A gap in a line is a time when that part could not be measured.</p>
@@ -121,7 +124,7 @@ select { font: inherit; padding: 4px 8px; background: var(--surface); color: var
 <p>The score is made of the five parts below. Each part is scored from 0 to 100, where 100 is best. Some parts count for more than others, and a part that could not be measured is left out, so the score is the weighted average of the parts that could be measured.</p>
 <ul id="how"></ul>
 </main>
-<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script>
 // Everything shown is set as text, never as HTML: probes' answers come from Claude, paths from the code.
 const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -145,7 +148,7 @@ const addressedLink = (a) => el('a', {
   textContent: `${KINDS[a.kind]} ${a.id}` });
 
 // Address this: the issue's suggested request, to edit, sent as a goal (Senti works towards it a step a day), a feature
-// request (Claude plans it, and builds it when you press Go) or an observation (the analyst looks into it now). Each
+// request (Claude builds it when you press Fix this) or an observation (the analyst looks into it now). Each
 // issue is addressed once.
 function addressBox(found) {
   const box = el('div', { className: 'address' });
