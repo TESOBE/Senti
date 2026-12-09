@@ -231,21 +231,24 @@ CREATE TABLE IF NOT EXISTS noticed (
     answer          TEXT                   -- what the analyst found, in a sentence or two
 );
 
--- What a person wants a service to do that it does not do yet (Feature request), and Claude's plan for it.
+-- What a person wants a service to do that it does not do yet (Feature request). Fix this builds it, as it fixes a
+-- finding: one change, staged for the person to review and commit. The fix_ columns are as a finding's.
 CREATE TABLE IF NOT EXISTS wanted (
     id              INTEGER PRIMARY KEY,
     ts              INTEGER NOT NULL,
     text            TEXT NOT NULL,         -- what the person wants, in their words
     attachment_name TEXT,                  -- a file they added, such as a spec
     attachment      TEXT,
-    notes           TEXT NOT NULL DEFAULT '[]',  -- JSON list: what they added later (Plan again), oldest first
-    tests           INTEGER NOT NULL DEFAULT 1,  -- each part is built with its tests (0: without; CI runs them)
-    plan_status     TEXT,                  -- planning | planned | failed
-    plan_pid        INTEGER,               -- the Senti process planning it, to tell a stale 'planning' row
-    plan            TEXT,                  -- Claude's summary of the plan
-    questions       TEXT NOT NULL DEFAULT '[]',  -- JSON list: what Claude would like the person to answer
-    plan_error      TEXT,
-    planned_at      INTEGER
+    tests           INTEGER NOT NULL DEFAULT 1,  -- built with its tests (0: without; CI runs them)
+    fix_status      TEXT,                  -- NULL (not built) | queued | running | staged | committed | discarded
+                                           -- | failed | skipped (found done already)
+    fix             TEXT,                  -- what Claude reported, or the commit
+    fix_at          INTEGER,
+    fix_message     TEXT,
+    fix_files       TEXT,
+    fix_patch       TEXT,
+    fix_by_hand     TEXT,
+    fix_front       INTEGER                -- when it was moved to the front of the queue
 );
 
 -- Goals (goals.py): a medium to long term aim for the service. Senti tells every AI run about the open ones, and
@@ -261,35 +264,15 @@ CREATE TABLE IF NOT EXISTS goals (
     step_at   INTEGER                      -- when Senti last suggested a step towards it
 );
 
--- The parts of a feature request's plan, in order: each is built, staged and committed on its own, one commit each.
-CREATE TABLE IF NOT EXISTS wanted_parts (
-    id          INTEGER PRIMARY KEY,
-    wanted_id   INTEGER NOT NULL REFERENCES wanted(id) ON DELETE CASCADE,
-    position    INTEGER NOT NULL,          -- 1, 2, 3, ...
-    title       TEXT NOT NULL,
-    summary     TEXT,                      -- one or two plain sentences for the person: what the part does and why
-    detail      TEXT NOT NULL,             -- the builder's instructions: what changes, where, and how it is tested
-    comment     TEXT,                      -- the person's note for building it, or building it again
-    fix_status  TEXT,                      -- NULL (not built yet) | queued | running | staged | committed | discarded
-                                           -- | failed | skipped
-    fix         TEXT,                      -- what Claude reported, or the commit
-    fix_at      INTEGER,
-    fix_message TEXT,
-    fix_files   TEXT,
-    fix_patch   TEXT,
-    fix_front   INTEGER                    -- when it was moved to the front of the queue (Move to front, paused at the usage limit)
-);
-CREATE INDEX IF NOT EXISTS wanted_parts_wanted ON wanted_parts(wanted_id);
-
--- Everything Claude and Senti did while building a part (its latest build), as fix_steps is for a finding.
+-- Everything Claude and Senti did while building a feature request (its latest build), as fix_steps is for a finding.
 CREATE TABLE IF NOT EXISTS wanted_steps (
-    id      INTEGER PRIMARY KEY,
-    part_id INTEGER NOT NULL REFERENCES wanted_parts(id) ON DELETE CASCADE,
-    ts      INTEGER NOT NULL,
-    kind    TEXT NOT NULL,
-    text    TEXT NOT NULL
+    id        INTEGER PRIMARY KEY,
+    wanted_id INTEGER NOT NULL REFERENCES wanted(id) ON DELETE CASCADE,
+    ts        INTEGER NOT NULL,
+    kind      TEXT NOT NULL,
+    text      TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS wanted_steps_part ON wanted_steps(part_id);
+CREATE INDEX IF NOT EXISTS wanted_steps_wanted ON wanted_steps(wanted_id);
 
 -- The Resilience score (resilience.py): its latest measure at each commit of the service's checkout.
 CREATE TABLE IF NOT EXISTS resilience (
@@ -392,13 +375,21 @@ def source_of(key: str, origin: str | None) -> str:
     return "code" if origin == "code" else "analyst"
 
 
+# How long opening or writing to the database waits for another connection's write to finish before it fails
+DATABASE_WAIT_SECONDS = 30
+
+
 class Store:
     def __init__(self, path: str):
-        self.db = sqlite3.connect(path)
+        # Many threads and instances open the database at once (most at start-up): wait up to DATABASE_WAIT_SECONDS
+        # for another's write to finish, rather than failing with "database is locked" after Python's 5 seconds
+        self.db = sqlite3.connect(path, timeout=DATABASE_WAIT_SECONDS)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA secure_delete=ON")  # what is deleted (old log lines) is overwritten in the file, not just let go
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wanted_parts'").fetchone():
+            self._unplan_feature_requests(path)  # before SCHEMA, whose wanted_steps is the new one
         self.db.executescript(SCHEMA)
         if "previous_status" not in {r[1] for r in self.db.execute("PRAGMA table_info(feedback)")}:
             self.db.execute("ALTER TABLE feedback ADD COLUMN previous_status TEXT")
@@ -442,15 +433,6 @@ class Store:
         if "asked_by" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}:
             # Who asked: NULL for the person, 'claude' for a request Claude posted to the API from this machine
             self.db.execute("ALTER TABLE wanted ADD COLUMN asked_by TEXT")
-        if "fix_by_hand" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
-            self.db.execute("ALTER TABLE wanted_parts ADD COLUMN fix_by_hand TEXT")  # fixer.BY_HAND
-        if "summary" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
-            self.db.execute("ALTER TABLE wanted_parts ADD COLUMN summary TEXT")  # parts planned before it have none
-        if "fix_front" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}:
-            self.db.execute("ALTER TABLE wanted_parts ADD COLUMN fix_front INTEGER")  # when it was moved to the front
-            # Before it, fix_at 0 meant the front of the queue
-            self.db.execute("UPDATE wanted_parts SET fix_front = 1, fix_at = 1 WHERE fix_status = 'queued' AND fix_at = 0")
-            self.db.commit()
         if "kind" not in {r[1] for r in self.db.execute("PRAGMA table_info(findings)")}:
             self.db.execute("ALTER TABLE findings ADD COLUMN kind TEXT NOT NULL DEFAULT 'finding'")  # KINDS
             self.db.commit()
@@ -459,11 +441,14 @@ class Store:
         for r in self.db.execute("SELECT f.id, n.text FROM findings f JOIN noticed n ON n.id = f.id "
                                  "WHERE f.kind = 'observation' AND f.evidence = ''").fetchall():
             self.db.execute("UPDATE findings SET evidence = ? WHERE id = ?", (observed_evidence(r["text"]), r["id"]))
-        # A feature request towards a goal is a goal step: named so wherever it is shown
-        self.db.execute(f"UPDATE findings SET category = ? WHERE kind = 'feature' AND category != ? AND id IN "
-                        f"(SELECT id FROM wanted WHERE goal_id IS NOT NULL)", (GOAL_STEP, GOAL_STEP))
-        self.db.execute(f"UPDATE findings SET category = ? WHERE kind = 'feature' AND category = ? AND id IN "
-                        f"(SELECT id FROM wanted WHERE goal_id IS NULL)", (KIND_CATEGORY["feature"], GOAL_STEP))
+        # A feature request towards a goal is a goal step: named so wherever it is shown. Checked by reading first, so
+        # that opening the database writes nothing when nothing needs changing (a write waits for every other writer)
+        to_step = "kind = 'feature' AND category != ? AND id IN (SELECT id FROM wanted WHERE goal_id IS NOT NULL)"
+        from_step = "kind = 'feature' AND category = ? AND id IN (SELECT id FROM wanted WHERE goal_id IS NULL)"
+        if self.db.execute(f"SELECT 1 FROM findings WHERE {to_step} LIMIT 1", (GOAL_STEP,)).fetchone():
+            self.db.execute(f"UPDATE findings SET category = ? WHERE {to_step}", (GOAL_STEP, GOAL_STEP))
+        if self.db.execute(f"SELECT 1 FROM findings WHERE {from_step} LIMIT 1", (GOAL_STEP,)).fetchone():
+            self.db.execute(f"UPDATE findings SET category = ? WHERE {from_step}", (KIND_CATEGORY["feature"], GOAL_STEP))
         self.db.commit()
         self._reword_old_guards()
         self._mask_old_samples()
@@ -477,18 +462,84 @@ class Store:
         rows = self.db.execute("SELECT id, message FROM samples WHERE id > ? ORDER BY id", (upto,)).fetchall()
         if not rows:
             return
+        changed = 0
         for r in rows:
             masked = mask(r["message"])
             if masked != r["message"]:
                 self.db.execute("UPDATE samples SET message = ? WHERE id = ?", (masked, r["id"]))
+                changed += 1
         self.set_state("samples_masked_upto", rows[-1]["id"])
         self.db.commit()
-        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        # The checkpoint needs every other connection to pause, so it runs only when unmasked text was overwritten
+        # (rows stored by the current code are masked already, and most opens find nothing to change)
+        if changed:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def _unplan_feature_requests(self, path: str) -> None:
+        """Once: feature requests were planned in parts, each built and committed on its own. Now Fix this builds a
+        request in one go, so the parts go. A request takes the fix of the part that is queued, being built or staged,
+        else of the one tried last; one with parts not built yet is not built, and what was committed for it goes in
+        its fix, for the next build to know. What the person added (notes, and their notes for parts) becomes their
+        comments on it, which every build follows. The logs of the parts' builds are not kept. A copy of the
+        database from before is kept next to it."""
+        if path != ":memory:":
+            backup = sqlite3.connect(f"{path}.before-one-change.bak")
+            self.db.backup(backup)
+            backup.close()
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}
+        for column, kind in {"fix_status": "TEXT", "fix": "TEXT", "fix_at": "INTEGER", "fix_message": "TEXT",
+                             "fix_files": "TEXT", "fix_patch": "TEXT", "fix_by_hand": "TEXT",
+                             "fix_front": "INTEGER"}.items():
+            if column not in have:
+                self.db.execute(f"ALTER TABLE wanted ADD COLUMN {column} {kind}")
+        part_columns = {r[1] for r in self.db.execute("PRAGMA table_info(wanted_parts)")}
+        has_findings = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'findings'").fetchone()
+        # Databases this old have feature requests with no row among the findings, so nothing to comment on
+        full_feedback = {"previous_status", "from_sentinel"} <= {r[1] for r in self.db.execute("PRAGMA table_info(feedback)")}
+        for request in self.db.execute("SELECT * FROM wanted").fetchall():
+            parts = [dict(r) for r in self.db.execute("SELECT * FROM wanted_parts WHERE wanted_id = ? ORDER BY position",
+                                                      (request["id"],))]
+            live = next((p for status in ("staged", "running", "queued") for p in parts if p["fix_status"] == status), None)
+            tried = [p for p in parts if p["fix_status"]]
+            done = [p for p in parts if p["fix_status"] in ("committed", "skipped")]
+            if live:
+                took = live
+            elif parts and len(done) == len(parts):
+                took = max(done, key=lambda p: p["fix_at"] or 0)
+            else:  # not built, or built only in part: the commits made so far tell the next build where it stands
+                took = None
+            fix = (took["fix"] if took else "; ".join(f"Committed before: {p['fix']}" for p in done if p["fix_status"] == "committed")
+                   or (max(tried, key=lambda p: p["fix_at"] or 0)["fix"] if tried else None))
+            self.db.execute("UPDATE wanted SET fix_status = ?, fix = ?, fix_at = ?, fix_message = ?, fix_files = ?, "
+                            "fix_patch = ?, fix_by_hand = ?, fix_front = ? WHERE id = ?",
+                            ("queued" if took and took["fix_status"] == "running" else took["fix_status"] if took else None,
+                             fix, took["fix_at"] if took else None, took["fix_message"] if took else None,
+                             took["fix_files"] if took else None, took["fix_patch"] if took else None,
+                             took.get("fix_by_hand") if took and "fix_by_hand" in part_columns else None,
+                             took.get("fix_front") if took and "fix_front" in part_columns else None, request["id"]))
+            added = json.loads(request["notes"] or "[]") if "notes" in request.keys() else []
+            added += [p["comment"] for p in parts if p.get("comment")]
+            row = self.db.execute("SELECT status, snoozed_until FROM findings WHERE id = ? AND kind = 'feature'",
+                                  (request["id"],)).fetchone() if has_findings and self._has_kind() and full_feedback else None
+            for i, note in enumerate(added):  # as comments on its row, which Fix this follows
+                if row:
+                    self.db.execute("INSERT INTO feedback (finding_id, ts, verdict, comment, previous_status, "
+                                    "previous_snoozed_until, from_sentinel) VALUES (?, ?, 'comment', ?, ?, ?, 0)",
+                                    (request["id"], (request["ts"] or 0) + i + 1, note, row["status"], row["snoozed_until"]))
+        self.db.execute("DROP TABLE IF EXISTS wanted_steps")
+        self.db.execute("DROP TABLE wanted_parts")
+        for column in ("notes", "plan_status", "plan_pid", "plan", "questions", "plan_error", "planned_at"):
+            if column in have:
+                self.db.execute(f"ALTER TABLE wanted DROP COLUMN {column}")
+        self.db.commit()
+
+    def _has_kind(self) -> bool:
+        return "kind" in {r[1] for r in self.db.execute("PRAGMA table_info(findings)")}
 
     def _make_items_findings(self, path: str) -> None:
         """Once: give each feature request and observation made before kinds a findings row (its number, kind and
         place on the page), after a new number from the shared counter, because its old one may be a finding's too.
-        What points at the old number (parts, probes, what Senti noted it made) points at the new one. A copy of the
+        What points at the old number (build logs, probes, what Senti noted it made) points at the new one. A copy of the
         database from before is kept next to it."""
         old = {"wanted": [r[0] for r in self.db.execute("SELECT id FROM wanted ORDER BY id")],
                "noticed": [r[0] for r in self.db.execute("SELECT id FROM noticed ORDER BY id")]}
@@ -498,14 +549,14 @@ class Store:
             backup = sqlite3.connect(f"{path}.before-kinds.bak")
             self.db.backup(backup)
             backup.close()
-        self.db.execute("PRAGMA foreign_keys=OFF")  # the parts move with their request, one statement at a time
+        self.db.execute("PRAGMA foreign_keys=OFF")  # its build log moves with the request, one statement at a time
         moved: dict[tuple[str, int], int] = {}
         for table, ids in old.items():
             for item_id in ids:
                 number = numbers.take(self._highest())
                 self.db.execute(f"UPDATE {table} SET id = ? WHERE id = ?", (number, item_id))
                 if table == "wanted":
-                    self.db.execute("UPDATE wanted_parts SET wanted_id = ? WHERE wanted_id = ?", (number, item_id))
+                    self.db.execute("UPDATE wanted_steps SET wanted_id = ? WHERE wanted_id = ?", (number, item_id))
                     self.db.execute("UPDATE probes SET wanted_id = ? WHERE wanted_id = ?", (number, item_id))
                 row = self.db.execute(f"SELECT text, ts FROM {table} WHERE id = ?", (number,)).fetchone()
                 self.add_item_finding(ITEM_KIND[table], number, row["text"], row["ts"])
@@ -536,6 +587,12 @@ class Store:
                VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, '', '[]', '', 0, 0, 0, 'new', 0, 'suggested', ?)""",
             (number, f"{kind}:{number}", ts, ts, first, text.strip()[:SUMMARY_CHARS], category or KIND_CATEGORY[kind],
              observed_evidence(text) if kind == "observation" else "", kind))
+
+    def retext_item_finding(self, kind: str, number: int, text: str) -> None:
+        """The person changed the item's text: its row among the findings shows the new one."""
+        self.db.execute("UPDATE findings SET title = ?, summary = ?, updated_at = ? WHERE id = ? AND kind = ?",
+                        ((text.strip().splitlines() or [""])[0][:TITLE_CHARS], text.strip()[:SUMMARY_CHARS], now(),
+                         number, kind))
 
     def drop_item_finding(self, kind: str, number: int) -> None:
         """Take a feature request's or observation's row out of the findings, with what hangs on it."""
@@ -747,6 +804,14 @@ class Store:
         if verdict == "dismissed":
             for signature_id in json.loads(finding["signature_ids"]):
                 self.set_signature_status(signature_id, "dismissed")
+            self.unqueue_fix(finding_id)  # a dismissed finding is not fixed, so it leaves the Fix this queue
+
+    def unqueue_fix(self, finding_id: int) -> None:
+        """Take the finding out of the Fix this queue if it is waiting there (queued, or prepared in the background
+        and not yet staged), throwing away any prepared fix. A fix being worked on, or already in the person's
+        working tree, is left alone."""
+        self.db.execute("UPDATE findings SET fix_status = NULL, fix = NULL, fix_front = NULL, fix_patch = NULL, "
+                        "fix_base = NULL WHERE id = ? AND fix_status IN ('queued', 'ready')", (finding_id,))
 
     # --- what people noticed ------------------------------------------------------
 
