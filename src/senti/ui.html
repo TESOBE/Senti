@@ -189,7 +189,7 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 .kb-working .kb-dots i:nth-child(2) { animation-delay: .18s; }
 .kb-working .kb-dots i:nth-child(3) { animation-delay: .36s; }
 @keyframes kb-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-3px); opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .kb-flow, .kb-working *, .kb-working::before, .kb-working .kb-live::after { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .kb-flow, .kb-working *, .kb-working::before, .kb-working .kb-live::after, .kb-commit .kb-dots i { animation: none !important; } }
 /* Cards grow from left to right: --grow is 0 for the last in the queue and 1 for the one about to be next */
 .kb-card { --grow: 1; width: calc(112px + 48px * var(--grow)); font-size: calc(10.5px + 2.5px * var(--grow)); flex: 0 0 auto;
            background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; line-height: 1.3;
@@ -203,6 +203,16 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 .kb-next .kb-card .kb-title { font-weight: 600; }
 /* The tunnel: a stone arch, rings rushing past, a light at the far end, and the road under the card */
 .kb-commit .kb-card { width: 200px; font-size: 15px; border: 2px solid var(--good); box-shadow: 0 3px 10px rgba(30,123,52,.18); }
+/* Preparing to commit: the fix on its way into To commit, with Senti's latest line under it, as in Being fixed */
+.kb-commit .kb-preparing { display: flex; flex-direction: column; gap: 6px; width: 220px; }
+.kb-commit .kb-preparing .kb-card { border-style: dashed; opacity: .85; }
+.kb-commit .kb-said { font-family: var(--mono); font-size: 11.5px; line-height: 1.45; color: var(--muted);
+                      display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.kb-commit .kb-said b { font-weight: 500; color: var(--good); }
+.kb-commit .kb-dots { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: middle; }
+.kb-commit .kb-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--good); animation: kb-dot 1.1s ease-in-out infinite; }
+.kb-commit .kb-dots i:nth-child(2) { animation-delay: .18s; }
+.kb-commit .kb-dots i:nth-child(3) { animation-delay: .36s; }
 .kb-empty { font-size: 12px; color: var(--muted); padding: 6px 2px; width: 110px; }
 .item .why-here { display: block; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
 .item .top .num { font-size: 17px; font-weight: 700; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -445,7 +455,13 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 .fix-queue p { margin: 0 0 4px; }
 .fix-queue ol { margin: 0 0 4px; padding-left: 24px; }
 .fix-queue li { overflow-wrap: anywhere; }
-.fix-queue .queue-tests { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.fix-queue .queue-tests { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+/* Tests for the queued fixes: a two-way switch; the side that holds for every queued fix is filled, and neither is when they differ */
+.tests-switch { display: inline-flex; border: 1px solid var(--accent); border-radius: 6px; overflow: hidden; }
+.tests-switch button { border: 0; border-radius: 0; margin: 0; padding: 4px 12px; background: transparent; color: var(--accent); cursor: pointer; }
+.tests-switch button:hover:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.tests-switch button + button { border-left: 1px solid var(--accent); }
+.tests-switch button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: default; opacity: 1; }
 .build { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px;
   overflow-wrap: anywhere; }
 .build[hidden] { display: none; }
@@ -1143,8 +1159,9 @@ function renderMoved() {
       }), '.');
   } else {
     const from = state.moved.from;
-    box.replaceChildren(number, ` has moved from ${tabName(from)} to ${tabName(state.tab)}, because its status changed, so this page followed it here. `,
-      link(`Back to ${tabName(from)}`, () => {
+    // The link only changes which tab the page shows: the finding stays where it is
+    box.replaceChildren(number, ` has moved from ${tabName(from)} to ${tabName(state.tab)}, because its status changed, so this page now shows the ${tabName(state.tab)} tab. `,
+      link(`Show the ${tabName(from)} tab`, () => {
         Object.assign(state, { tab: from, selected: null, kept: null, moved: null });
         render();
       }), '.');
@@ -1566,7 +1583,7 @@ function renderCodeElsewhere() {
     }));
 }
 
-// Messages with other Sentis about this finding (Ask Linked Sentis, matched by its key or a file in common): shown as text, nothing acts on them
+// Messages with other Sentis about this finding (Ask Linked Sentis, matched by its key or exactly the same files): shown as text, nothing acts on them
 function renderPeerAsks(f) {
   const asks = f.peer_asks || [];
   $('d-peer-asks').hidden = !asks.length;
@@ -1654,7 +1671,7 @@ function askText(f) {
   return `About ${what}. Have you seen this, or are you working on it? Anything you know about it would help.`;
 }
 
-// Sent with the message, so the other Senti can show it on its own finding: the same key, or a file in common. A security finding's key is left out, as it can say what the weakness is.
+// Sent with the message, so the other Senti can show it on its own finding: the same key, or exactly the same files. A security finding's key is left out, as it can say what the weakness is.
 function askAbout(f) {
   return { service: openService(), key: f.category === 'security' ? '' : f.key, files: f.files || [] };
 }
@@ -1970,13 +1987,11 @@ function renderFixQueue() {
                                        : `Prepared, staged one at a time when your working tree is free (${ready.length}): `,
                                      ...withFindingLinks(ready.map((f) => `#${f.id}`).join(', '))])] : []),
     queueBoard({ queued: queuePlaces(), running, ready, staging, staged: stagedAll }),
-    ...(queued.length ? [el('p', { className: 'sub' }, [`Queued: ${queued.length}, ${queuedTests(queued)}.`]),
+    ...(queued.length ? [el('p', { className: 'sub' }, [`Queued: ${queued.length}.`]),
                          el('p', { className: 'sub', textContent: state.overview?.fix_efficient
                            ? 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then findings that change the same files together, each group where its most important finding would be, then feature requests.'
                            : 'The order: a fix for a failing build first, then what you moved to the front (the latest first), then by your rating (Urgent, Important, Relevant), then by priority, then feature requests.' }),
-                         el('p', { className: 'queue-tests' }, [
-                           queueTestsButton('Fix all queued with tests', true, queued.every((f) => f.fix_tests !== 0)),
-                           queueTestsButton('Fix all queued without tests', false, queued.every((f) => f.fix_tests === 0))])] : []),
+                         queueTestsSwitch(queued)] : []),
     ...(ended.length ? [el('p', { className: 'sub', textContent: `So far: ${ended.join(', ')}` })] : []));
 }
 
@@ -2006,7 +2021,7 @@ function queueBoard({ queued, running, ready, staging, staged }) {
     return c;
   });
   const waitingLane = lane('kb-waiting', `Waiting (${after.length})`, waitingCards, 'Nothing else queued');
-  const prepared = [...(staging ? [staging] : []), ...ready];
+  const prepared = ready;
   const board = el('div', { className: 'kb', ariaLabel: 'The Fix this queue, from waiting to commit' }, [
     waitingLane, arrow(),
     lane('kb-next', 'Next', next ? [card(next, whyHere(next, queued))] : [], 'Nothing next'),
@@ -2014,32 +2029,47 @@ function queueBoard({ queued, running, ready, staging, staged }) {
     el('div', { className: `kb-lane kb-working ${running ? 'busy' : 'idle'}` }, [
       el('h4', {}, [el('span', { className: 'kb-live', ariaHidden: 'true' }), running ? 'Being fixed' : 'Being fixed · idle']),
       el('div', { className: 'kb-row' }, running ? [card(running, running.fix_tests === 0 ? 'Without tests' : 'With tests')] : [el('div', { className: 'kb-empty', textContent: 'Nothing being fixed' })]),
-      ...(running ? [tunnelSaid(running)] : []),
+      ...(running ? [saidBox(running, 'claude')] : []),
     ]),
-    ...(prepared.length ? [arrow(), lane('kb-prepared', `Prepared (${prepared.length})`, prepared.map((f) => card(f, f === staging ? 'Moving to To commit' : 'Waits for your working tree')), '')] : []),
+    ...(prepared.length ? [arrow(), lane('kb-prepared', `Prepared (${prepared.length})`, prepared.map((f) => card(f, 'Waits for your working tree')), '')] : []),
     arrow(),
-    lane('kb-commit', 'To commit', staged.map((f) => card(f, 'Commit or Discard it')), 'Nothing to commit'),
+    // A fix on its way in shows there already, with Senti's latest line, instead of Nothing to commit
+    lane('kb-commit', 'To commit', [...(staging ? [el('div', { className: 'kb-preparing' }, [card(staging, 'Preparing to commit'), saidBox(staging, 'senti')])] : []),
+                                    ...staged.map((f) => card(f, 'Commit or Discard it'))], 'Nothing to commit'),
   ]);
-  // The waiting lane scrolls; start at its right end, beside Next
-  requestAnimationFrame(() => { const row = waitingLane.querySelector('.kb-row'); row.scrollLeft = row.scrollWidth; });
+  // The board is drawn again on each refresh: keep where the person scrolled the board and its waiting lane to, else
+  // start the waiting lane at its right end, beside Next. Positions are kept as the distance from the right end, so the
+  // cards beside Next stay in view when the queue grows or shrinks.
+  const row = waitingLane.querySelector('.kb-row');
+  const kept = state.boardScroll || {};
+  const fromRight = (box) => box.scrollWidth - box.clientWidth - box.scrollLeft;
+  requestAnimationFrame(() => {
+    board.scrollLeft = kept.board === undefined ? 0 : board.scrollWidth - board.clientWidth - kept.board;
+    row.scrollLeft = kept.waiting === undefined ? row.scrollWidth : row.scrollWidth - row.clientWidth - kept.waiting;
+    board.addEventListener('scroll', () => { state.boardScroll = { ...state.boardScroll, board: fromRight(board) }; }, { passive: true });
+    row.addEventListener('scroll', () => { state.boardScroll = { ...state.boardScroll, waiting: fromRight(row) }; }, { passive: true });
+  });
   return board;
 }
 
-// Under the card in the tunnel: Claude's latest note on the fix being made (as under What Claude did), fetched again
-// at most every few seconds while it runs
+// Under the card in the tunnel, Claude's latest note on the fix being made (as under What Claude did); under the card
+// on its way into To commit, the latest line of its log, whoever wrote it, as Senti checks and stages it. Fetched again
+// at most every few seconds while it goes on.
 const TUNNEL_REFRESH_MS = 5000;
-function tunnelSaid(f) {
+function saidBox(f, who) {
   const box = el('div', { className: 'kb-said' });
-  const shown = state.tunnelSaid;
+  state.said = state.said || {};
+  const shown = state.said[who];
   const dots = () => el('span', { className: 'kb-dots', ariaHidden: 'true' }, [el('i'), el('i'), el('i')]);
-  const show = (text) => box.replaceChildren(el('b', { textContent: 'claude › ' }), text || 'starting', dots());
+  const show = (text) => box.replaceChildren(el('b', { textContent: `${who} › ` }), text || 'starting', dots());
   if (shown && shown.id === f.id) show(shown.text);
   if (shown && shown.id === f.id && Date.now() - shown.at < TUNNEL_REFRESH_MS) return box;
-  state.tunnelSaid = { id: f.id, text: shown && shown.id === f.id ? shown.text : '', at: Date.now() };
+  state.said[who] = { id: f.id, text: shown && shown.id === f.id ? shown.text : '', at: Date.now() };
   api(`/api/findings/${f.id}/fix-log`).then((steps) => {
-    const note = (steps || []).filter((step) => step.kind === 'note').pop();
-    state.tunnelSaid = { id: f.id, text: note ? note.text : '', at: Date.now() };
-    if (box.isConnected) show(state.tunnelSaid.text);
+    const latest = (steps || []).filter((step) => who === 'senti' || step.kind === 'note').pop();
+    const text = !latest ? '' : who === 'claude' ? latest.text : latest.text.split('\n').filter((line) => line.trim()).pop() || '';
+    state.said[who] = { id: f.id, text, at: Date.now() };
+    if (box.isConnected) show(text);
   }).catch(() => {});
   return box;
 }
@@ -2110,8 +2140,23 @@ function fixBuildButton() {
 // How the queued findings will be fixed: all with tests, all without, or how many of each
 function queuedTests(queued) {
   const fast = queued.filter((f) => f.fix_tests === 0).length;
-  return !fast ? 'all with tests' : fast === queued.length ? 'all without tests'
-    : `${queued.length - fast} with tests, ${fast} without`;
+  return `${queued.length - fast} run their tests and ${fast} do not`;
+}
+
+// Whether the queued fixes run their tests: a switch, not a setting for later. Pressing a side changes every fix queued
+// now; each keeps its place in the queue, and a fix queued later follows the Fix this button pressed for it. The side
+// that holds for all of them is filled; when they differ, neither is, and the line says how many do which.
+function queueTestsSwitch(queued) {
+  const fast = queued.filter((f) => f.fix_tests === 0).length;
+  const on = !fast ? true : fast === queued.length ? false : null;
+  const n = queued.length === 1 ? 'the queued fix' : `the ${queued.length} queued fixes`;
+  return el('div', { className: 'queue-tests' }, [
+    el('span', { textContent: `Tests for ${n}:` }),
+    el('span', { className: 'tests-switch', role: 'group', ariaLabel: `Tests for ${n}` }, [
+      queueTestsButton('Run tests', true, on === true, `Every fix queued now runs the tests that cover it`),
+      queueTestsButton('Skip tests', false, on === false, `Every fix queued now only compiles; CI runs the tests once you push`)]),
+    el('span', { className: 'sub', textContent: on === null ? `Mixed: ${queuedTests(queued)}.` : 'A fix you queue later follows the Fix this button you press for it.' }),
+  ]);
 }
 
 // Switches every queued finding to Fix this with or without tests; each keeps its place in the queue
@@ -2139,8 +2184,9 @@ function queueOrderButton() {
   return btn;
 }
 
-function queueTestsButton(label, tests, already) {
-  const btn = el('button', { type: 'button', textContent: label, disabled: already });
+function queueTestsButton(label, tests, already, title) {
+  const btn = el('button', { type: 'button', textContent: (already ? '✓ ' : '') + label, title, disabled: already });
+  btn.setAttribute('aria-pressed', String(already));
   btn.addEventListener('click', async () => {
     btn.disabled = true;
     try {

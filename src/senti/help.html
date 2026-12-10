@@ -111,7 +111,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     discarded the one before. Meanwhile Senti prepares up to ten of the next fixes in the background (<code>SENTINEL_FIX_AHEAD</code> in <code>.env</code>), so they are
     ready as soon as you are. If your code has moved on since one was prepared but none of your commits changed its files, it moves to To commit
     at once. If they did, Senti checks it still applies and compiles, and fixes it again if not. While a prepared fix is on its way into your working tree, it shows as
-    <strong>Moving to To commit</strong>.</li>
+    <strong>Moving to To commit</strong>, and on the queue board it shows in To commit already as <strong>Preparing to commit</strong>, with the latest line of what Senti is doing under it.</li>
   <li><strong>Move to front</strong>, under Fix this while the finding waits in the queue, has it fixed next.
     <strong>Remove from queue</strong> takes it out of the queue without fixing it, and throws away a fix Senti had
     prepared for it in the background. The finding keeps its comments and rating, and Fix this queues it again. A fix
@@ -126,7 +126,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     a script. Senti never runs it: To commit shows it, with the command to run it. Read it, run it, then Commit. The
     script stages what it changes, so it goes in the same commit.</li>
   <li><strong>Fix this without tests</strong> is the same, but faster. Claude adds the test scenarios and compiles,
-    but runs no tests; they run in the cloud (CI) once you push. The fix is marked "tests not run" until then.</li>
+    but runs no tests; they run in the cloud (CI) once you push. The fix is marked "tests not run" until then.
+    Under the queue, <strong>Tests for the queued fixes</strong> switches every fix queued now between <strong>Run tests</strong> and <strong>Skip tests</strong>, keeping their places. The side that holds for all of them is filled; when they differ, neither is, and it says how many do which. A fix queued later follows the Fix this button you press for it.</li>
   <li><strong>Should be fixed now</strong> says you think it is fixed. The finding moves to Done, and the analyst
     checks that its log errors dropped, and says so if not.</li>
   <li><strong>Rescan</strong> has Claude read the code the instance runs now and answer in one
