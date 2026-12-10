@@ -5,10 +5,13 @@ commit the instance runs now, the commits that changed the finding's files since
 signatures are still seen, and answers in one line kept with the finding. Read only, like Trace history: git log,
 show, blame and diff on the source, nothing else. When Claude finds it fixed in the code, the finding is marked
 fixed (Done on the page), with Claude's answer as the comment; any other answer leaves its status as it was.
+When Senti already knows the commit that fixed it, and the instance does not run that commit yet, it says so at once
+without asking Claude (fixed_after_running).
 """
 
 import json
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -114,6 +117,35 @@ def prompt(finding: dict, source: str, found_at: str, now_at: str, changes: list
     )
 
 
+FIXED_BY = re.compile(r"^(?:Already fixed:? by |Fixed at \S+ by )?([0-9a-f]{7,40})\b")  # Fix this's or Look again's answer
+
+
+def _is_ancestor(source: str, commit: str, of: str) -> bool:
+    return subprocess.run(["git", "-C", source, "merge-base", "--is-ancestor", commit, of],
+                          capture_output=True).returncode == 0
+
+
+def fixed_after_running(finding: dict, source: str, now_at: str) -> str | None:
+    """When Senti already knows the commit that fixed the finding (Fix this committed it or found it Already fixed, or
+    an earlier Look again named it) and that commit is in the checkout but not in the commit the instance runs, the
+    answer, in Look again's own form, without asking Claude: the code the instance runs still has the issue, and
+    saying only that would read as if the fix had not worked. None otherwise."""
+    if now_at == "HEAD":
+        return None
+    said = [finding.get("fix") if finding.get("fix_status") in ("committed", "skipped") else None, finding.get("recheck")]
+    for text in filter(None, said):
+        if text.startswith(("Already fixed", "Fixed at")) or finding.get("fix_status") == "committed":
+            if (m := FIXED_BY.match(text)) and _has_commit(source, m.group(1)) and _is_ancestor(source, m.group(1), "HEAD") \
+                    and not _is_ancestor(source, m.group(1), now_at):
+                out = subprocess.run(["git", "-C", source, "log", "-1", "--abbrev=9", "--date=short", "--format=%h|%ad|%an|%s",
+                                      m.group(1)], capture_output=True, text=True)
+                sha, date, author, subject = (out.stdout.strip().split("|", 3) + ["", "", ""])[:4]
+                return (f"Fixed at {_short(source, 'HEAD')} by {sha} ({date}, {author}): {subject}. The instance still "
+                        f"runs {now_at[:9]}, from before that change, so the code it runs still has the issue until it "
+                        "is deployed again.")
+    return None
+
+
 def command(config: Config, text: str) -> list[str]:
     source = config.obp_api_source
     tools = read_rules(source) + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
@@ -125,8 +157,10 @@ def command(config: Config, text: str) -> list[str]:
     ]
 
 
-def _start(config: Config, finding_id: int) -> str | None:
-    """Mark a finding as being looked at again and return the prompt, or None if that is already going."""
+def _start(config: Config, finding_id: int) -> tuple[str | None, str | None]:
+    """Mark a finding as being looked at again and return the prompt; or the answer, kept with the finding at once,
+    when Senti knows it was fixed after the commit the instance runs (fixed_after_running); or neither if a look is
+    already going."""
     starting = False
     store = Store(config.db_path)
     try:
@@ -137,16 +171,22 @@ def _start(config: Config, finding_id: int) -> str | None:
         starting = work.begin(LOOK_WORK, config.name, finding_id, started=now(), steps=0,
                               step="Reading the finding and the commits since")
         if not starting:
-            return None
+            return None, None
         source = config.obp_api_source
         found_at, (now_at, runs) = read_at(source, finding["evidence"]), what_runs(store, source)
+        if known := fixed_after_running(finding, source, now_at):
+            store.db.execute("UPDATE findings SET recheck = ?, recheck_status = 'done', rechecked_at = ? WHERE id = ?",
+                             (known, now(), finding_id))
+            store.commit()
+            work.end(LOOK_WORK, config.name, finding_id)
+            return None, known
         files = json.loads(finding["files"])
         ahead = changes_since(source, now_at, "HEAD", files) if now_at != "HEAD" else []
         text = prompt(finding, source, found_at, now_at, changes_since(source, found_at, now_at, files),
                       still_seen(store, json.loads(finding["signature_ids"])), runs, ahead)
         store.db.execute("UPDATE findings SET recheck_status = 'running' WHERE id = ?", (finding_id,))
         store.commit()
-        return text
+        return text, None
     except BaseException:
         if starting:
             work.end(LOOK_WORK, config.name, finding_id)
@@ -157,7 +197,11 @@ def _start(config: Config, finding_id: int) -> str | None:
 
 def recheck(config: Config, finding_id: int) -> dict:
     """Start looking at a finding again, unless that is already going. The answer is kept with the finding."""
-    if text := _start(config, finding_id):
+    text, known = _start(config, finding_id)
+    if known:
+        mark_if_fixed(config, finding_id, known)
+        return {"recheck_status": "done", "recheck": known, "recheck_progress": None}
+    if text:
         threading.Thread(target=_look_and_mark, args=(config, finding_id, text), daemon=True,
                          name=f"recheck-{config.name}-{finding_id}").start()
     return {"recheck_status": "running", "recheck_progress": progress(config.name, finding_id)}
@@ -248,7 +292,9 @@ def look_and_mark(config: Config, finding_id: int) -> bool:
     """Look again at one finding, here and now; mark it fixed if Claude finds it fixed. True if so. A failure is
     logged, not raised, so one finding does not stop the others."""
     try:
-        text = _start(config, finding_id)
+        text, known = _start(config, finding_id)
+        if known:
+            return mark_if_fixed(config, finding_id, known)
         return _look_and_mark(config, finding_id, text) if text else False
     except Exception as e:
         logger.warning("Looking again at finding %s (%s) failed: %s", finding_id, config.name, e)

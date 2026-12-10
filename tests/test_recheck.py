@@ -68,7 +68,7 @@ def test_looking_again_at_the_security_findings_to_review_moves_the_fixed_ones_t
     store.commit()
     store.close()
     looked = []
-    monkeypatch.setattr(recheck, "_start", lambda cfg, fid: f"prompt {fid}")
+    monkeypatch.setattr(recheck, "_start", lambda cfg, fid: (f"prompt {fid}", None))
     monkeypatch.setattr(recheck, "_look", lambda cfg, fid, text: looked.append(fid) or (
         "Fixed at abc by abc (2026-10-12, Ada): it checks." if fid == ids["fixed"] else "Still an issue at abc: no check."))
     monkeypatch.setattr(recheck.threading, "Thread",
@@ -131,4 +131,35 @@ def test_the_page_never_says_an_instance_that_does_not_answer_runs_a_commit(conf
     store.db.execute("UPDATE deployments SET last_seen = ?", (now() - RUNNING_SECONDS - 60,))
     shown = web.running_commit(store, config)
     assert shown["running"] is False and shown["last_seen"] and store.running_deployment() is None
+    store.close()
+
+
+def test_a_fix_senti_knows_of_that_the_instance_does_not_run_yet_is_spelt_out_without_asking_claude(config, tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = replace(config, obp_api_source=str(repo))
+    rev = lambda ref: subprocess.run(["git", "-C", str(repo), "rev-parse", ref], capture_output=True, text=True).stdout.strip()
+    running = rev("HEAD")
+    (repo / "A.scala").write_text("one\nfixed\nthree\n")
+    git(repo, "commit", "-qam", "Check the view", author="Simon <s@example.com>")
+    fixing = rev("HEAD")[:9]
+    store = Store(cfg.db_path)
+    fid = finding(store)
+    store.db.execute("UPDATE findings SET fix_status = 'skipped', fix = ? WHERE id = ?",
+                     (f"Already fixed: by {fixing} (2026-12-07, Simon): it checks the view.", fid))
+    store.db.execute("INSERT INTO deployments (git_commit, first_seen, last_seen) VALUES (?, 1, strftime('%s','now'))", (running,))
+    store.commit()
+    store.close()
+    monkeypatch.setattr(recheck, "run_claude", lambda *a: (_ for _ in ()).throw(AssertionError("Claude is not asked")))
+    answer = recheck.recheck(cfg, fid)
+    assert answer["recheck_status"] == "done" and not recheck.is_running(cfg.name, fid)
+    assert answer["recheck"].startswith(f"Fixed at {fixing} by {fixing} (")
+    assert "Simon): Check the view. The instance still runs " + running[:9] in answer["recheck"]
+    store = Store(cfg.db_path)
+    row = store.db.execute("SELECT recheck, recheck_status, status FROM findings WHERE id = ?", (fid,)).fetchone()
+    assert row["recheck"] == answer["recheck"] and row["recheck_status"] == "done" and row["status"] == "fixed"
+    # Once the instance runs the fix, Claude is asked again, as for any other finding
+    store.db.execute("UPDATE deployments SET git_commit = ?", (rev("HEAD"),))
+    store.commit()
+    assert recheck.fixed_after_running(dict(store.db.execute("SELECT * FROM findings WHERE id = ?", (fid,)).fetchone()),
+                                       str(repo), rev("HEAD")) is None
     store.close()

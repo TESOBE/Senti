@@ -67,8 +67,17 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <ul>
   <li>Each service has a <strong>Focus</strong> box under its row at the top of the page. Write in your own words what Senti should look at first, for example "consents and payments" or "slow account lists", and press <strong>Save</strong>. It applies to every instance of that service.</li>
   <li>Every analysis of the service is told your focus. The analyst looks into what it names first, and marks each finding that falls within it. On OBP-API, the source review is told it too.</li>
-  <li>A finding within your focus has its priority raised by half (× 1.5) and shows <strong>In your focus</strong>. Its impact and confidence are still judged on their merits.</li>
+  <li>A finding within your focus has its priority raised by half (× 1.5, which you can change on the <a href="/settings">Settings</a> page) and shows <strong>In your focus</strong>. Its impact and confidence are still judged on their merits.</li>
   <li>Saving a new focus clears these marks, because they were judged against the old one. The next analysis marks the findings again. Save an empty box to have no focus.</li>
+</ul>
+</section>
+<section id="settings">
+<h1>Settings</h1>
+<ul>
+  <li>A finding's priority is its impact times Senti's confidence in it, divided by the effort to fix it, times a weight for its trend (new, rising, steady or falling). A problem that needs someone else's id has its priority lowered, and one within your focus has it raised.</li>
+  <li>The <a href="/settings">Settings</a> page has a slider for each of these weights. Moving one shows how the order of the open findings would change; nothing changes until you press <strong>Save</strong>. Saving works out every finding's priority again, on every service.</li>
+  <li>The priority decides the order findings are shown and fixed in, and which reach the digest, so a change can bring findings into the digest or take them out. What Senti learns from your responses to each category still applies on top.</li>
+  <li><strong>Back to Senti's defaults</strong> puts every slider back where Senti started; it still needs <strong>Save</strong>.</li>
 </ul>
 </section>
 <section id="buttons">
@@ -132,8 +141,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     checks that its log errors dropped, and says so if not.</li>
   <li><strong>Rescan</strong> has Claude read the code the instance runs now and answer in one
     line. If Claude finds it fixed, naming the commit that fixed it, the finding moves to Done. Any other answer
-    changes nothing. It reads the deployed commit, so a fix you have committed but not deployed still shows as an
-    issue.</li>
+    changes nothing. It reads the deployed commit. When Senti already knows the commit that fixed the finding (Fix this committed it or found it Already fixed) and the instance does not run it yet, Rescan says so at once, naming that commit and the one the instance runs, without asking Claude.</li>
   <li>If <strong>Fix this</strong> finds that a commit has already fixed the problem, it changes nothing and moves
     the finding to Done, naming that commit.</li>
 </ul>
