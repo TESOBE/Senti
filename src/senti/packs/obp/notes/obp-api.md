@@ -4,3 +4,4 @@
 - The Telemetry counts requests per operation id (`obp.api.endpoint.requests`) and calls to the connector per method (`obp.api.connector.calls`, failures tagged). The metrics are OBP-API's own record of every API call: count, response times, distinct users and consumers.
 - Important paths: authentication, consents, payments and account access.
 - 4xx responses logged as warnings because a client sent bad input are expected, not a finding, unless OBP-API handles them wrongly.
+- Hard to reach, on OBP-API: a problem that needs an id of another user's or bank's object (an account, customer, consent, collection, message...) that the attacker cannot list or see through the API; or a Role (Entitlement or Scope) that only administrators are given.

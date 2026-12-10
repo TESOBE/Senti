@@ -510,6 +510,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     <a class="help-link" id="resilience-link" href="/resilience" title="How well the code resists careless changes: its score, parts and trend">Resilience</a>
     <a class="help-link" href="/changes">Changes</a>
     <a class="help-link" href="/setup">Setup</a>
+    <a class="help-link" href="/settings" title="How much each part of a finding counts towards its priority">Settings</a>
     <a class="help-link" href="/help">Help</a>
     <button type="button" id="theme"></button>
   </div>
@@ -601,9 +602,9 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <div class="peer-claim" id="d-peer-asks" data-testid="peer-asks" hidden></div>
       <h3>Evidence</h3><p id="d-evidence"></p>
       <h3>Why it happens</h3><p id="d-hypothesis"></p>
+      <h3>Suggested change</h3><p id="d-fix"></p>
       <h3 id="d-where">Related files</h3><ul class="files" id="d-files"></ul>
       <div id="d-lines" data-testid="code-lines"></div>
-      <h3>Suggested change</h3><p id="d-fix"></p>
       <h3>History</h3>
       <div class="history">
         <div class="introduced" id="d-introduced" hidden></div>
@@ -1259,7 +1260,7 @@ function render() {
       el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && !state.from ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
                                          TREND[f.trend] || f.trend, '·', statusLabel(f),
                                          ...(f.rating && !state.tab.startsWith('rated-') ? ['·', RATED_LABEL[f.rating]] : []),
-                                         ...(f.needs_id ? ['·', 'Needs a guessed id'] : []),
+                                         ...(f.hard_to_reach ? ['·', 'Hard to reach'] : []),
                                          ...(f.in_focus ? ['·', 'In your focus'] : []),
                                          ...(f.fix_tests === 0 && f.fix_status ? ['·', 'Tests not run'] : []),
                                          ...(f.fix_status ? ['·', FIX_STATUS[f.fix_status] || f.fix_status] : [])]
@@ -2420,22 +2421,23 @@ $('trace-btn').addEventListener('click', async () => {
   }
 });
 
-// The finding as text for the agent working on it: what, why, where, the change, and when it came in. No scores.
-function findingText(f) {
-  const commits = f.evidence_commits || {};
-  const evidence = (f.evidence || '').replace(/\b[0-9a-f]{7,40}\b/g,
-    (sha) => commits[sha] ? `${sha.slice(0, 9)} (${daysAgo(commits[sha].ts)})` : sha);  // a commit: short, and how old
-  return [
-    `# ${f.title}`,
-    `Senti finding #${f.id} (${f.key}), ${f.category}, on ${state.instance}`,
-    ...(f.summary ? ['', f.summary] : []),
-    '', '## Evidence', evidence,
-    '', '## Why it happens', f.hypothesis,
-    '', '## Where', ...f.files.map((x) => `- ${x}`),
-    '', '## Suggested change', f.suggested_fix,
-    ...(f.introduced ? ['', '## History', f.introduced] : []),
-    ...(f.recheck ? ['', '## Still an issue?', f.recheck] : []),
-  ].join('\n');
+// Everything the open item shows, as the person reads it: buttons, form fields and hidden parts are left out.
+// innerText needs the page's layout to keep the line breaks, so the copy is laid out off screen for a moment.
+function pageText(f) {
+  const copy = $('detail').cloneNode(true);
+  copy.querySelectorAll('button, textarea, input, select, svg, [hidden], .ask-box').forEach((node) => node.remove());
+  copy.removeAttribute('id');
+  copy.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+  const holder = el('div', {});
+  holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:900px;';
+  holder.append(copy);
+  document.body.append(holder);
+  try {
+    const text = copy.innerText.replace(/\n{3,}/g, '\n\n').trim();
+    return `Senti finding #${f.id} (${f.key}), ${f.category}, on ${state.instance}\n\n${text}`;
+  } finally {
+    holder.remove();
+  }
 }
 
 const COPY_ICON = $('copy-btn').innerHTML;
@@ -2444,7 +2446,7 @@ $('copy-btn').addEventListener('click', async () => {
   const f = state.findings.find((x) => x.id === state.selected);
   if (!f) return;
   try {
-    await navigator.clipboard.writeText(findingText(f));
+    await navigator.clipboard.writeText(pageText(f));
     setStatus(`Copied #${f.id} for the agent.`);
     // The icon turns into a green tick for a moment, where you clicked: the status line is further down
     const btn = $('copy-btn');
@@ -2582,13 +2584,20 @@ const typing = () => {
   const a = document.activeElement;
   return Boolean(a && (a.matches('textarea, input, select') || a.isContentEditable));
 };
+// Text the person has selected, for example to copy it: a refresh would redraw the page and lose the selection
+const selecting = () => {
+  const s = window.getSelection();
+  return Boolean(s && !s.isCollapsed && s.toString().trim());
+};
 function renderUnlessTyping() {
-  if (typing()) { renderWaiting = true; return; }
+  if (typing() || selecting()) { renderWaiting = true; return; }
   renderWaiting = false;
   render();
 }
 const renderIfWaiting = () => setTimeout(() => { if (renderWaiting) renderUnlessTyping(); }, 0);
 document.addEventListener('focusout', renderIfWaiting);
+// a refresh that waited for a selection happens once the selection is gone
+document.addEventListener('selectionchange', () => { if (renderWaiting && !selecting()) renderIfWaiting(); });
 
 async function load() {
   try {

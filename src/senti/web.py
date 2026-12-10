@@ -24,7 +24,7 @@ from importlib.resources import files
 
 import httpx
 
-from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience,
+from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience, scoring,
                setup_page, sonar, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
@@ -579,6 +579,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._send(HTTPStatus.OK, page("make-observation.html"), "text/html; charset=utf-8")
             if path == "/features":
                 return self._send(HTTPStatus.OK, page("features.html"), "text/html; charset=utf-8")
+            if path == "/settings":
+                return self._send(HTTPStatus.OK, page("settings.html"), "text/html; charset=utf-8")
             if path == "/goals":
                 return self._send(HTTPStatus.OK, page("goals.html"), "text/html; charset=utf-8")
             if path == GOALS_PATH:
@@ -642,6 +644,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 environments = environment_order(configs)
                 return self._json(HTTPStatus.OK, [self._with_store(c, lambda s, c=c: instance_status(s, c, environments))
                                                   for c in configs])
+            if path == "/api/scoring":  # how much each part of a finding counts towards its priority (Settings)
+                return self._json(HTTPStatus.OK, scoring.page_data(configs))
             if path == "/api/focus":  # what the person wants Senti to focus on, by service
                 return self._json(HTTPStatus.OK, {"focus": focus.all_of(configs), "max_length": focus.MAX_LENGTH})
             if path == "/api/preferences":  # learned from the responses on every instance of this one's kind
@@ -743,6 +747,14 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._json(HTTPStatus.CONFLICT if result.get("error") else HTTPStatus.OK, result)
             if path == "/api/focus":
                 return self._save_focus()
+            if path == "/api/scoring":
+                if (body := self._body()) is None:
+                    return
+                try:
+                    scoring.save(configs, body.get("weights"))
+                except ValueError as e:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+                return self._json(HTTPStatus.OK, scoring.page_data(configs))
             if path == "/api/preferences/forget":
                 if config := self._instance():
                     preferences.forget(configs, config.kind)

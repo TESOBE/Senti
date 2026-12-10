@@ -102,15 +102,12 @@ finding nothing is the usual, good result.
      "confidence": 0.5,
      "effort": 1,
      "trend": "new",
-     "needs_id": false,
+     "hard_to_reach": false,
      "in_focus": false
    }
    ```
 
-   - `needs_id`: true when using the problem needs an id of another user's or bank's object (an account, customer,
-     consent, collection...) that the attacker cannot list or see through the API, so must guess or obtain it
-     elsewhere; false when it works without one, or the id is easy to come by (listed to them, in a response they
-     can get, sequential). Such findings are fixed later: their priority is lowered.
+   - `hard_to_reach`: true when using the problem needs something an attacker is unlikely to have: an id of another person's data that is never shown to them, so they must guess it or get it elsewhere; rights an ordinary user does not get; access to the internal network or the machine; an unusual configuration; or winning a narrow race. False when anyone who can reach the service can use it, or what it needs is easy to come by (an id listed to them, in a response they can get, sequential; a right any user is given). Such findings are fixed later: their priority is lowered. Being hard to reach is not a defence, so still report the problem with its full `impact`.
 
    - `in_focus`: when the prompt gives the person's focus or goals for the service, true when the finding falls
      within the focus, stands in the way of a goal or would move towards one, false when not; leave it out when
