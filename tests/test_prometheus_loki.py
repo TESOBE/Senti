@@ -221,6 +221,18 @@ def test_senti_toml_names_sources_servers_and_selectors(config, tmp_path, monkey
     assert obp.sources == ("obp", "prometheus") and obp.prometheus_url == "http://prom:9090"
 
 
+def test_obp_api_settings_given_plainly_apply_only_to_obp_api(config, tmp_path, monkeypatch):
+    # the plain values are OBP-API's; another kind takes them only prefixed
+    monkeypatch.setenv("SENTINEL_IGNORE_REGEX", "system/log-cache")
+    monkeypatch.setenv("SENTINEL_TELEMETRY_PREFIXES", "obp.api.")
+    (tmp_path / "senti.toml").write_text(SETUP)
+    shop, obp = Config.all_from_env()
+    assert (shop.telemetry_prefixes, shop.ignore_regex) == ([], "")
+    assert (obp.telemetry_prefixes, obp.ignore_regex) == (["obp.api."], "system/log-cache")
+    monkeypatch.setenv(shop.env_prefix + "SENTINEL_IGNORE_REGEX", "health")
+    assert Config.from_env(shop.name).ignore_regex == "health"
+
+
 @pytest.mark.parametrize("change, error", [
     (lambda t: t.replace('loki = \'{app="shop"}\'\n', ""), "its service reads loki"),
     (lambda t: t.replace('[loki]\nurl = "http://loki:3100"\n', ""), r"\[loki\] url is missing"),

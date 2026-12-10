@@ -13,7 +13,7 @@ Explorer II, the API Manager, the Portal, Cohort, OBP-OIDC, the Sandbox Populato
 reached. Each becomes an instance of its own, named <instance>-<app> (local-explorer), with its own database and
 digests. It uses its OBP-API instance's settings, OIDC client included, except SENTINEL_TELEMETRY_PREFIXES and
 SENTINEL_IGNORE_REGEX, which are written for OBP-API: an app takes those only prefixed with its own name
-(LOCAL_EXPLORER_SENTINEL_IGNORE_REGEX). Its source is EXPLORER_SOURCE (API Explorer II), FRONTEND_SOURCE
+(LOCAL_EXPLORER_SENTINEL_IGNORE_REGEX), and so does an instance in senti.toml of a service of another kind. Its source is EXPLORER_SOURCE (API Explorer II), FRONTEND_SOURCE
 (OBP-Frontend, for the API Manager, the Portal, Cohort, the Sandbox Populator and Conformator), OIDC_SOURCE (OBP-OIDC),
 OPEY_SOURCE (Opey II) or MCP_SOURCE (OBP-MCP),
 shared by all instances.
@@ -271,13 +271,19 @@ class Config:
         named = name != DEFAULT_INSTANCE
         # An app's own settings, then its OBP-API instance's, then the plain ones
         prefixes = [_prefix(name), _prefix(parent)] if is_app else [_prefix(name)]
+        # With senti.toml: the OBP-API instance (an app's parent), its service, and the app's service if listed
+        setup = current_setup()
+        listed = setup.instance(parent or name) if setup else None
+        obp_service = setup.service(listed.service) if listed else None
+        # Another kind of service takes OBP-API's own settings only prefixed with its name
+        own_only = is_app or (obp_service is not None and obp_service.kind != OBP_API)
 
         def setting(key: str) -> str | None:
             """The setting `key` is read from: prefixed with this instance's name, its OBP-API instance's, or plain."""
             if not named:
                 return key if key in os.environ else None
             for i, prefix in enumerate(prefixes + [""]):
-                if i > 0 and (key in OWN_PER_INSTANCE or (is_app and key in OBP_API_ONLY)):
+                if i > 0 and (key in OWN_PER_INSTANCE or (own_only and key in OBP_API_ONLY)):
                     break
                 if prefix + key in os.environ:
                     return prefix + key
@@ -292,10 +298,6 @@ class Config:
         # Senti itself has no url in senti.toml: its instance is at Senti's own page
         ui_host, ui_port = env("SENTINEL_UI_HOST", "127.0.0.1"), int(env("SENTINEL_UI_PORT", "8765"))
         own_url = f"http://{ui_host}:{ui_port}"
-        # With senti.toml: the OBP-API instance (an app's parent), its service, and the app's service if listed
-        setup = current_setup()
-        listed = setup.instance(parent or name) if setup else None
-        obp_service = setup.service(listed.service) if listed else None
         app_service = setup.service(known[app].service) if setup and is_app else None
         credentials = listed.credentials if listed else ""
 
