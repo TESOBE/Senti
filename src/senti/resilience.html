@@ -390,7 +390,7 @@ document.getElementById('probe').addEventListener('click', async () => {
     }
     await load();
     // Not while an Address this form is open: reloading would throw away what the person is writing
-    setInterval(() => { if (!document.querySelector('.address form')) load().catch(() => {}); }, 30000);
+    setInterval(() => { if (!document.querySelector('.address form') && window.getSelection().isCollapsed) load().catch(() => {}); }, 30000);
   } catch (e) {
     document.getElementById('now').replaceChildren(el('p', { textContent: `Could not load the Resilience score: ${e.message}` }));
   }

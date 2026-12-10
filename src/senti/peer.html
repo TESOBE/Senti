@@ -188,7 +188,8 @@ $('write').addEventListener('submit', async (event) => {
 
 // Peers' messages arrive with Senti's check of the channel every two minutes
 load().catch((e) => { $('lead').textContent = `Could not load this Senti: ${e.message}`; });
-setInterval(() => load().catch(() => {}), 60000);
+// not while the person has text selected: the refresh would lose it
+setInterval(() => { if (window.getSelection().isCollapsed) load().catch(() => {}); }, 60000);
 </script>
 </body>
 </html>
