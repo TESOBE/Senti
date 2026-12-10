@@ -513,10 +513,16 @@ def asks() -> list[dict]:
 
 
 def asks_on(item: dict, service: str, asked: list[dict]) -> list[dict]:
-    """The messages about a finding of `service`: the same key, or a file in common, as with claim_on. Shown on the finding; nothing acts on them."""
+    """The messages about a finding of `service`: the same key, or exactly the same files (a security finding is asked about without its key). One file in common is not enough, as many findings share a big file. Shown on the finding; nothing acts on them."""
     files = set(_files(json.dumps(item.get("files") or [])))
-    return [{k: a[k] for k in ("peer", "user_id", "direction", "at", "text")} for a in asked
-            if a["service"] == service and ((a["key"] and a["key"] == item.get("key")) or files & set(a["files"]))][:5]
+
+    def about_this(a: dict) -> bool:
+        if a["service"] != service:
+            return False
+        if a["key"] and a["key"] == item.get("key"):
+            return True
+        return bool(files) and files == set(a["files"])
+    return [{k: a[k] for k in ("peer", "user_id", "direction", "at", "text")} for a in asked if about_this(a)][:5]
 
 
 def claim_on(item: dict, service: str, claimed: list[dict]) -> dict | None:

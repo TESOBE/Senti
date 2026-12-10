@@ -257,11 +257,15 @@ def test_a_question_about_a_finding_carries_what_the_other_senti_knows_it_by(con
     asked_both_ways = sc.asks()
     assert [(a["direction"], a["key"], a["files"]) for a in asked_both_ways] == [
         ("out", "accounts-bank", ["obp-api/src/A.scala"]), ("in", "", ["7", "obp-api/src/B.scala"])]
-    # Matched by the same key, or by a file in common, and only for the same service
+    # Matched by the same key, or by exactly the same files (a security finding is asked about without its key), and only for the same service
     by_key = sc.asks_on({"key": "accounts-bank", "files": []}, "obp-api", asked_both_ways)
     assert [(a["direction"], a["peer"]) for a in by_key] == [("out", "Hongwei")]
-    by_file = sc.asks_on({"key": "other", "files": ["obp-api/src/B.scala:40"]}, "obp-api", asked_both_ways)
-    assert [(a["direction"], a["text"]) for a in by_file] == [("in", "Have you seen this?")]
+    by_files = sc.asks_on({"key": "other", "files": ["obp-api/src/B.scala:40", "7"]}, "obp-api", asked_both_ways)
+    assert [(a["direction"], a["text"]) for a in by_files] == [("in", "Have you seen this?")]
+    # Another finding in the same file is not what was asked about: neither the message sent nor the one received shows on it
+    assert [a["direction"] for a in sc.asks_on({"key": "", "files": ["obp-api/src/A.scala:12"]}, "obp-api", asked_both_ways)] == ["out"]
+    assert sc.asks_on({"key": "other", "files": ["obp-api/src/A.scala:900", "obp-api/src/D.scala"]}, "obp-api", asked_both_ways) == []
+    assert sc.asks_on({"key": "other", "files": ["obp-api/src/B.scala:40", "obp-api/src/C.scala"]}, "obp-api", asked_both_ways) == []
     assert sc.asks_on({"key": "accounts-bank", "files": []}, "api-explorer", asked_both_ways) == []
 
 
