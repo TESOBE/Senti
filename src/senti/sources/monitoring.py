@@ -36,7 +36,12 @@ class MonitoringSource(Source):
 
     def _get(self, path: str, params: dict | None = None) -> dict:
         url = f"{self.config.obp_base_url}/monitoring/{path}"
-        response = self.http.get(url, params=params)
+        try:  # name the url, and say the service may be down when nothing answers
+            response = self.http.get(url, params=params)
+        except httpx.ConnectError as e:
+            raise RuntimeError(f"GET {url} failed: {e}. Is the service running on this machine?") from e
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"GET {url} failed: {e}") from e
         if response.status_code != 200:
             raise RuntimeError(f"GET {url} failed ({response.status_code}): {response.text[:300]}")
         return response.json()

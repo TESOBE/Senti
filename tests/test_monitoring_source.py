@@ -94,3 +94,17 @@ def test_a_node_that_does_not_answer_is_a_failed_poll_not_a_crash(config, tmp_pa
     broken = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503, text="starting")))
     with pytest.raises(RuntimeError, match=r"failed \(503\)"):
         MonitoringSource(cfg, broken).logs("error", 10)
+
+
+def test_a_node_that_is_not_running_is_named_with_its_url_and_a_hint(config):
+    cfg = replace(config, sources=("monitoring",), obp_base_url="http://127.0.0.1:18089", log_levels=["error"])
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    down = httpx.Client(transport=httpx.MockTransport(refuse))
+    with pytest.raises(RuntimeError) as failed:
+        MonitoringSource(cfg, down).telemetry()
+    message = str(failed.value)
+    assert "GET http://127.0.0.1:18089/monitoring/telemetry failed: Connection refused" in message
+    assert "Is the service running on this machine?" in message
