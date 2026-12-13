@@ -50,7 +50,7 @@ def test_saving_weights_works_out_every_findings_priority_again_on_every_instanc
 
 
 @pytest.mark.parametrize("weights", [None, {"impact": 1}, {**DEFAULT_WEIGHTS, "impact": 9},
-                                     {**DEFAULT_WEIGHTS, "in_focus": "high"}, {**DEFAULT_WEIGHTS, "hard_to_reach": True}])
+                                     {**DEFAULT_WEIGHTS, "in_focus": "high"}, {**DEFAULT_WEIGHTS, "obscurity_only": True}])
 def test_weights_must_each_be_sent_within_their_range(config, weights):
     with pytest.raises(ValueError):
         scoring.save([config], weights)

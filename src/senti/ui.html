@@ -113,6 +113,8 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 /* A feature request or observation (kind) shows its own detail (#d-item) in place of a finding's */
 #detail.item .finding-only { display: none !important; }
 #detail:not(.item) #d-item { display: none; }
+/* while Copy reads the item's text (pageText), its controls are left out */
+#detail.copying button, #detail.copying textarea, #detail.copying input, #detail.copying select, #detail.copying .ask-box { display: none !important; }
 #detail.feature .not-feature { display: none !important; }
 #d-item .text { white-space: pre-wrap; }
 #d-item textarea, #d-item input[type=text] { width: 100%; box-sizing: border-box; font: inherit; }
@@ -810,6 +812,9 @@ const statusLabel = (f) => f.status === 'suggested' && f.first_suggested
   ? `Suggested to you on ${new Date(f.first_suggested * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
   : STATUS[f.status] || f.status;
 const TREND = { new: 'New', rising: 'Rising', stable: 'Stable', falling: 'Falling' };
+// how easy an attack using the problem is to attempt (reach.py, store.EASES)
+const EASE = { very_easy: 'Very easy to attempt: no login', easy: 'Easy to attempt: any login',
+               harder: 'Harder to attempt: needs a Role', hard: 'Hard to attempt: needs administrator or inside access' };
 const STATUS = { suggested: 'Suggested to you', open: 'Not suggested yet', later: 'Snoozed', accepted: 'Accepted', acted: 'Some action taken',
                  fixed: 'Fixed', dismissed: 'Dismissed' };
 const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', ready: 'Fix prepared, waiting its turn', staging: 'Moving to To commit', staged: 'Fix staged', committed: 'Fix committed',
@@ -1258,9 +1263,11 @@ function render() {
       el('div', { className: 't' }, breakAfterSlashes(f.title)),
       ...(place >= 0 ? [el('span', { className: 'why-here', textContent: whyHere(f, places) })] : []),
       el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && !state.from ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
-                                         TREND[f.trend] || f.trend, '·', statusLabel(f),
+                                         // a trend only means something for a problem seen in log messages
+                                         ...((f.signature_ids || []).length ? [TREND[f.trend] || f.trend, '·'] : []), statusLabel(f),
                                          ...(f.rating && !state.tab.startsWith('rated-') ? ['·', RATED_LABEL[f.rating]] : []),
-                                         ...(f.hard_to_reach ? ['·', 'Hard to reach'] : []),
+                                         ...(f.easy_to_attempt ? ['·', EASE[f.easy_to_attempt] || f.easy_to_attempt] : []),
+                                         ...(f.obscurity_only ? ['·', 'Protected only by obscurity'] : []),
                                          ...(f.in_focus ? ['·', 'In your focus'] : []),
                                          ...(f.fix_tests === 0 && f.fix_status ? ['·', 'Tests not run'] : []),
                                          ...(f.fix_status ? ['·', FIX_STATUS[f.fix_status] || f.fix_status] : [])]
@@ -2421,22 +2428,17 @@ $('trace-btn').addEventListener('click', async () => {
   }
 });
 
-// Everything the open item shows, as the person reads it: buttons, form fields and hidden parts are left out.
-// innerText needs the page's layout to keep the line breaks, so the copy is laid out off screen for a moment.
+// Everything the open item shows, as the person reads it: buttons and form fields are left out, and so is
+// whatever the page's rules hide. It reads the item in place, with the copying class hiding the controls for
+// the moment it takes: a copy elsewhere would lose the rules that hide the parts of other kinds of item.
 function pageText(f) {
-  const copy = $('detail').cloneNode(true);
-  copy.querySelectorAll('button, textarea, input, select, svg, [hidden], .ask-box').forEach((node) => node.remove());
-  copy.removeAttribute('id');
-  copy.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
-  const holder = el('div', {});
-  holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:900px;';
-  holder.append(copy);
-  document.body.append(holder);
+  const detail = $('detail');
+  detail.classList.add('copying');
   try {
-    const text = copy.innerText.replace(/\n{3,}/g, '\n\n').trim();
+    const text = detail.innerText.replace(/\n{3,}/g, '\n\n').trim();
     return `Senti finding #${f.id} (${f.key}), ${f.category}, on ${state.instance}\n\n${text}`;
   } finally {
-    holder.remove();
+    detail.classList.remove('copying');
   }
 }
 

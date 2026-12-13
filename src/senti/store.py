@@ -154,8 +154,10 @@ CREATE TABLE IF NOT EXISTS findings (
     reply_to      TEXT,                    -- that comment
     reply_status  TEXT,                    -- running | done | failed
     replied_at    INTEGER,
-    hard_to_reach INTEGER,                 -- 1: using the problem needs something an attacker is unlikely to have
-                                           -- (reach.py); lowers the priority (HARD_TO_REACH_WEIGHT). NULL: not judged yet
+    easy_to_attempt TEXT,                  -- how easy an attack using the problem is to attempt: very_easy | easy |
+                                           -- harder | hard (reach.py, EASES). NULL: not judged yet
+    obscurity_only INTEGER,                -- 1: only an id or address the attacker is never shown stands in the way
+                                           -- (reach.py). NULL: not judged yet
     in_focus      INTEGER                  -- 1: within the person's focus for the service (focus.py); raises the
                                            -- priority (FOCUS_WEIGHT). NULL: not judged against the current focus
 );
@@ -352,7 +354,17 @@ def now() -> int:
     return int(time.time())
 
 
-HARD_TO_REACH_WEIGHT = 0.3  # a problem only an attacker with something they are unlikely to have can use comes later
+# How easy an attack using a problem is to attempt, judged by reach.py: what the attacker needs at least. The easier,
+# the sooner the problem comes. Each level has its weight (a slider on the Settings page); not judged yet counts as 1.
+EASES = {
+    "very_easy": ("Very easy to attempt: no login", 2.0),
+    "easy": ("Easy to attempt: any login", 1.5),
+    "harder": ("Harder to attempt: needs a Role", 0.7),
+    "hard": ("Hard to attempt: needs administrator rights or access inside the network", 0.3),
+}
+# A problem that only an id or address the attacker is never shown protects. That is weak protection, so it lowers
+# the priority only a little.
+OBSCURITY_ONLY_WEIGHT = 0.8
 FOCUS_WEIGHT = 1.5  # a problem within what the person asked Senti to focus on comes sooner
 
 # How much each part of a finding counts towards its priority, as the Settings page can change them (scoring.py).
@@ -361,14 +373,25 @@ FOCUS_WEIGHT = 1.5  # a problem within what the person asked Senti to focus on c
 SCORING = "scoring"  # state key: {"weights": {...}, "saved_at": ...}
 DEFAULT_WEIGHTS = {"impact": 1.0, "confidence": 1.0, "effort": 1.0,
                    **{f"trend_{trend}": weight for trend, weight in TREND_WEIGHTS.items()},
-                   "hard_to_reach": HARD_TO_REACH_WEIGHT, "in_focus": FOCUS_WEIGHT}
+                   **{f"ease_{ease}": weight for ease, (_, weight) in EASES.items()},
+                   "obscurity_only": OBSCURITY_ONLY_WEIGHT, "in_focus": FOCUS_WEIGHT}
 
 
-def priority_of(impact: int, confidence: float, effort: int, trend: str, hard_to_reach: bool = False,
-                in_focus: bool = False, weights: dict | None = None) -> float:
+def priority_of(impact: int, confidence: float, effort: int, trend: str, from_logs: bool = True,
+                easy_to_attempt: str | None = None, obscurity_only: bool = False, in_focus: bool = False,
+                weights: dict | None = None) -> float:
+    """A finding's priority. Its trend counts only when the finding comes from log messages (`from_logs`): one found
+    by reading code or by a scanner has no trend, however it was labelled."""
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
-    return round(impact ** w["impact"] * confidence ** w["confidence"] * w[f"trend_{trend}"] / effort ** w["effort"]
-                 * (w["hard_to_reach"] if hard_to_reach else 1) * (w["in_focus"] if in_focus else 1), 3)
+    return round(impact ** w["impact"] * confidence ** w["confidence"] * (w[f"trend_{trend}"] if from_logs else 1)
+                 / effort ** w["effort"] * (w[f"ease_{easy_to_attempt}"] if easy_to_attempt else 1)
+                 * (w["obscurity_only"] if obscurity_only else 1) * (w["in_focus"] if in_focus else 1), 3)
+
+
+def priority_of_row(f, weights: dict | None = None) -> float:
+    """The priority of a finding as the database holds it."""
+    return priority_of(f["impact"], f["confidence"], f["effort"], f["trend"], bool(json.loads(f["signature_ids"] or "[]")),
+                       f["easy_to_attempt"], bool(f["obscurity_only"]), bool(f["in_focus"]), weights)
 
 
 # Where a finding came from, for the page's From filter and Fix all from: read from its key's prefix (sonar.py,
@@ -415,21 +438,18 @@ class Store:
             self.db.execute(f"UPDATE findings SET status = {latest.format('previous_status')} WHERE {rated}")
             self.db.commit()
         have = {r[1] for r in self.db.execute("PRAGMA table_info(findings)")}
-        if "needs_id" in have:  # "Needs a guessed id" became "Hard to reach", a wider question: a no is asked again
-            if "hard_to_reach" in have:  # renamed already, and a Senti still running the code before added it again
-                self.db.execute("UPDATE findings SET hard_to_reach = 1 WHERE needs_id = 1 AND hard_to_reach IS NULL")
-                self.db.execute("ALTER TABLE findings DROP COLUMN needs_id")
-            else:
-                self.db.execute("ALTER TABLE findings RENAME COLUMN needs_id TO hard_to_reach")
-            self.db.execute("UPDATE findings SET hard_to_reach = NULL WHERE hard_to_reach = 0")
-            self.db.commit()
-            have = (have - {"needs_id"}) | {"hard_to_reach"}
+        # "Needs a guessed id", then "Hard to reach", became Easy to attempt and Protected only by obscurity: two
+        # questions in place of one, so every finding is judged again (reach.py), and its priority worked out again
+        retired = [column for column in ("needs_id", "hard_to_reach") if column in have]
+        for column in retired:
+            self.db.execute(f"ALTER TABLE findings DROP COLUMN {column}")
+        have -= set(retired)
         added = {"summary": "TEXT", "history": "TEXT", "introduced": "TEXT", "trace_status": "TEXT", "recheck": "TEXT",
                  "recheck_status": "TEXT", "rechecked_at": "INTEGER", "fix_status": "TEXT", "fix": "TEXT",
                  "fix_at": "INTEGER", "fix_message": "TEXT", "fix_files": "TEXT", "fix_patch": "TEXT",
                  "introduced_commit": "TEXT", "introduced_when": "TEXT", "introduced_who": "TEXT",
                  "introduced_where": "TEXT", "bug_class": "TEXT",
-                 "hard_to_reach": "INTEGER", "fix_tests": "INTEGER", "in_focus": "INTEGER",
+                 "easy_to_attempt": "TEXT", "obscurity_only": "INTEGER", "fix_tests": "INTEGER", "in_focus": "INTEGER",
                  "reply": "TEXT", "reply_to": "TEXT", "reply_status": "TEXT", "replied_at": "INTEGER",
                  "origin": "TEXT",
                  "fix_base": "TEXT", "fix_by_hand": "TEXT",
@@ -444,6 +464,9 @@ class Store:
             for r in self.db.execute("SELECT id, introduced FROM findings WHERE introduced IS NOT NULL").fetchall():
                 self.db.execute("UPDATE findings SET introduced_commit = ?, introduced_when = ?, introduced_who = ?, "
                                 "introduced_where = ? WHERE id = ?", (*introduced_parts(r["introduced"]), r["id"]))
+            self.db.commit()
+        if retired or "easy_to_attempt" not in have:  # priorities worked out with the old columns or trend rule
+            self.rework_priorities()
             self.db.commit()
 
         if "goal_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}:
@@ -749,22 +772,30 @@ class Store:
         if not (1 <= impact <= 5 and 1 <= effort <= 5 and 0 <= confidence <= 1):
             raise ValueError("impact and effort must be 1..5, confidence 0..1")
         ts = now()
-        existing = self.db.execute("SELECT id, hard_to_reach, in_focus FROM findings WHERE key = ?", (f["key"],)).fetchone()
-        hard_to_reach = f.get("hard_to_reach")  # left as judged before when the finding does not say
-        hard_to_reach = (int(bool(hard_to_reach)) if hard_to_reach is not None
-                         else existing["hard_to_reach"] if existing else None)
+        existing = self.db.execute("SELECT id, easy_to_attempt, obscurity_only, in_focus FROM findings WHERE key = ?",
+                                   (f["key"],)).fetchone()
+        easy_to_attempt = f.get("easy_to_attempt")  # left as judged before when the finding does not say
+        if easy_to_attempt is not None and easy_to_attempt not in EASES:
+            raise ValueError(f"easy_to_attempt must be one of {', '.join(EASES)}, not {easy_to_attempt!r}")
+        easy_to_attempt = easy_to_attempt or (existing["easy_to_attempt"] if existing else None)
+        obscurity_only = f.get("obscurity_only")  # the same
+        obscurity_only = (int(bool(obscurity_only)) if obscurity_only is not None
+                          else existing["obscurity_only"] if existing else None)
         in_focus = f.get("in_focus")  # the same
         in_focus = int(bool(in_focus)) if in_focus is not None else existing["in_focus"] if existing else None
         fields = (
             f["title"], f.get("summary"), f["category"], json.dumps(f.get("signature_ids", [])), f["evidence"], f["hypothesis"],
-            json.dumps(f.get("files", [])), f["suggested_fix"], impact, confidence, effort, trend, hard_to_reach, in_focus,
-            priority_of(impact, confidence, effort, trend, bool(hard_to_reach), bool(in_focus), self.weights()),
+            json.dumps(f.get("files", [])), f["suggested_fix"], impact, confidence, effort, trend, easy_to_attempt,
+            obscurity_only, in_focus,
+            priority_of(impact, confidence, effort, trend, bool(f.get("signature_ids")), easy_to_attempt,
+                        bool(obscurity_only), bool(in_focus), self.weights()),
         )
         if existing:
             self.db.execute(
                 """UPDATE findings SET updated_at = ?, title = ?, summary = ?, category = ?, signature_ids = ?, evidence = ?,
                    hypothesis = ?, files = ?, suggested_fix = ?, impact = ?, confidence = ?, effort = ?, trend = ?,
-                   hard_to_reach = ?, in_focus = ?, priority = ?, origin = COALESCE(?, origin) WHERE id = ?""",
+                   easy_to_attempt = ?, obscurity_only = ?, in_focus = ?, priority = ?, origin = COALESCE(?, origin)
+                   WHERE id = ?""",
                 (ts, *fields, origin, existing["id"]),
             )
             return existing["id"]
@@ -772,26 +803,37 @@ class Store:
         number = numbers.take(self._highest())
         self.db.execute(
             """INSERT INTO findings (id, key, created_at, updated_at, title, summary, category, signature_ids, evidence,
-               hypothesis, files, suggested_fix, impact, confidence, effort, trend, hard_to_reach, in_focus, priority, origin)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               hypothesis, files, suggested_fix, impact, confidence, effort, trend, easy_to_attempt, obscurity_only,
+               in_focus, priority, origin)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (number, f["key"], ts, ts, *fields, origin),
         )
         return number
 
-    def set_hard_to_reach(self, finding_id: int, hard_to_reach: bool) -> None:
-        """Record whether the problem is hard to reach, and work its priority out again."""
-        f = self.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
-        self.db.execute("UPDATE findings SET hard_to_reach = ?, priority = ? WHERE id = ?",
-                        (int(hard_to_reach), priority_of(f["impact"], f["confidence"], f["effort"], f["trend"], hard_to_reach,
-                                                    bool(f["in_focus"]), self.weights()), finding_id))
+    def set_ease(self, finding_id: int, easy_to_attempt: str, obscurity_only: bool) -> None:
+        """Record how easy an attack using the problem is to attempt, and whether only obscurity protects it, and
+        work its priority out again."""
+        if easy_to_attempt not in EASES:
+            raise ValueError(f"easy_to_attempt must be one of {', '.join(EASES)}, not {easy_to_attempt!r}")
+        self.db.execute("UPDATE findings SET easy_to_attempt = ?, obscurity_only = ? WHERE id = ?",
+                        (easy_to_attempt, int(obscurity_only), finding_id))
+        self.rework_priorities(finding_id)
 
     def clear_in_focus(self) -> None:
         """Forget which findings were in focus (the focus changed), and work their priority out again."""
+        changed = [r[0] for r in self.db.execute("SELECT id FROM findings WHERE in_focus IS NOT NULL").fetchall()]
+        self.db.execute("UPDATE findings SET in_focus = NULL WHERE in_focus IS NOT NULL")
+        for finding_id in changed:
+            self.rework_priorities(finding_id)
+
+    def rework_priorities(self, finding_id: int | None = None) -> None:
+        """Work out again the priority of one finding, or of every finding (feature requests' and observations' rows
+        have none), with the weights saved here."""
         weights = self.weights()
-        for f in self.db.execute("SELECT * FROM findings WHERE in_focus IS NOT NULL").fetchall():
-            self.db.execute("UPDATE findings SET in_focus = NULL, priority = ? WHERE id = ?",
-                            (priority_of(f["impact"], f["confidence"], f["effort"], f["trend"], bool(f["hard_to_reach"]),
-                                         weights=weights), f["id"]))
+        rows = (self.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)) if finding_id is not None
+                else self.db.execute("SELECT * FROM findings WHERE kind = 'finding'")).fetchall()
+        for f in rows:
+            self.db.execute("UPDATE findings SET priority = ? WHERE id = ?", (priority_of_row(f, weights), f["id"]))
 
     def weights(self) -> dict:
         """How much each part of a finding counts towards its priority here: as saved on the Settings page, else
@@ -803,11 +845,7 @@ class Store:
         """Keep new weights and work out every finding's priority again with them (feature requests' and
         observations' rows have none)."""
         self.set_state(SCORING, {"weights": weights, "saved_at": saved_at})
-        weights = self.weights()
-        for f in self.db.execute("SELECT * FROM findings WHERE kind = 'finding'").fetchall():
-            self.db.execute("UPDATE findings SET priority = ? WHERE id = ?",
-                            (priority_of(f["impact"], f["confidence"], f["effort"], f["trend"], bool(f["hard_to_reach"]),
-                                         bool(f["in_focus"]), weights), f["id"]))
+        self.rework_priorities()
 
     def findings(self, statuses: tuple[str, ...] | None = None, every_kind: bool = False) -> list[sqlite3.Row]:
         """Senti's findings (with `every_kind`, the feature requests' and observations' rows too)."""

@@ -1,8 +1,9 @@
 """How much each part of a finding counts towards its priority (the Settings page's sliders).
 
 A finding's priority is its impact times Senti's confidence in it, divided by the effort to fix it, times the
-weight of its trend, times a weight when the problem is hard to reach, and a weight when it is within the
-service's focus (`store.priority_of`). Impact, confidence and effort are raised to a power: 1 counts the part as it
+weight of its trend (for a finding from log messages only), times the weight of how easy an attack using it is
+to attempt, a weight when only obscurity protects it, and a weight when it is within the service's focus
+(`store.priority_of`). Impact, confidence and effort are raised to a power: 1 counts the part as it
 is, 0 leaves it out, and 2 makes it count twice over. The defaults (`store.DEFAULT_WEIGHTS`) give the priority Senti
 has always worked out.
 
@@ -12,6 +13,8 @@ finding again, which changes the order findings are shown and fixed in, and whic
 (SENTINEL_MIN_PRIORITY). The category weights Senti learns from your responses (preferences.py) still apply on top.
 """
 
+import json
+
 from .config import Config
 from .store import DEFAULT_WEIGHTS, SCORING, Store, now
 
@@ -20,11 +23,15 @@ SLIDERS = {
     "impact": ("Impact", "How much the harm a problem does counts. At 0 a small problem comes as soon as a large one.", 0, 3),
     "confidence": ("Confidence", "How much Senti's certainty that the problem is real counts. At 0 a guess comes as soon as a sure thing.", 0, 3),
     "effort": ("Effort", "How much the work to fix a problem holds it back. At 0 a large fix comes as soon as a small one.", 0, 3),
-    "trend_new": ("New problems", "The weight of a problem Senti has only just started to see.", 0.1, 3),
-    "trend_rising": ("Rising problems", "The weight of a problem Senti sees more often than before.", 0.1, 3),
-    "trend_stable": ("Steady problems", "The weight of a problem Senti sees about as often as before.", 0.1, 3),
-    "trend_falling": ("Falling problems", "The weight of a problem Senti sees less often than before.", 0.1, 3),
-    "hard_to_reach": ("Hard to reach", "Some problems can only be used by an attacker who has something they are unlikely to have, such as another person's id that is never shown to them, an administrator's rights or access to your internal network. To the left, Senti leaves these problems until later. At the far right, it treats them like any other problem. For example, if you fear user ids have been leaked, slide this to the right: a problem that needs someone's id is no longer hard to reach.", 0.05, 1),
+    "trend_new": ("New problems", "The weight of a problem in the logs that Senti has only just started to see. Trend counts only for problems seen in log messages, not for those found in the code or by a scanner.", 0.1, 3),
+    "trend_rising": ("Rising problems", "The weight of a problem in the logs that Senti sees more often than before.", 0.1, 3),
+    "trend_stable": ("Steady problems", "The weight of a problem in the logs that Senti sees about as often as before.", 0.1, 3),
+    "trend_falling": ("Falling problems", "The weight of a problem in the logs that Senti sees less often than before.", 0.1, 3),
+    "ease_very_easy": ("Very easy to attempt", "The weight of a problem anyone can try to use, without even logging in.", 0.1, 3),
+    "ease_easy": ("Easy to attempt", "The weight of a problem anyone with an ordinary login can try to use, with no Role or special right. On most services anyone can sign up, so this is nearly as open as no login.", 0.1, 3),
+    "ease_harder": ("Harder to attempt", "The weight of a problem that only someone holding a Role, or another right ordinary users are not given, can try to use.", 0.1, 3),
+    "ease_hard": ("Hard to attempt", "The weight of a problem that needs administrator rights, access inside your network or to the machine, an unusual configuration or a narrow race.", 0.05, 3),
+    "obscurity_only": ("Protected only by obscurity", "The weight of a problem where the only thing in the way is an id or address the attacker is never shown. To the left, Senti leaves these problems until later. At 1 it treats them like any other problem: slide it there if you think such ids leak.", 0.05, 1),
     "in_focus": ("In focus", "The weight of a problem within what you asked Senti to focus on for its service. Above 1, such problems come sooner.", 1, 3),
 }
 
@@ -78,10 +85,12 @@ def examples(configs: list[Config], limit: int = 12) -> list[dict]:
         store = Store(c.db_path)
         try:
             rows = store.db.execute(
-                "SELECT id, title, impact, confidence, effort, trend, hard_to_reach, in_focus, priority FROM findings "
-                "WHERE kind = 'finding' AND status NOT IN ('dismissed', 'fixed', 'acted') "
+                "SELECT id, title, impact, confidence, effort, trend, signature_ids, easy_to_attempt, obscurity_only, "
+                "in_focus, priority FROM findings WHERE kind = 'finding' AND status NOT IN ('dismissed', 'fixed', 'acted') "
                 "ORDER BY priority DESC LIMIT ?", (limit,)).fetchall()
-            found += [{**dict(r), "hard_to_reach": bool(r["hard_to_reach"]), "in_focus": bool(r["in_focus"]), "instance": c.name}
+            found += [{**{k: r[k] for k in r.keys() if k != "signature_ids"},
+                       "from_logs": bool(json.loads(r["signature_ids"] or "[]")), "obscurity_only": bool(r["obscurity_only"]),
+                       "in_focus": bool(r["in_focus"]), "instance": c.name}
                       for r in rows]
         finally:
             store.close()

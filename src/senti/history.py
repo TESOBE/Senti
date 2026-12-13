@@ -174,7 +174,7 @@ def untraced(config: Config, limit: int = AUTO_PER_CHECK) -> list[int]:
 def trace_forever(configs: list[Config], stopped: threading.Event) -> None:
     """Trace history by itself: every AUTO_EVERY_SECONDS, a few findings never traced, per instance, one at a time.
     A new finding is traced within a check or two of being recorded. Then a few findings in Done are given their
-    bug class (classes.py), and a few findings judged on whether they are hard to reach (reach.py)."""
+    bug class (classes.py), and a few findings judged on how easy they are to attempt and whether only obscurity protects them (reach.py)."""
     from . import classes, reach
     delay = 60  # the first check soon after Senti starts
     while not stopped.wait(delay):

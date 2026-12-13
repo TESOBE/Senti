@@ -92,8 +92,8 @@ td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
 <p id="error" class="bad" hidden></p>
 
 <h2>How the priority is worked out</h2>
-<p class="formula" id="formula">priority = impact<sup>a</sup> × confidence<sup>b</sup> ÷ effort<sup>c</sup> × trend weight × hard to reach weight × focus weight</p>
-<p class="sub">Impact and effort are from 1 to 5, and confidence from 0 to 1, as the analyst judges them. The hard to reach weight applies only to a problem an attacker could use only with something they are unlikely to have, and the focus weight only to a problem within the service's focus. What Senti learns from your responses to each category is applied on top of this, on the main page.</p>
+<p class="formula" id="formula">priority = impact<sup>a</sup> × confidence<sup>b</sup> ÷ effort<sup>c</sup> × trend weight × easy to attempt weight × obscurity weight × focus weight</p>
+<p class="sub">Impact and effort are from 1 to 5, and confidence from 0 to 1, as the analyst judges them. The trend weight applies only to a problem seen in log messages. The easy to attempt weight depends on the least an attacker needs to try to use the problem; a problem not judged yet counts as 1. The obscurity weight applies only to a problem protected only by an id the attacker is never shown, and the focus weight only to a problem within the service's focus. What Senti learns from your responses to each category is applied on top of this, on the main page.</p>
 
 <h2>Weights</h2>
 <div id="sliders"></div>
@@ -112,10 +112,12 @@ td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 let data, saved, weights;
+const EASE = { very_easy: 'very easy to attempt', easy: 'easy to attempt', harder: 'harder to attempt', hard: 'hard to attempt' };
 
 const priority = (f, w) => {
-  const value = f.impact ** w.impact * f.confidence ** w.confidence * w['trend_' + f.trend] / f.effort ** w.effort
-    * (f.hard_to_reach ? w.hard_to_reach : 1) * (f.in_focus ? w.in_focus : 1);
+  const value = f.impact ** w.impact * f.confidence ** w.confidence * (f.from_logs ? w['trend_' + f.trend] : 1)
+    / f.effort ** w.effort * (f.easy_to_attempt ? w['ease_' + f.easy_to_attempt] : 1)
+    * (f.obscurity_only ? w.obscurity_only : 1) * (f.in_focus ? w.in_focus : 1);
   return Math.round(value * 1000) / 1000;
 };
 const same = (a, b) => Object.keys(a).every((k) => a[k] === b[k]);
@@ -171,7 +173,7 @@ function showExamples() {
     return el('tr', {}, [
       order,
       el('td', {}, [el('a', { href: `/?instance=${encodeURIComponent(f.instance)}#finding-${f.id}`, textContent: `#${f.id} ${f.title}` }),
-        el('div', { className: 'sub', textContent: `${f.instance}: impact ${f.impact}, confidence ${f.confidence}, effort ${f.effort}, ${f.trend}${f.hard_to_reach ? ', hard to reach' : ''}${f.in_focus ? ', in focus' : ''}` })]),
+        el('div', { className: 'sub', textContent: `${f.instance}: impact ${f.impact}, confidence ${f.confidence}, effort ${f.effort}${f.from_logs ? ', ' + f.trend : ''}${f.easy_to_attempt ? ', ' + EASE[f.easy_to_attempt] : ''}${f.obscurity_only ? ', protected only by obscurity' : ''}${f.in_focus ? ', in focus' : ''}` })]),
       el('td', { className: 'n', textContent: f.priority.toFixed(2) }),
       el('td', { className: 'n', textContent: f.next.toFixed(2) }),
     ]);

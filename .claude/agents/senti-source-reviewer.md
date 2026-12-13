@@ -102,12 +102,15 @@ finding nothing is the usual, good result.
      "confidence": 0.5,
      "effort": 1,
      "trend": "new",
-     "hard_to_reach": false,
+     "easy_to_attempt": "very_easy | easy | harder | hard",
+     "obscurity_only": false,
      "in_focus": false
    }
    ```
 
-   - `hard_to_reach`: true when using the problem needs something an attacker is unlikely to have: an id of another person's data that is never shown to them, so they must guess it or get it elsewhere; rights an ordinary user does not get; access to the internal network or the machine; an unusual configuration; or winning a narrow race. False when anyone who can reach the service can use it, or what it needs is easy to come by (an id listed to them, in a response they can get, sequential; a right any user is given). Such findings are fixed later: their priority is lowered. Being hard to reach is not a defence, so still report the problem with its full `impact`.
+   - `easy_to_attempt`: the least an attacker needs to try to use the problem. `very_easy`: nothing, not even a login. `easy`: an ordinary login, with no Role or right that ordinary users are not given. `harder`: a Role, or another right ordinary users are not given. `hard`: administrator rights, access inside the network or to the machine, an unusual configuration, or winning a narrow race. Do not count an id the attacker needs here; `obscurity_only` is about that. The easier, the sooner the finding is fixed. Leave it out for a problem no attacker uses, such as a slow query.
+
+   - `obscurity_only`: true when the one thing in the way is an id or address of another person's data that the attacker is never shown, so they must guess it or get it elsewhere. False when nothing like that is needed, or what is needed is easy to come by (listed to them, in a response they can get, sequential). The service's notes say which ids are secret there. It lowers the priority a little. Neither field is a defence, so still report the problem with its full `impact`.
 
    - `in_focus`: when the prompt gives the person's focus or goals for the service, true when the finding falls
      within the focus, stands in the way of a goal or would move towards one, false when not; leave it out when
