@@ -233,6 +233,19 @@ def test_the_commit_page_shows_a_files_changes(server):
     assert call(port, "GET", f"/api/commits/diff?service={service}")[0] == 404
 
 
+def test_resting_on_a_file_name_shows_a_quick_look_at_its_changes(server):
+    port, service = server
+    page = call(port, "GET", "/changes")[1].decode()
+    assert '<div id="peek" role="tooltip" hidden></div>' in page
+    for listens in ("'mouseenter', () => peekSoon(b)", "'focus', () => peekSoon(b)", "'mouseleave', hidePeek", "'blur', hidePeek"):
+        assert listens in page
+    assert "const PEEK_LINES = 40;" in page and "more line" in page
+    assert "peeked[path] ||= fetch(`/api/commits/diff?service=" in page  # kept once fetched, with 3 lines of context
+    assert "if (!$('peek').hidden) hidePeek();" in page  # Escape closes it
+    status, data = call(port, "GET", f"/api/commits/diff?service={service}&path=app.py")
+    assert status == 200 and "+print('two')" in json.loads(data)["diff"]
+
+
 
 def test_the_page_gets_the_editor_link_zed_unless_one_is_set(config, checkout, monkeypatch):
     assert config.editor_url == "zed://file{path}" and commits.state(checkout)["editor_url"] == "zed://file{path}"

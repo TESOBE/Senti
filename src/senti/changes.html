@@ -109,6 +109,18 @@ button.file { border: 0; background: none; padding: 0; min-height: 0; font: 13px
 a.open { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; text-decoration: none; white-space: nowrap; }
 a.open.folder { font-size: 14px; display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; color: var(--ink); }
 button.file[aria-pressed="true"] { font-weight: 600; text-decoration: none; color: var(--ink); }
+/* A quick look at a file's changes, beside its name while the mouse rests on it or it has focus */
+#peek { position: fixed; z-index: 10; width: min(640px, calc(100vw - 16px)); max-height: 60vh; overflow: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
+#peek[hidden] { display: none; }
+#peek pre { margin: 0; border: 0; padding: 8px 0; background: none; overflow: visible; }
+#peek pre span { display: block; padding: 0 12px; white-space: pre; min-height: 1.4em; }
+#peek .add { background: rgba(46, 160, 67, 0.15); }
+#peek .del { background: rgba(248, 81, 73, 0.15); }
+#peek .hunk { color: var(--accent); background: var(--bg); }
+#peek .meta { color: var(--muted); }
+#peek .note { padding: 8px 12px; margin: 0; color: var(--muted); font-size: 13px; }
+#peek pre + .note { border-top: 1px solid var(--line); }
 @media (max-width: 900px) { body.with-diff #layout { display: block; } #diff { position: static; max-height: 70vh; } }
 
 /* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
@@ -129,6 +141,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <p class="lead" id="lead">Loading…</p>
 <p class="said" id="said" role="status"></p>
 <div id="layout"><div id="content"></div><aside id="diff" aria-label="Changes of the file" hidden></aside></div>
+<div id="peek" role="tooltip" hidden></div>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script>
@@ -169,8 +182,70 @@ function fileButton(path) {
   b.setAttribute('aria-pressed', String(path === shownPath));
   b.dataset.path = path;
   b.addEventListener('click', () => (path === shownPath ? closeDiff() : showDiff(path)));
+  b.addEventListener('mouseenter', () => peekSoon(b));
+  b.addEventListener('focus', () => peekSoon(b));
+  b.addEventListener('mouseleave', hidePeek);
+  b.addEventListener('blur', hidePeek);
   return b;
 }
+
+// The quick look: fetched once the mouse or focus has rested a moment, then kept while the page is open
+const PEEK_DELAY_MS = 400;
+const PEEK_LINES = 40;
+const peeked = {};       // each file's diff once fetched, by path
+let peekTimer = null;
+let peekButton = null;   // the file name the quick look is for, while it is shown or on its way
+
+function peekSoon(button) {
+  hidePeek();
+  peekButton = button;
+  peekTimer = setTimeout(() => showPeek(button), PEEK_DELAY_MS);
+}
+
+function hidePeek() {
+  clearTimeout(peekTimer);
+  if (peekButton) peekButton.removeAttribute('aria-describedby');
+  peekButton = null;
+  $('peek').hidden = true;
+}
+
+async function showPeek(button) {
+  const path = button.dataset.path;
+  // A failed fetch is forgotten, so the next rest on the file tries again
+  peeked[path] ||= fetch(`/api/commits/diff?service=${encodeURIComponent(service)}&path=${encodeURIComponent(path)}`)
+    .then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`); return d; })
+    .catch((e) => { delete peeked[path]; throw e; });
+  let shown;
+  try {
+    const d = await peeked[path];
+    if (d.diff) {
+      const lines = d.diff.split('\n');
+      const more = lines.length - PEEK_LINES;
+      shown = [el('pre', {}, diffLines(lines.slice(0, PEEK_LINES).join('\n'))),
+        ...(more > 0 ? [el('p', { className: 'note', textContent: `${more} more line${more === 1 ? ' is' : 's are'} not shown here. Press the file name to see them all.` })] : [])];
+    } else {
+      shown = [el('p', { className: 'note', textContent: d.note || 'Nothing to show.' })];
+    }
+  } catch (e) {
+    shown = [el('p', { className: 'note', textContent: `Could not show its changes: ${e.message}` })];
+  }
+  if (peekButton !== button || !button.isConnected) return;  // the mouse or focus moved on meanwhile
+  const peek = $('peek');
+  peek.replaceChildren(...shown);
+  peek.scrollTop = 0;
+  peek.hidden = false;
+  button.setAttribute('aria-describedby', 'peek');
+  // Beside the name if there is room on the right, else on its left, else below it
+  const at = button.getBoundingClientRect();
+  const width = peek.offsetWidth, height = peek.offsetHeight;
+  let left = at.right + 12, top = at.top;
+  if (left + width > innerWidth - 8) left = at.left - width - 12;
+  if (left < 8) { left = Math.max(8, Math.min(at.left, innerWidth - width - 8)); top = at.bottom + 6; }
+  peek.style.left = `${left}px`;
+  peek.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
+}
+
+window.addEventListener('scroll', hidePeek, { passive: true });  // fixed in place, so it would drift from its file
 
 function closeDiff() {
   shownPath = null;
@@ -279,7 +354,12 @@ function askBox(path, said) {
   return box;
 }
 
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && shownPath) closeDiff(); });
+// Escape closes the quick look first, if it is open, and the panel the next time
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('peek').hidden) hidePeek();
+  else if (shownPath) closeDiff();
+});
 
 function say(text, error = false) { $('said').textContent = text; $('said').className = error ? 'said error' : 'said'; }
 
@@ -534,6 +614,7 @@ function render() {
     ...(otherStaged.length && !data.groups.some((g) => g.staged) ? [el('p', { className: 'said',
       textContent: `Staged now, not by a group here: ${otherStaged.join(', ')}. Stage a group to replace it.` })] : []),
   );
+  if (peekButton && !peekButton.isConnected) hidePeek();  // its file name was drawn again, so no mouse is on it
 }
 
 async function load() {
