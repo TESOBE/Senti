@@ -116,6 +116,26 @@ def test_the_page_shows_a_feature_request_in_to_review_then_queued(config, monke
     store.close()
 
 
+def test_the_page_says_when_a_finding_or_feature_request_was_built_but_not_staged(config):
+    from senti import fixer, web
+    requested = wanted.add(config, "Export the findings as CSV")
+    wanted.record(config, requested, "failed", f"{fixer.NOT_STAGED_TESTS}\nBuilt: a CSV export.\n"
+                                               "Tests: did not pass: ExportTest found no header line.")
+    store = Store(config.db_path)
+    broken = store.upsert_finding(finding("a"))
+    other = store.upsert_finding(finding("b"))
+    store.db.execute("UPDATE findings SET fix_status = 'failed', fix = ? WHERE id = ?",
+                     (f"{fixer.NOT_STAGED_TESTS}\nFixed: it checks the bank.\nTests: did not pass: BankTest failed.", broken))
+    store.db.execute("UPDATE findings SET fix_status = 'failed', fix = 'Not fixed: no answer' WHERE id = ?", (other,))
+    store.commit()
+    shown = {f["id"]: f for f in web.findings(store, config)}
+    store.close()
+    assert shown[requested]["fix_not_staged"] == {"lead": "Built, but not staged: a test failed.",
+                                                  "failed": "ExportTest found no header line.", "rest": "Built: a CSV export."}
+    assert shown[broken]["fix_not_staged"]["failed"] == "BankTest failed."
+    assert shown[other]["fix_not_staged"] is None  # failed for another reason: the look stays as it was
+
+
 def serving(config):
     """The page, served on a free port: (port, JSON headers, the server)."""
     from http.server import ThreadingHTTPServer

@@ -466,6 +466,27 @@ def test_a_fix_whose_tests_did_not_pass_is_not_staged_and_says_why(cfg, trees, m
     f = row(cfg, fid)
     assert f["fix"].startswith("Not staged, because the tests did not pass.\nFixed: it checks the bank now.\nTests: did not")
     assert "Commit:" not in f["fix"]
+    # The page leads with what happened and which test failed, then the rest of what Senti said
+    assert fixer.not_staged(f["fix_status"], f["fix"]) == {
+        "lead": "Built, but not staged: a test failed.",
+        "failed": "another test run held the test server's port, so CustomerTest could not start.",
+        "rest": "Fixed: it checks the bank now."}
+
+
+def test_a_fix_without_a_regression_test_is_shown_as_built_but_not_staged():
+    said = f"{fixer.NOT_STAGED_NO_TEST}\nFixed: it checks the bank now.\nTests: passed: 3 tests."
+    assert fixer.not_staged("failed", said) == {
+        "lead": "Built, but not staged: the change adds no test that would catch the bug again.",
+        "failed": None, "rest": "Fixed: it checks the bank now.\nTests: passed: 3 tests."}
+
+
+def test_a_fix_that_failed_for_other_reasons_or_was_never_tried_is_not_shown_as_built():
+    assert fixer.not_staged("failed", "Not fixed: the worktree could not be made ready.") is None
+    assert fixer.not_staged("failed", "Could not stage it: your checkout has changes to A.scala.\nFixed: x") is None
+    assert fixer.not_staged("skipped", "Not an issue: the bank is checked already.") is None
+    assert fixer.not_staged(None, None) is None
+    # Tried again: while it is queued or being fixed, the old reason no longer leads
+    assert fixer.not_staged("queued", f"{fixer.NOT_STAGED_TESTS}\nFixed: x") is None
 
 
 def test_claude_follows_the_comments_people_saved_on_the_finding(cfg, trees, monkeypatch):

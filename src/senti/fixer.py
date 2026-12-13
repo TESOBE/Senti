@@ -168,6 +168,28 @@ DOCKERFILE = re.compile(r"(^|/)Dockerfile[^/]*$")
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?)/|(Test|Tests|Spec|Suite)\.\w+$|_test\.\w+$|(^|/)test_[^/]*\.py$|\.(test|spec)\.\w+$")
 NO_TEST = "Regression test: none:"  # how Claude says why a fix has no test; anything else needs a changed test file
 
+# How Senti starts what it says of a change it built but did not stage, and what the page leads with for each
+NOT_STAGED_TESTS = "Not staged, because the tests did not pass."
+NOT_STAGED_NO_TEST = ("Not staged, because the fix adds no test that would catch the bug again, "
+                      "and does not say why none can.")
+NOT_STAGED_LEADS = {NOT_STAGED_TESTS: "Built, but not staged: a test failed.",
+                    NOT_STAGED_NO_TEST: "Built, but not staged: the change adds no test that would catch the bug again."}
+
+
+def not_staged(status: str | None, said: str | None) -> dict | None:
+    """For a fix or feature request Claude built but Senti did not stage (a test failed, or no test was added): the
+    line the page leads with, which tests failed as Claude said, and the rest of what Senti said. None otherwise."""
+    if status != "failed" or not said:
+        return None
+    first, _, rest = said.partition("\n")
+    if not (lead := NOT_STAGED_LEADS.get(first.strip())):
+        return None
+    lines = rest.splitlines()
+    tests = next((line for line in lines if line.startswith("Tests:")), "") if first.strip() == NOT_STAGED_TESTS else ""
+    failed = tests.removeprefix("Tests:").strip().removeprefix("did not pass:").strip()
+    return {"lead": lead, "failed": failed or None,
+            "rest": "\n".join(line for line in lines if not (tests and line == tests)).strip()}
+
 
 def dockerfiles(worktree: str) -> tuple[str, ...]:
     """The Dockerfiles git tracks in the worktree. A fix may change them as well as the toolchain's source, because a
@@ -1183,15 +1205,14 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
         if tests and not only_dockerfiles(changed) and not only_nosonar(worktree) and answer and answer.startswith("Fixed:") and changed and not said.startswith("Tests: passed"):
             discard(worktree, toolchain)  # never staged untested: the reason is kept with the finding, Try fixing again redoes it
             log("sentinel", "Not staged: the tests did not pass")
-            _record(config, finding_id, "failed", f"Not staged, because the tests did not pass.\n{answer}"[:2000])
+            _record(config, finding_id, "failed", f"{NOT_STAGED_TESTS}\n{answer}"[:2000])
             return "failed"
         # Every fixed bug gets a test that would catch it again, unless Claude said why none can reach it
         if (not only_dockerfiles(changed) and not only_nosonar(worktree) and answer and answer.startswith("Fixed:")
                 and changed and not changes_a_test(changed) and NO_TEST not in answer):
             discard(worktree, toolchain)  # the reason is kept with the finding, Try fixing again redoes it
             log("sentinel", "Not staged: the fix has no regression test")
-            _record(config, finding_id, "failed", f"Not staged, because the fix adds no test that would catch the bug "
-                                                  f"again, and does not say why none can.\n{answer}"[:2000])
+            _record(config, finding_id, "failed", f"{NOT_STAGED_NO_TEST}\n{answer}"[:2000])
             return "failed"
         if not error and answer and answer.startswith("Already fixed:"):
             discard(worktree, toolchain)

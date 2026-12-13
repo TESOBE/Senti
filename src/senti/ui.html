@@ -423,6 +423,9 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 .steps.fixlog { max-height: 480px; margin-bottom: 16px; }
 .staged { margin: 0 0 16px; }
 #d-fixing { white-space: pre-line; }
+/* Built but not staged (a test failed): an orange Try fixing again and a lead line, so it is not missed */
+.actions .primary.not-staged { background: var(--warn); border-color: var(--warn); }
+#d-fixing .not-staged-lead { display: block; color: var(--warn); font-weight: 700; margin-bottom: 4px; }
 #d-fix-now { font-weight: 600; margin: 0 0 6px; }
 .fix-queue { margin: 0 0 16px; font-size: 14px; }
 /* Linked Sentis: a small panel under the top menu, on the right */
@@ -1793,9 +1796,15 @@ function renderFix(f) {
   // What Senti did is kept as it was then; Now says where the fix is today
   const label = ['queued', 'running', 'staging'].includes(f.fix_status) ? FIX_STATUS[f.fix_status]
     : `What Senti did${f.fix_at ? `, ${fmtDate(f.fix_at)}` : ''}`;
+  const ns = f.fix_not_staged;
   $('d-fixing').replaceChildren(el('b', { textContent: `${label}: ` }), ...withFindingLinks(text));
+  // Built but not staged: the lead line first, then which tests failed, then the rest Senti said
+  if (ns) $('d-fixing').replaceChildren(el('span', { className: 'not-staged-lead', textContent: ns.lead }),
+    el('b', { textContent: `${label}: ` }), ...(ns.failed ? [`Which tests failed: ${ns.failed}\n`] : []),
+    ...withFindingLinks(ns.rest));
   const btn = $('fix-btn');
   btn.classList.remove('busy', 'done');
+  btn.classList.toggle('not-staged', Boolean(ns));
   $('fix-row').hidden = $('fix-fast-row').hidden = Boolean(why);
   $('fix-off-row').hidden = !why;
   $('fix-off').textContent = why ? `No Fix this here: ${why}.` : '';

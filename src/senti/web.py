@@ -411,6 +411,7 @@ def findings(store: Store, config: Config) -> list[dict]:
         if item.get("fix_status") == "committed" and config.obp_api_source \
                 and (sha := COMMIT_HASH.match(item.get("fix") or "")):
             item["fix_now"] = fixer.where_committed(config.obp_api_source, sha.group(0), running)  # pushed, running
+        item["fix_not_staged"] = fixer.not_staged(item.get("fix_status"), item.get("fix"))  # built, not staged
         item.pop("fix_patch", None)  # kept for Discard, not shown
         if item.get("fix_by_hand"):  # the script for the person to run, and where Senti saved it
             item["by_hand_path"] = fixer.by_hand_path(config, "finding", f["id"])
@@ -455,7 +456,8 @@ def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]
                         fix_files=request["fix_files"], fix_index=request.get("index"),
                         fix_by_hand=request.get("fix_by_hand"), by_hand_path=request.get("by_hand_path"),
                         fix_tests=request["tests"], fix_progress=request.get("progress"),
-                        fix_front=request["fix_front"])
+                        fix_front=request["fix_front"],
+                        fix_not_staged=None if snoozed else fixer.not_staged(request["fix_status"], request["fix"]))
         elif item["kind"] == "observation" and (seen := observed.get(item["id"])):
             item["observation"] = seen
             # Done once the analyst looked into it, unless the person rated, skipped or fixed it themselves

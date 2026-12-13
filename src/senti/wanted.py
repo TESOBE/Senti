@@ -353,7 +353,7 @@ def build(config: Config, wanted_id: int) -> str:
         if tests and answer and answer.startswith("Built:") and changed and not said.startswith("Tests: passed"):
             fixer.discard(worktree, toolchain)
             log("sentinel", "Not staged: the tests did not pass")
-            record(config, wanted_id, "failed", f"Not staged, because the tests did not pass.\n{answer}"[:2000])
+            record(config, wanted_id, "failed", f"{fixer.NOT_STAGED_TESTS}\n{answer}"[:2000])
             return "failed"
         if not error and answer and answer.startswith("Nothing to do:") and not changed and not by_hand:
             log("sentinel", "Nothing to do: the code does it already")
