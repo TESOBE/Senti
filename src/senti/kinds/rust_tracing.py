@@ -10,12 +10,13 @@ lines of one problem apart. The fields go to the line's detail, `error` first, a
 module) is the logger; there is no thread. A line that is not such an object (a panic, a library's output) is a plain
 message.
 
-Fix this builds with cargo, run in the service's folder of the worktree (its Cargo.toml) with `env -C`, because cargo's own -C is only on the nightly channel. Only the crate's default features are built, so code behind a feature that is not on by default is not compiled where Senti runs; the system libraries the default features need (such as libudev or ALSA for hardware crates) must be installed there.
+Fix this builds with cargo, run in the service's folder of the worktree (its Cargo.toml) by Senti's script shims/cargo-in, because cargo's own -C is only on the nightly channel and Claude Code refuses `env -C <folder> cargo` whatever its rules say. Only the crate's default features are built, so code behind a feature that is not on by default is not compiled where Senti runs; the system libraries the default features need (such as libudev or ALSA for hardware crates) must be installed there.
 """
 
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 
 from . import NOTES, Kind, LogFormat, Toolchain, in_folder, notes
 
@@ -53,9 +54,13 @@ FIX_NOTES = (
 )
 
 
+CARGO_IN = Path(__file__).resolve().parent.parent / "shims" / "cargo-in"  # runs cargo in the folder named first
+
+
 def cargo(worktree: str, folder: str) -> list[str]:
-    """cargo, run in the service's folder of the worktree (its Cargo.toml)."""
-    return ["env", "-C", in_folder(worktree, folder), "cargo"]
+    """cargo, run in the service's folder of the worktree (its Cargo.toml), by its full path so Senti's own runs and
+    Claude's reach the same script."""
+    return [str(CARGO_IN), in_folder(worktree, folder)]
 
 
 TOOLCHAIN = Toolchain(

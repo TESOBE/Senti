@@ -1,0 +1,6 @@
+#!/bin/sh
+# cargo, run in the folder named first (rust_tracing.py): Claude Code refuses `env -C <folder> cargo` whatever its rules say, and cargo's own -C is only on the nightly channel, so a fix's rule names this script and the worktree's folder instead.
+folder="$1"
+shift
+cd "$folder" || exit 1
+exec cargo "$@"

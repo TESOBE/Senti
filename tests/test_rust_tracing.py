@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from senti.kinds import KINDS, kind_of
+from senti.kinds import KINDS, kind_of, rust_tracing
 from senti.signatures import parse_line, signature_of
 
 RUST = kind_of("rust-tracing")
@@ -51,7 +51,7 @@ def test_what_is_not_a_tracing_line_is_a_plain_message(raw):
 
 def test_fix_this_builds_the_crate_in_its_folder_with_cargo():
     toolchain = RUST.toolchain.at("seq")
-    assert toolchain.command("/w") == ["env", "-C", "/w/seq", "cargo"]
+    assert toolchain.command("/w") == [str(rust_tracing.CARGO_IN), "/w/seq"]
     assert toolchain.source_dirs == ("seq/src", "seq/tests")
     assert "Rust crate in {worktree}/seq" in toolchain.fix_notes
     assert RUST.toolchain.at("").source_dirs == ("src", "tests")  # a crate at the top of its checkout
