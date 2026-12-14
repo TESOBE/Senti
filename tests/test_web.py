@@ -157,8 +157,10 @@ def test_evidence_commits_get_date_and_author(config, tmp_path):
     git = ["git", "-C", str(repo), "-c", "user.name=Ada Dev", "-c", "user.email=ada@example.com"]
     subprocess.run([*git, "init", "-q"], check=True)
     # A fixed committer date too, so the hash is always the same (one with only digits is not taken for a commit)
+    # Without the machine's GIT_AUTHOR_NAME and the like, which would win over user.name
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x", "--date", "@1791201600 +0000"], check=True,
-                   env={**os.environ, "GIT_COMMITTER_DATE": "@1791201600 +0000"})
+                   env={**env, "GIT_COMMITTER_DATE": "@1791201600 +0000"})
     sha = subprocess.run([*git, "rev-parse", "--short=8", "HEAD"], capture_output=True, text=True).stdout.strip()
     store = Store(config.db_path)
     store.upsert_finding({**finding("one"), "evidence": f"Signature 3d4b07fc4b73 survived commits {sha} and abcdef12"})
