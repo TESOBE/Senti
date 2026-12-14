@@ -95,12 +95,23 @@ def make_worktree(config: Config) -> None:
     made = run_git(str(source), "worktree", "add", "--detach", str(worktree))
     if made.returncode != 0:
         raise ValueError(f"Could not make the worktree {worktree}: {(made.stderr or made.stdout).strip()[:300]}")
+    copy_ignored_files(config)
+
+
+def copy_ignored_files(config: Config) -> list[str]:
+    """Copy into Senti's worktree each file git ignores that the build needs (the toolchain's `copied`, e.g. OBP-API's
+    props files) when the worktree has none or an older one than the person's checkout. Done before every fix, so a
+    setting the person adds later (a test prop, say) reaches the fix's tests too. Returns the paths copied."""
+    worktree, source = Path(config.fix_worktree), Path(config.obp_api_source)
+    copied = []
     for pattern in toolchain_of(config).copied:
         for found in source.glob(pattern):
             copy = worktree / found.relative_to(source)
-            if found.is_file() and not copy.exists():
+            if found.is_file() and (not copy.exists() or copy.read_bytes() != found.read_bytes()):
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(found, copy)
+                copied.append(str(found.relative_to(source)))
+    return copied
 
 
 def run_git(cwd: str, *args: str, data: str | None = None) -> subprocess.CompletedProcess:
@@ -356,11 +367,26 @@ def commit_message(result: str, finding: dict) -> str:
     return line if len(line) <= MESSAGE_MAX else line[:MESSAGE_MAX].rsplit(" ", 1)[0]
 
 
+PEOPLES_COMMENTS = ("finding_id = ? AND comment IS NOT NULL AND comment NOT LIKE 'Fix this:%' "
+                    "AND comment NOT LIKE 'Look again:%'")  # what people wrote, not Senti's own notes
+
+
 def comments_of(store: Store, finding_id: int) -> list[str]:
     """What people wrote on the finding (Save comment, or with a button), oldest first; not Senti's own notes."""
-    return [r[0] for r in store.db.execute(
-        "SELECT comment FROM feedback WHERE finding_id = ? AND comment IS NOT NULL AND comment NOT LIKE 'Fix this:%' "
-        "AND comment NOT LIKE 'Look again:%' ORDER BY id", (finding_id,))]
+    return [r[0] for r in store.db.execute(f"SELECT comment FROM feedback WHERE {PEOPLES_COMMENTS} ORDER BY id", (finding_id,))]
+
+
+def exchanges_of(store: Store, finding_id: int) -> list[dict]:
+    """Each comment people wrote on the finding with Senti's answer to it (None when it was not answered, or was answered
+    before answers were kept with their comments), oldest first."""
+    return [{"comment": r[0], "reply": r[1]} for r in store.db.execute(
+        f"SELECT comment, reply FROM feedback WHERE {PEOPLES_COMMENTS} ORDER BY id", (finding_id,))]
+
+
+def latest_comment_id(store: Store, finding_id: int) -> int | None:
+    """The feedback row of the latest comment people wrote on the finding, which Senti answers."""
+    row = store.db.execute(f"SELECT id FROM feedback WHERE {PEOPLES_COMMENTS} ORDER BY id DESC LIMIT 1", (finding_id,)).fetchone()
+    return row[0] if row else None
 
 
 def noticed_of(store: Store, finding_id: int) -> list[dict]:
@@ -1063,6 +1089,8 @@ def ready_worktree(config: Config, log) -> str | None:
         make_worktree(config)
         log("sentinel", f"Senti made its worktree {worktree}, with copies of the ignored files its build needs")
     discard(worktree, toolchain)  # whatever an interrupted fix left behind
+    if updated := copy_ignored_files(config):
+        log("sentinel", f"Senti copied {', '.join(updated)} from your checkout again, because yours had changed")
     (Path(worktree) / BY_HAND).parent.mkdir(exist_ok=True)  # where Claude may write a by-hand script
     head = git(source, "rev-parse", "HEAD")
     git(worktree, "checkout", "-q", "--detach", head)

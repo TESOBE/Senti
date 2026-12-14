@@ -598,6 +598,18 @@ def test_sentinel_makes_its_worktree_with_the_props_when_first_needed(cfg, trees
     fixer.make_worktree(cfg)  # already there: nothing to do
 
 
+def test_a_props_file_changed_in_the_checkout_reaches_the_worktree_before_a_fix(cfg, trees):
+    source, worktree = trees
+    props = source / PROPS
+    props.mkdir(parents=True, exist_ok=True)
+    (props / "test.default.props").write_text("a=1\n")
+    assert fixer.copy_ignored_files(cfg) == [f"{PROPS}/test.default.props"]
+    assert fixer.copy_ignored_files(cfg) == []  # the same: nothing to copy
+    (props / "test.default.props").write_text("a=1\nUTILITY_OTP_INSTRUCTION_TRANSPORT=dummy\n")  # the person adds a prop
+    assert fixer.copy_ignored_files(cfg) == [f"{PROPS}/test.default.props"]
+    assert "UTILITY_OTP_INSTRUCTION_TRANSPORT=dummy" in (worktree / PROPS / "test.default.props").read_text()
+
+
 def test_where_a_committed_fix_is_now_pushed_and_running(tmp_path):
     source = str(tmp_path / "repo")
     remote = str(tmp_path / "remote.git")
