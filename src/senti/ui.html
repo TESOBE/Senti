@@ -245,14 +245,14 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 #prio-pop .result { font-weight: 600; }
 #prio-pop { width: min(560px, calc(100vw - 16px)); }
 #prio-pop .says { display: block; color: var(--muted); font-size: 12px; }
-/* The chart cell of each part: a waterfall on a log scale, so parts that multiply add up along it */
-#prio-pop td.wf-cell { width: 42%; padding-right: 8px; }
-.wf { position: relative; height: 14px; margin-top: 4px; }  /* level with the part's name */
-.wf .zero { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--line-strong); }
-.wf .seg { position: absolute; top: 2px; height: 10px; border-radius: 4px; min-width: 2px; }
-/* how much further the part could take the priority at its best: a faint outline in its colour */
-.wf .room { position: absolute; top: 2px; height: 10px; border-radius: 4px; border: 1px dashed; opacity: 0.6; }
-.wf .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+/* The pie: its area is the priority's share of the highest, inside a dotted circle for the highest; beside it, the parts */
+#prio-pop .pie-row { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 8px; }
+#prio-pop .pie { flex: none; }
+#prio-pop .pie .most { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 3 4; opacity: 0.7; }
+#prio-pop .pie .slice { stroke: var(--surface); stroke-width: 1; }
+#prio-pop .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+#prio-pop .swatch.lowers { background: none; border: 1.5px dashed; box-sizing: border-box; }
+#prio-pop .group th { color: var(--muted); font-weight: 600; font-size: 12px; padding-top: 8px; }
 #prio-pop .total th, #prio-pop .total td { border-top: 2px solid var(--line-strong); font-weight: 600; }
 .item .t { font-weight: 600; margin-top: 4px; font-size: 14px; line-height: 1.35; display: -webkit-box;
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -840,8 +840,14 @@ const SOURCES = [['sonarcloud', 'SonarCloud', "SonarCloud's security and reliabi
                  ['analyst', 'Analyst', "The analyst, from the instance's logs, metrics and what people noticed"],
                  ['feature', 'Feature requests', 'What a person (or Claude) asked the service to do, which Fix this builds'],
                  ['observation', 'Observations', 'What a person noticed, for the analyst to look into']];
-const SOURCE_NAME = Object.fromEntries(SOURCES.map(([source, label]) => [source, label]));
-const fromShown = (f) => !state.from || f.source === state.from;
+// The last button of the From row: the findings whose fix was committed, from every source. They are shown only there,
+// so All and each source show what is still to be done or decided
+const COMMITTED = 'committed';
+const committed = (f) => f.fix_status === COMMITTED;
+const SOURCE_NAME = { ...Object.fromEntries(SOURCES.map(([source, label]) => [source, label])), [COMMITTED]: 'Fix committed' };
+const fromShown = (f) => state.from === COMMITTED ? committed(f) : !committed(f) && (!state.from || f.source === state.from);
+// The From to open a finding under: the one picked if it shows the finding, else Fix committed or All
+const fromFor = (f) => fromShown(f) ? state.from : committed(f) ? COMMITTED : null;
 const inTab = (f, tab) => fromShown(f) && (tab.startsWith('rated-')
   ? `rated-${f.rating}` === tab && (f.rating === 'dismissed' || tabOf(f) !== 'done')  // done: in Done, not under its rating
   : tabOf(f) === tab);
@@ -975,7 +981,7 @@ function parseHash() {
 function goToFinding(id) {
   const f = state.findings.find((x) => x.id === id);
   if (f) {
-    Object.assign(state, { from: fromShown(f) ? state.from : null, tab: tabOf(f), selected: f.id, kept: null });
+    Object.assign(state, { from: fromFor(f), tab: tabOf(f), selected: f.id, kept: null });
     setStatus('');
     render();
     $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1110,7 +1116,8 @@ function pickFrom(source) {
   render();
 }
 function renderFroms() {
-  const count = (source) => state.findings.filter((f) => f.source === source && notDone(f)).length;
+  const count = (source) => state.findings.filter((f) => f.source === source && !committed(f) && notDone(f)).length;
+  const fixed = state.findings.filter(committed).length;
   const sources = SOURCES.filter(([source]) => count(source) || source === state.from);
   $('froms').hidden = !state.from && sources.length < 2;
   const button = (source, label, title, n) => {
@@ -1121,8 +1128,9 @@ function renderFroms() {
     return b;
   };
   $('froms').replaceChildren(el('span', { textContent: 'From:' }),
-    button(null, 'All', 'Findings from every source', state.findings.filter(notDone).length),
-    ...sources.map(([source, label, title]) => button(source, label, `${title}: show only these, on every tab`, count(source))));
+    button(null, 'All', 'Findings from every source, except those whose fix was committed', state.findings.filter((f) => !committed(f) && notDone(f)).length),
+    ...sources.map(([source, label, title]) => button(source, label, `${title}: show only these, on every tab, except those whose fix was committed`, count(source))),
+    ...(fixed || state.from === COMMITTED ? [button(COMMITTED, 'Fix committed', 'Findings from every source whose fix was committed: shown only here', fixed)] : []));
   const off = !state.overview || state.overview.fix_unavailable;
   const n = state.from && state.from !== 'feature' ? fromToFix(state.from).length : 0;
   $('fix-from').hidden = !state.from || tabRating() !== null || (!n && !$('fix-from-state').textContent);
@@ -1204,7 +1212,7 @@ function renderMoved() {
     const to = tabOf(f);
     box.replaceChildren(number, ` has moved to ${tabName(to)}. It stays here until you pick another. `,
       link(`Open it in ${tabName(to)}`, () => {
-        Object.assign(state, { from: fromShown(f) ? state.from : null, tab: to, selected: f.id, kept: null });
+        Object.assign(state, { from: fromFor(f), tab: to, selected: f.id, kept: null });
         render();
       }), '.');
   } else {
@@ -1252,63 +1260,70 @@ let prioPinned = false;  // clicked: open until it is clicked again, a click els
 let prioHideTimer = null;
 const fmtFactor = (n) => String(Number(n.toFixed(3)));
 
-// The chart: each part is a bar on a log scale, starting where the part before it ended, so the bars add up to the
-// priority the way the parts multiply into it. A part that raises the priority goes right, one that lowers it goes
-// left, and a dashed outline shows how much further it could go at its best. The last row is the priority itself,
-// with a mark at the highest a finding like this one can have.
+// The chart: a pie inside a dotted circle. The dotted circle is the highest priority a finding like this one can have,
+// and the pie's area is this finding's priority as a share of it. The pie is cut into the parts that raise the
+// priority, each in proportion to how much it raises it. The parts multiply, so how much each raises it is measured
+// on a log scale, where they add up. The parts that lower the priority are listed beside it: they are why the pie
+// falls short of the dotted circle.
 function prioPopContent(f) {
   const worked = f.priority_worked;
   const product = worked.parts.map((p, i) => (i ? (p.divides ? ' ÷ ' : ' × ') : '') + fmtFactor(p.factor)).join('');
-  // a factor of 0 (confidence 0%) has no place on a log scale: it is drawn as a very small one
+  // a factor of 0 (confidence 0%) has no place on a log scale: it is taken as a very small one
   const gain = (p) => Math.log(Math.max(1e-3, p.divides ? 1 / p.factor : p.factor));
-  const bestGain = (p) => Math.log(p.divides ? 1 / p.best : p.best);
-  let at = 0;
-  const rows = worked.parts.map((p) => { const from = at; at += gain(p); return { p, from, to: at, best: from + bestGain(p) }; });
   // a page served before Senti was restarted has no highest: the priority itself stands in for it
   const highest = worked.highest || worked.priority;
-  const top = Math.log(highest);
-  const ends = [0, top, ...rows.flatMap((r) => [r.from, r.to, r.best])];
-  const low = Math.min(...ends), high = Math.max(...ends), span = high - low || 1;
-  const x = (v) => `${((v - low) / span) * 100}%`;
-  const width = (a, b) => `${(Math.abs(b - a) / span) * 100}%`;
-  const piece = (cls, a, b, style = {}) => { const e = el('span', { className: cls }); Object.assign(e.style, { left: x(Math.min(a, b)), width: width(a, b), ...style }); return e; };
-  const chart = (r, colour, title) => {
-    const cell = el('div', { className: 'wf', title });
-    cell.append(Object.assign(el('span', { className: 'zero' }), { style: `left:${x(0)}` }));
-    if (Math.abs(r.best - r.to) > 1e-9) cell.append(piece('room', r.to, r.best, { borderColor: colour }));
-    cell.append(piece('seg', r.from, r.to, { background: colour }));
-    return cell;
+  const share = Math.min(1, highest > 0 ? worked.priority / highest : 1);
+  const raising = worked.parts.filter((p) => gain(p) > 1e-9);
+  const lowering = worked.parts.filter((p) => gain(p) < -1e-9);
+  const neither = worked.parts.filter((p) => Math.abs(gain(p)) <= 1e-9);
+  const effect = (p) => `${p.divides ? 'Divides by' : 'Multiplies by'} ${fmtFactor(p.factor)}`;
+  const best = (p) => p.divides ? `at best it divides by ${fmtFactor(p.best)}` : `at best ${fmtFactor(p.best)}`;
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs, title) => {
+    const e = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (title) { const t = document.createElementNS(ns, 'title'); t.textContent = title; e.append(t); }
+    return e;
   };
-  const partRows = rows.map((r) => {
-    const colour = `var(--part-${r.p.key})`;
-    const effect = `${r.p.divides ? 'Divides by' : 'Multiplies by'} ${fmtFactor(r.p.factor)}`;
-    const best = r.p.divides ? `at best it divides by ${fmtFactor(r.p.best)}` : `at best ${fmtFactor(r.p.best)}`;
-    return el('tr', {}, [
-      el('th', { scope: 'row' }, [r.p.name, el('span', { className: 'says', textContent: r.p.says })]),
-      el('td', { className: 'wf-cell' }, [chart(r, colour, `${r.p.name}: ${effect}; ${best}. Weight ${fmtFactor(r.p.weight)}.`)]),
-      el('td', { className: 'n', textContent: effect, title: `Weight ${fmtFactor(r.p.weight)}; ${best}` }),
-    ]);
-  });
-  const total = el('div', { className: 'wf', title: `Priority ${worked.priority.toFixed(2)}; the highest a finding like this can have is ${fmtFactor(highest)}.` });
-  total.append(Object.assign(el('span', { className: 'zero' }), { style: `left:${x(0)}` }));
-  total.append(piece('room', at, top, { borderColor: 'var(--ink)' }));
-  total.append(piece('seg', 0, at, { background: 'var(--ink)' }));
-  total.append(Object.assign(el('span', { className: 'mark' }), { style: `left:${x(top)}` }));
-  const share = Math.round((worked.priority / highest) * 100);
+  const size = 160, c = size / 2, most = c - 4;
+  const r = Math.max(3, most * Math.sqrt(share));  // the area, not the diameter, follows the priority; never too small to see
+  const svg = svgEl('svg', { width: size, height: size, viewBox: `0 0 ${size} ${size}`, class: 'pie', role: 'img',
+    'aria-label': `Priority ${worked.priority.toFixed(2)}: ${Math.round(share * 100)}% of the highest a finding like this can have` });
+  svg.append(svgEl('circle', { cx: c, cy: c, r: most, class: 'most' }, `The highest a finding like this can have: ${fmtFactor(highest)}`));
+  const total = raising.reduce((sum, p) => sum + gain(p), 0);
+  if (raising.length <= 1) {
+    const p = raising[0];
+    svg.append(svgEl('circle', { cx: c, cy: c, r, class: 'slice', style: `fill:${p ? `var(--part-${p.key})` : 'var(--ink)'}` },
+      p ? `${p.name}: ${effect(p)}, all of what raises it` : `Priority ${worked.priority.toFixed(2)}: no part raises it`));
+  } else {
+    let angle = -Math.PI / 2;  // from the top, clockwise
+    for (const p of raising) {
+      const turn = (gain(p) / total) * 2 * Math.PI, end = angle + turn;
+      const at = (a) => `${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`;
+      svg.append(svgEl('path', { d: `M ${c} ${c} L ${at(angle)} A ${r} ${r} 0 ${turn > Math.PI ? 1 : 0} 1 ${at(end)} Z`,
+        class: 'slice', style: `fill:var(--part-${p.key})` }, `${p.name}: ${effect(p)}, ${Math.round((gain(p) / total) * 100)}% of what raises it`));
+      angle = end;
+    }
+  }
+
+  const row = (p, lowers) => el('tr', {}, [
+    el('th', { scope: 'row' }, [
+      el('span', { className: 'swatch' + (lowers ? ' lowers' : ''), style: lowers ? `border-color:var(--part-${p.key})` : `background:var(--part-${p.key})` }),
+      p.name, el('span', { className: 'says', textContent: p.says })]),
+    el('td', { className: 'n', textContent: effect(p), title: `Weight ${fmtFactor(p.weight)}; ${best(p)}` }),
+  ]);
+  const group = (heading, parts, lowers) => parts.length
+    ? [el('tr', { className: 'group' }, [el('th', { colSpan: 2, scope: 'colgroup', textContent: heading })]), ...parts.map((p) => row(p, lowers))] : [];
   return [
-    el('p', { textContent: `How Senti worked out the priority of #${f.id}. The parts are multiplied together, so the chart `
-      + 'uses a log scale where they add up: each bar starts where the one above it ended. A bar to the right raises the '
-      + 'priority and one to the left lowers it. The dashed outline is how much more the part would give at its best.' }),
-    el('table', {}, [
-      el('thead', {}, [el('tr', {}, ['Part', 'Its share, on a log scale from ×1', 'What it does']
-        .map((t, i) => el('th', { scope: 'col', className: i === 2 ? 'n' : '', textContent: t })))]),
-      el('tbody', {}, [...partRows, el('tr', { className: 'total' }, [
-        el('th', { scope: 'row' }, ['Priority', el('span', { className: 'says',
-          textContent: `${share}% of the highest a finding like this can have (${fmtFactor(highest)}), at the mark.` })]),
-        el('td', { className: 'wf-cell' }, [total]),
-        el('td', { className: 'n', textContent: worked.priority.toFixed(2) }),
-      ])]),
-    ]),
+    el('p', { textContent: `How Senti worked out the priority of #${f.id}. The dotted circle is the highest priority a finding `
+      + `like this can have (${fmtFactor(highest)}). The pie's area is this one's priority, ${Math.round(share * 100)}% of that. `
+      + 'Its slices are the parts that raise the priority, each as big as how much it raises it. The parts listed under '
+      + '"Lowers it" are why the pie is smaller than the dotted circle.' }),
+    el('div', { className: 'pie-row' }, [svg, el('table', {}, [el('tbody', {}, [
+      ...group('Raises it', raising, false), ...group('Lowers it', lowering, true), ...group('Makes no difference', neither, true),
+      el('tr', { className: 'total' }, [el('th', { scope: 'row', textContent: 'Priority' }), el('td', { className: 'n', textContent: worked.priority.toFixed(2) })]),
+    ])])]),
     el('p', { className: 'result', textContent: `Priority: ${product} = ${worked.priority.toFixed(2)}.` }),
     el('p', {}, ['The weights are on the ', el('a', { href: '/settings', textContent: 'Settings' }), ' page.']),
   ];
@@ -1401,7 +1416,7 @@ function render() {
     && state.findings.find((f) => f.id === state.selected);
   if (moved) {
     state.moved = { id: moved.id, from: state.tab, to: tabOf(moved) };
-    Object.assign(state, { from: fromShown(moved) ? state.from : null, tab: tabOf(moved) });
+    Object.assign(state, { from: fromFor(moved), tab: tabOf(moved) });
   }
   const count = (id) => state.findings.filter((f) => inTab(f, id)).length;
   const tab = ([id, label]) => {
@@ -1453,7 +1468,7 @@ function render() {
       ]),
       el('div', { className: 't' }, breakAfterSlashes(f.title)),
       ...(place >= 0 ? [el('span', { className: 'why-here', textContent: whyHere(f, places) })] : []),
-      el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && !state.from ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
+      el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && (!state.from || state.from === COMMITTED) ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
                                          // a trend only means something for a problem seen in log messages
                                          ...((f.signature_ids || []).length ? [TREND[f.trend] || f.trend, '·'] : []), statusLabel(f),
                                          ...(f.rating && !state.tab.startsWith('rated-') ? ['·', RATED_LABEL[f.rating]] : []),
@@ -2707,7 +2722,7 @@ function undoLink(id) {
       state.findings = await api('/api/findings');
       loadLearned();
       const f = state.findings.find((x) => x.id === id);
-      if (f) Object.assign(state, { from: fromShown(f) ? state.from : null, tab: tabOf(f), selected: id });
+      if (f) Object.assign(state, { from: fromFor(f), tab: tabOf(f), selected: id });
       render();
       setStatus(`Undone: “${done.undone}” on #${id}.`);
     } catch (err) {
@@ -2838,7 +2853,7 @@ async function load() {
                                                                      api('/api/code-findings').catch(() => null)]);
     if (state.pendingFinding) {  // opened from another instance's list of the service's code findings
       const f = state.findings.find((x) => x.id === state.pendingFinding);
-      if (f) Object.assign(state, { from: fromShown(f) ? state.from : null, tab: tabOf(f), selected: f.id });
+      if (f) Object.assign(state, { from: fromFor(f), tab: tabOf(f), selected: f.id });
       else setStatus(`There is no finding #${state.pendingFinding} on ${state.instance}.`, true);
       state.pendingFinding = null;
     }
