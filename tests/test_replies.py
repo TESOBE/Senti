@@ -36,6 +36,26 @@ def test_answers_the_latest_comment_with_the_earlier_ones_as_context_and_acts_on
     assert store.db.execute("SELECT from_sentinel FROM feedback WHERE verdict = 'dismissed'").fetchone()[0] == 0  # the person asked
 
 
+
+def test_each_answer_is_kept_with_the_comment_it_answers(cfg, monkeypatch):
+    fid = new_finding(cfg)
+    answers = iter(["Reply: Yes, from the payments page.", "Reply: Commit abc123 made it."])
+    monkeypatch.setattr(replies, "run_claude", lambda cmd, *a: (None, 0.1, next(answers), None))
+    comment(cfg, fid, "Is this reachable?")
+    replies.answer(cfg, fid)
+    comment(cfg, fid, "Which commit made it?")
+    replies.answer(cfg, fid)
+    comment(cfg, fid, "Thanks")  # not answered yet
+    store = Store(cfg.db_path)
+    try:
+        assert fixer.exchanges_of(store, fid) == [
+            {"comment": "Is this reachable?", "reply": "Yes, from the payments page."},
+            {"comment": "Which commit made it?", "reply": "Commit abc123 made it."},
+            {"comment": "Thanks", "reply": None}]
+    finally:
+        store.close()
+
+
 def test_fix_again_takes_a_staged_fix_back_out_and_queues_it(cfg, trees, monkeypatch):
     source, worktree = trees
     fid = new_finding(cfg)

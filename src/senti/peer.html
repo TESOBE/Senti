@@ -157,7 +157,6 @@ async function load() {
   $('notes').replaceChildren(...(p.notes.length ? p.notes.map((n) => el('div', { className: 'note ' + n.direction }, [
     el('p', { className: 'meta', textContent: `${n.direction === 'in' ? name : 'You'} · ${fmtDate(n.at)}` }), n.text,
   ])) : [nothing('No messages yet.')]));
-  $('text').maxLength = p.note_max;
   $('send').disabled = !!p.unavailable;
   $('earlier').replaceChildren(...(p.earlier.length ? [el('ul', {}, p.earlier.map((e) => el('li', { textContent: `${fmtDate(e.received_at)}: ${e.text}` })))]
                                                      : [nothing('No earlier statuses.')]));

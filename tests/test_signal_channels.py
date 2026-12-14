@@ -94,7 +94,7 @@ def test_without_signal_nothing_runs_and_nothing_is_written(senti_home):
     assert not (senti_home / sc.DB).exists()
 
 
-def test_the_status_says_what_is_being_fixed_and_built_without_security_titles(config, signal_on):
+def test_the_status_says_what_is_being_fixed_and_built_with_security_titles_marked_sensitive(config, signal_on):
     store = Store(config.db_path)
     open_one = finding(store)
     store.db.execute("UPDATE findings SET fix_status = 'running', fix_at = 5, files = '[\"obp-api/src/A.scala:12\"]' WHERE id = ?", (open_one,))
@@ -108,7 +108,7 @@ def test_the_status_says_what_is_being_fixed_and_built_without_security_titles(c
     assert status["working_on"] == [{"kind": "finding", "service": config.service, "title": "t", "key": "k",
                                      "files": ["obp-api/src/A.scala"], "state": "running", "since": 5}]
     [done] = status["committed"]
-    assert done["title"] == "A security finding" and done["commit"] == "abc1234" and "SQL" not in json.dumps(status)
+    assert done["title"] == "***** Security: SQL injection in getCustomer *****" and done["commit"] == "abc1234"
 
 
 def test_a_round_reads_only_peers_private_messages_and_sends_the_status_when_it_changed(config, signal_on):
@@ -198,7 +198,7 @@ def test_messages_are_sent_to_one_peer_and_kept_both_ways_as_text(config, signal
     page = sc.peer_page(PEER)
     assert [(n["direction"], n["text"]) for n in page["notes"]] == [
         ("in", "Are you fixing the accounts check?\nI can take it otherwise."), ("out", sent["text"])]
-    assert page["latest"]["agent_name"] == "Hongwei's Senti" and page["note_max"] == sc.NOTE_MAX
+    assert page["latest"]["agent_name"] == "Hongwei's Senti"
     assert sc.page_status()["peers"][0]["last_note"]["direction"] == "out"
     assert sc.peer_page("someone-else") is None
 
@@ -209,8 +209,8 @@ def test_a_message_goes_only_to_a_listed_peer_and_must_have_text(config, signal_
         sc.send_note("someone-else", "hello", c)
     with pytest.raises(sc.SignalError, match="Write a message"):
         sc.send_note(PEER, "   ", c)
-    with pytest.raises(sc.SignalError, match="at most"):
-        sc.send_note(PEER, "x" * (sc.NOTE_MAX + 1), c)
+    # A long message, such as a whole finding with its comments, goes as it is: only OBP-API limits its length
+    sc.send_note(PEER, "x" * 20000, c)
 
 
 def test_the_peer_page_and_sending_a_message_through_the_web(config, senti_home, signal_on, monkeypatch):
@@ -246,22 +246,22 @@ def test_the_peer_page_and_sending_a_message_through_the_web(config, senti_home,
 
 
 def test_a_question_about_a_finding_carries_what_the_other_senti_knows_it_by(config, signal_on):
-    about = {"service": "obp-api", "key": "accounts-bank", "files": ["obp-api/src/A.scala:12"], "extra": "dropped"}
+    about = {"service": "obp-api", "key": "accounts-bank", "files": ["obp-api/src/A.scala:12"], "number": 612, "extra": "dropped"}
     asked = note_message(5, PEER, ME, text="Have you seen this?")
-    asked["payload"]["about"] = {"service": "obp-api", "key": "", "files": ["obp-api/src/B.scala:3", 7]}
+    asked["payload"]["about"] = {"service": "obp-api", "key": "", "files": ["obp-api/src/B.scala:3", 7], "number": 41}
     fake = FakeOBP([asked])
     c = client(signal_on, fake)
     sc.check([config], c)
     sc.send_note(PEER, "About obp-api issue accounts-bank. Are you working on it?", c, about=about)
-    assert fake.published[-1]["payload"]["about"] == {"service": "obp-api", "key": "accounts-bank", "files": ["obp-api/src/A.scala"]}
+    assert fake.published[-1]["payload"]["about"] == {"service": "obp-api", "key": "accounts-bank", "files": ["obp-api/src/A.scala"], "number": 612}
     asked_both_ways = sc.asks()
     assert [(a["direction"], a["key"], a["files"]) for a in asked_both_ways] == [
         ("out", "accounts-bank", ["obp-api/src/A.scala"]), ("in", "", ["7", "obp-api/src/B.scala"])]
-    # Matched by the same key, or by exactly the same files (a security finding is asked about without its key), and only for the same service
+    # Matched by the same key, or by exactly the same files (a message without a key, as older Sentis sent for a security finding), and only for the same service
     by_key = sc.asks_on({"key": "accounts-bank", "files": []}, "obp-api", asked_both_ways)
     assert [(a["direction"], a["peer"]) for a in by_key] == [("out", "Hongwei")]
     by_files = sc.asks_on({"key": "other", "files": ["obp-api/src/B.scala:40", "7"]}, "obp-api", asked_both_ways)
-    assert [(a["direction"], a["text"]) for a in by_files] == [("in", "Have you seen this?")]
+    assert [(a["direction"], a["text"], a["number"]) for a in by_files] == [("in", "Have you seen this?", 41)]
     # Another finding in the same file is not what was asked about: neither the message sent nor the one received shows on it
     assert [a["direction"] for a in sc.asks_on({"key": "", "files": ["obp-api/src/A.scala:12"]}, "obp-api", asked_both_ways)] == ["out"]
     assert sc.asks_on({"key": "other", "files": ["obp-api/src/A.scala:900", "obp-api/src/D.scala"]}, "obp-api", asked_both_ways) == []
@@ -274,6 +274,10 @@ def test_an_about_that_names_no_finding_is_left_out():
     assert sc.clean_about({"service": "obp-api"}) is None  # neither a key nor files
     assert sc.clean_about({"key": "x", "files": ["a"]}) is None  # no service
     assert sc.clean_about({"service": " obp-api ", "key": "k" * 400}) == {"service": "obp-api", "key": "k" * sc.TEXT_MAX, "files": []}
+    # The asking Senti's number for the finding is kept only when it is a whole number above nought
+    assert sc.clean_about({"service": "obp-api", "key": "k", "number": 612})["number"] == 612
+    for not_a_number in ("612", 0, -3, True, 6.5, None):
+        assert "number" not in sc.clean_about({"service": "obp-api", "key": "k", "number": not_a_number})
 
 
 def test_a_signal_database_kept_before_messages_named_a_finding_gets_the_new_column(senti_home):

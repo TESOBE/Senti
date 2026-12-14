@@ -187,6 +187,7 @@ def answer(config: Config, finding_id: int) -> str | None:
             "SELECT verdict FROM feedback WHERE finding_id = ? AND from_sentinel = 0 AND verdict IN "
             "('relevant', 'important', 'urgent') ORDER BY id DESC LIMIT 1", (finding_id,)).fetchone()
         at = recheck.running_now(store, config.obp_api_source)
+        answering = fixer.latest_comment_id(store, finding_id)  # the comment the answer is kept with
         store.db.execute("UPDATE findings SET reply_status = 'running', reply_to = ? WHERE id = ?",
                          (comments[-1], finding_id))
         store.commit()
@@ -208,9 +209,11 @@ def answer(config: Config, finding_id: int) -> str | None:
     logger.info("Answered a comment on finding %s (%s) for $%.2f: %s", finding_id, config.name, cost or 0, action)
     store = Store(config.db_path)
     try:
+        answered = (reply + (f"\n\n{did}" if did else "")) if reply else None
         store.db.execute("UPDATE findings SET reply = ?, reply_status = ?, replied_at = ? WHERE id = ?",
-                         ((reply + (f"\n\n{did}" if did else "")) if reply else f"Could not answer: {error or 'no answer'}",
-                          "done" if reply else "failed", now(), finding_id))
+                         (answered or f"Could not answer: {error or 'no answer'}", "done" if reply else "failed", now(), finding_id))
+        if answered and answering:
+            store.db.execute("UPDATE feedback SET reply = ? WHERE id = ?", (answered, answering))
         store.commit()
     finally:
         store.close()

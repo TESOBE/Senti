@@ -191,7 +191,8 @@ CREATE TABLE IF NOT EXISTS feedback (
     comment    TEXT,
     previous_status        TEXT,           -- the finding's status before, for Undo
     previous_snoozed_until INTEGER,
-    from_sentinel INTEGER NOT NULL DEFAULT 0  -- 1 when Senti recorded it (Look again), not a person
+    from_sentinel INTEGER NOT NULL DEFAULT 0,  -- 1 when Senti recorded it (Look again), not a person
+    reply      TEXT                        -- Senti's answer to this comment (replies.py), kept so every answer stays with its comment
 );
 
 -- Each time the analyst ran (headless Claude Code), and the steps it took: tool calls and notes, never tool results.
@@ -377,21 +378,81 @@ DEFAULT_WEIGHTS = {"impact": 1.0, "confidence": 1.0, "effort": 1.0,
                    "obscurity_only": OBSCURITY_ONLY_WEIGHT, "in_focus": FOCUS_WEIGHT}
 
 
+# What each trend says about a finding from log messages, for the priority's popup on the page
+TREND_SAYS = {"new": "Senti has only just started to see it in the logs.",
+              "rising": "Senti sees it in the logs more often than before.",
+              "stable": "Senti sees it in the logs about as often as before.",
+              "falling": "Senti sees it in the logs less often than before."}
+TREND_NAMES = {"new": "New problems", "rising": "Rising problems", "stable": "Steady problems",
+               "falling": "Falling problems"}
+
+
+def priority_parts(impact: int, confidence: float, effort: int, trend: str, from_logs: bool = True,
+                   easy_to_attempt: str | None = None, obscurity_only: bool = False, in_focus: bool = False,
+                   weights: dict | None = None) -> dict:
+    """What a finding's priority is made of: each part that applies to it, with its value in words, its weight on
+    the Settings page and the factor it multiplies the priority by (effort divides it), and the priority itself.
+    priority_of takes its number from here, so the page's explanation and the priority cannot differ.
+
+    For the page's chart, each part also has `best`: what it would multiply the priority by at its best value
+    (impact 5, confidence 100%, effort 1, the highest trend or ease weight, not protected only by obscurity). And
+    `highest` is the highest priority a finding like this one can have with these weights: every part that applies
+    at its best, easy to attempt at its best even when not judged yet, and the focus weight only when in focus."""
+    w = {**DEFAULT_WEIGHTS, **(weights or {})}
+    best_trend = max(w[f"trend_{t}"] for t in TREND_WEIGHTS)
+    best_ease = max(w[f"ease_{e}"] for e in EASES)
+
+    def part(key, name, says, weight_key, factor, best, divides=False):
+        return {"key": key, "name": name, "says": says, "weight_key": weight_key, "weight": w[weight_key],
+                "factor": factor, "divides": divides, "best": best}
+
+    parts = [part("impact", "Impact", f"Its impact is {impact} out of 5.", "impact", impact ** w["impact"],
+                  5 ** w["impact"]),
+             part("confidence", "Confidence", f"Senti is {round(confidence * 100)}% sure it is real.", "confidence",
+                  confidence ** w["confidence"], 1),
+             part("effort", "Effort", f"The work to fix it is {effort} out of 5.", "effort", effort ** w["effort"],
+                  1, divides=True)]
+    if from_logs:  # a finding found by reading code or by a scanner has no trend, however it was labelled
+        parts.append(part("trend", TREND_NAMES[trend], TREND_SAYS[trend], f"trend_{trend}", w[f"trend_{trend}"],
+                          best_trend))
+    if easy_to_attempt:  # not judged yet counts as 1, so it is left out
+        parts.append(part("easy_to_attempt", EASES[easy_to_attempt][0].split(":")[0],
+                          f"{EASES[easy_to_attempt][0]}.", f"ease_{easy_to_attempt}", w[f"ease_{easy_to_attempt}"],
+                          best_ease))
+    if obscurity_only:
+        parts.append(part("obscurity_only", "Protected only by obscurity",
+                          "Only an id or address the attacker is never shown protects it.", "obscurity_only",
+                          w["obscurity_only"], 1))
+    if in_focus:
+        parts.append(part("in_focus", "In focus", "It is within what you asked Senti to focus on for its service.",
+                          "in_focus", w["in_focus"], w["in_focus"]))
+    # Multiplied in the order Senti has always used, so the rounded priority stays exactly as it was
+    factor = {p["key"]: p["factor"] for p in parts}
+    priority = (factor["impact"] * factor["confidence"] * factor.get("trend", 1) / factor["effort"]
+                * factor.get("easy_to_attempt", 1) * factor.get("obscurity_only", 1) * factor.get("in_focus", 1))
+    highest = (5 ** w["impact"] * (best_trend if from_logs else 1) * best_ease * (w["in_focus"] if in_focus else 1))
+    return {"parts": parts, "priority": round(priority, 3), "highest": round(highest, 3)}
+
+
 def priority_of(impact: int, confidence: float, effort: int, trend: str, from_logs: bool = True,
                 easy_to_attempt: str | None = None, obscurity_only: bool = False, in_focus: bool = False,
                 weights: dict | None = None) -> float:
     """A finding's priority. Its trend counts only when the finding comes from log messages (`from_logs`): one found
     by reading code or by a scanner has no trend, however it was labelled."""
-    w = {**DEFAULT_WEIGHTS, **(weights or {})}
-    return round(impact ** w["impact"] * confidence ** w["confidence"] * (w[f"trend_{trend}"] if from_logs else 1)
-                 / effort ** w["effort"] * (w[f"ease_{easy_to_attempt}"] if easy_to_attempt else 1)
-                 * (w["obscurity_only"] if obscurity_only else 1) * (w["in_focus"] if in_focus else 1), 3)
+    return priority_parts(impact, confidence, effort, trend, from_logs, easy_to_attempt, obscurity_only, in_focus,
+                          weights)["priority"]
+
+
+def priority_parts_of_row(f, weights: dict | None = None) -> dict:
+    """What the priority of a finding as the database holds it is made of (priority_parts)."""
+    return priority_parts(f["impact"], f["confidence"], f["effort"], f["trend"],
+                          bool(json.loads(f["signature_ids"] or "[]")), f["easy_to_attempt"], bool(f["obscurity_only"]),
+                          bool(f["in_focus"]), weights)
 
 
 def priority_of_row(f, weights: dict | None = None) -> float:
     """The priority of a finding as the database holds it."""
-    return priority_of(f["impact"], f["confidence"], f["effort"], f["trend"], bool(json.loads(f["signature_ids"] or "[]")),
-                       f["easy_to_attempt"], bool(f["obscurity_only"]), bool(f["in_focus"]), weights)
+    return priority_parts_of_row(f, weights)["priority"]
 
 
 # Where a finding came from, for the page's From filter and Fix all from: read from its key's prefix (sonar.py,
@@ -429,6 +490,8 @@ class Store:
         if "from_sentinel" not in {r[1] for r in self.db.execute("PRAGMA table_info(feedback)")}:
             self.db.execute("ALTER TABLE feedback ADD COLUMN from_sentinel INTEGER NOT NULL DEFAULT 0")
             self.db.execute("UPDATE feedback SET from_sentinel = 1 WHERE comment LIKE 'Look again: %'")
+        if "reply" not in {r[1] for r in self.db.execute("PRAGMA table_info(feedback)")}:
+            self.db.execute("ALTER TABLE feedback ADD COLUMN reply TEXT")  # answers given before this were kept only for the latest comment
         # A rating once marked a finding accepted (Done): put back the status it had before, where the rating is the
         # latest response that changed it
         latest = ("(SELECT fb.{} FROM feedback fb WHERE fb.finding_id = findings.id AND fb.verdict != 'comment' "

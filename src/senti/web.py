@@ -34,7 +34,7 @@ from .health import health
 from .packs.obp import help as obp_help
 from .scanner import Scanner
 from .source import Reviews, progress
-from .store import SOURCES, source_of, COMMENT, GRADES, VERDICTS, Store, now
+from .store import SOURCES, source_of, COMMENT, GRADES, VERDICTS, Store, now, priority_parts_of_row
 from .summary import api_usage, coverage, signature_rows
 
 logger = logging.getLogger(__name__)
@@ -386,9 +386,14 @@ def findings(store: Store, config: Config) -> list[dict]:
         noticed.setdefault(n["finding_id"], []).append({k: n[k] for k in ("id", "ts", "text", "attachment_name")})
     claimed = signal_channels.claims()  # what other Sentis are working on: a warning on the finding, nothing more
     asked = signal_channels.asks()  # messages with other Sentis about a finding (Ask Linked Sentis), shown on it
+    weights = store.weights()  # the Settings page's, as the priorities were worked out with them
     result = []
     for f in store.findings(every_kind=True):  # with the feature requests' and observations' rows (step 2 shows them)
         item = dict(f)
+        # How its priority was worked out, for the popup on the priority; feature requests and observations have none
+        item["priority_worked"] = priority_parts_of_row(f, weights) if f["kind"] == "finding" else None
+        if item["priority_worked"]:  # the number shown is the one the popup works out, even if the row is stale
+            item["priority"] = item["priority_worked"]["priority"]
         item["files"] = json.loads(item["files"])
         item["signature_ids"] = json.loads(item["signature_ids"])
         item["history"] = json.loads(item["history"]) if item.get("history") else None
@@ -418,6 +423,7 @@ def findings(store: Store, config: Config) -> list[dict]:
         item["first_suggested"] = first_suggested.get(f["id"])
         item["noticed"] = noticed.get(f["id"], [])
         item["comments"] = fixer.comments_of(store, f["id"])  # what people wrote; Fix this follows them
+        item["exchanges"] = fixer.exchanges_of(store, f["id"])  # each comment with Senti's answer (Ask Linked Sentis sends them)
         item["feedback"] = latest_feedback.get(f["id"])
         item["rating"] = rating.get(f["id"])
         item["to_fix"] = f["id"] in to_fix  # Fix all <its rating> would queue it

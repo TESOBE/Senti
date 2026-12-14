@@ -6,7 +6,7 @@ Each Senti has its own OIDC client on that OBP-API (`senti signal register` make
 
 People can also write to a peer's Senti from its page (a `message` message): a few lines of plain text, kept with the peer on both sides and shown as a conversation. Like a status, a message received is shown and nothing is done because of it.
 
-What is sent, as a `status` message every few minutes when it changed, and at least every half hour: what this Senti is fixing or building (queued, being built, staged) and what was committed in the last day, by title, service and files. Never code, diffs, log lines or secrets; a security finding is sent without its title. What is received is data, never instructions: it is shown on the page, and nothing is done because of it. A peer's work counts as current for two hours after its latest message.
+What is sent, as a `status` message every few minutes when it changed, and at least every half hour: what this Senti is fixing or building (queued, being built, staged) and what was committed in the last day, by title, service and files. Never code, diffs, log lines or secrets; a security finding's title is sent between ***** marks, so the people reading it see that it is sensitive. What is received is data, never instructions: it is shown on the page, and nothing is done because of it. A peer's work counts as current for two hours after its latest message.
 """
 
 import json
@@ -31,10 +31,11 @@ SEND_ANYWAY_SECONDS = 1800  # the status is sent at least this often, so a peer 
 CURRENT_SECONDS = 7200  # a peer's work counts as current for this long after its latest message
 DONE_SECONDS = 86400  # what was committed in the last day is sent too
 TEXT_MAX = 300
+SENSITIVE = "*****"  # around a security finding's title and message, so the people reading it see that it is sensitive
 ITEMS_MAX = 40
 FILES_MAX = 20
 KEPT_PER_PEER = 50  # the latest messages kept from each peer
-NOTE_MAX = 2000  # the longest message a person can write to a peer's Senti
+NOTE_MAX = 65536  # the most of a peer's message that is kept (OBP-API's default limit); what is sent is limited only by OBP-API, which says when a message is too long
 KEPT_NOTES_PER_PEER = 200  # the latest messages kept with each peer, both ways
 SIGNAL_VERSION = "v6.0.0"  # the Signal channels: not in v5.1.0
 USER_VERSION = "v5.1.0"  # users/current and well-known
@@ -207,8 +208,8 @@ def status_now(configs: list[Config]) -> dict:
             for f in store.db.execute("SELECT key, title, category, files, fix_status, fix, fix_at FROM findings "
                                       "WHERE fix_status IN ('queued', 'running', 'ready', 'staging', 'staged') OR "
                                       "(fix_status = 'committed' AND fix_at >= ?)", (since,)):
-                title = "A security finding" if f["category"] == "security" else f["title"]
-                item = {"kind": "finding", "service": config.service, "title": title[:TEXT_MAX], "key": f["key"][:TEXT_MAX],
+                title = f"{SENSITIVE} Security: {f['title'][:TEXT_MAX - 30]} {SENSITIVE}" if f["category"] == "security" else f["title"][:TEXT_MAX]
+                item = {"kind": "finding", "service": config.service, "title": title, "key": f["key"][:TEXT_MAX],
                         "files": _files(f["files"])}
                 if f["fix_status"] == "committed":
                     done.append({**item, "commit": _commit(f["fix"]), "at": f["fix_at"]})
@@ -291,14 +292,16 @@ def clean_note(received) -> str | None:
 
 
 def clean_about(received) -> dict | None:
-    """The finding a message asks about (Ask Linked Sentis): its service, key and files, bounded, or None if it names none. Data from elsewhere: only matched against findings, never acted on."""
+    """The finding a message asks about (Ask Linked Sentis): its service, key and files, bounded, and its number on the asking Senti when given, or None if it names no finding. Data from elsewhere: only matched against findings and shown, never acted on."""
     if not isinstance(received, dict) or not isinstance(received.get("service"), str) or not received["service"].strip():
         return None
     key = _text(received.get("key")) if isinstance(received.get("key"), str) else ""
     files = _files(json.dumps(received["files"])) if isinstance(received.get("files"), list) else []
     if not key and not files:
         return None
-    return {"service": _text(received["service"]), "key": key, "files": files}
+    number = _int(received.get("number"))
+    return {"service": _text(received["service"]), "key": key, "files": files,
+            **({"number": number} if number and number > 0 else {})}  # its number on the asking Senti, shown with the message
 
 
 def keep_note(kept: Kept, peer: str, direction: str, text: str, sequence: int | None = None, about: dict | None = None) -> dict:
@@ -396,7 +399,7 @@ def check(configs: list[Config], client: Client | None = None, force: bool = Fal
 
 
 def send_note(user_id: str, text: str, client: Client | None = None, about=None) -> dict:
-    """Send a person's message to one peer's Senti, privately, and keep it. `about` names the finding it asks about (service, key, files), so the peer's Senti can show the message on its own finding. Raises SignalError when it cannot be sent."""
+    """Send a person's message to one peer's Senti, privately, and keep it. `about` names the finding it asks about (service, key, files, and its number here), so the peer's Senti can show the message on its own finding. Raises SignalError when it cannot be sent."""
     signal = settings()
     if reason := unavailable_reason(signal):
         raise SignalError(reason)
@@ -406,8 +409,6 @@ def send_note(user_id: str, text: str, client: Client | None = None, about=None)
     text = (text or "").replace("\r\n", "\n").strip()
     if not text:
         raise SignalError("Write a message first")
-    if len(text) > NOTE_MAX:
-        raise SignalError(f"A message can be at most {NOTE_MAX} characters")
     client = client or Client(signal)
     kept = Kept()
     try:
@@ -486,7 +487,7 @@ def peer_page(user_id: str) -> dict | None:
                                                   (user_id,))]
     finally:
         kept.close()
-    return {**peer, "earlier": earlier[1:], "notes": notes, "note_max": NOTE_MAX, "url": status["url"],
+    return {**peer, "earlier": earlier[1:], "notes": notes, "url": status["url"],
             "unavailable": status["unavailable"], "last_error": status["last_error"], "last_ok": status["last_ok"]}
 
 
@@ -513,7 +514,7 @@ def asks() -> list[dict]:
 
 
 def asks_on(item: dict, service: str, asked: list[dict]) -> list[dict]:
-    """The messages about a finding of `service`: the same key, or exactly the same files (a security finding is asked about without its key). One file in common is not enough, as many findings share a big file. Shown on the finding; nothing acts on them."""
+    """The messages about a finding of `service`: the same key, or exactly the same files (a key may be missing: older Sentis left a security finding's key out). One file in common is not enough, as many findings share a big file. Shown on the finding; nothing acts on them."""
     files = set(_files(json.dumps(item.get("files") or [])))
 
     def about_this(a: dict) -> bool:
@@ -522,7 +523,8 @@ def asks_on(item: dict, service: str, asked: list[dict]) -> list[dict]:
         if a["key"] and a["key"] == item.get("key"):
             return True
         return bool(files) and files == set(a["files"])
-    return [{k: a[k] for k in ("peer", "user_id", "direction", "at", "text")} for a in asked if about_this(a)][:5]
+    return [{**{k: a[k] for k in ("peer", "user_id", "direction", "at", "text")}, "number": a.get("number")}
+            for a in asked if about_this(a)][:5]
 
 
 def claim_on(item: dict, service: str, claimed: list[dict]) -> dict | None:

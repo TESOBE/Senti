@@ -27,6 +27,16 @@ try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme
   --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --line-strong: #3B4766;
   --accent: #49B5D2; --danger: #F0925C; --good: #5CC27A; --warn: #E3B341; --on-accent: #0B0C0E;
 }
+/* The parts of a priority in its chart (prioPopContent): one colour each, always the same part in the same colour.
+   Checked for colour-blind separation against --surface in both themes; every bar has its name and number beside it */
+:root { --part-impact: #2a78d6; --part-confidence: #eb6834; --part-effort: #1baf7a; --part-trend: #eda100;
+  --part-easy_to_attempt: #e87ba4; --part-obscurity_only: #008300; --part-in_focus: #6250d6; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --part-impact: #3987e5; --part-confidence: #d95926; --part-effort: #199e70;
+    --part-trend: #c98500; --part-easy_to_attempt: #d55181; --part-obscurity_only: #0ca30c; --part-in_focus: #9085e9; }
+}
+:root[data-theme="dark"] { --part-impact: #3987e5; --part-confidence: #d95926; --part-effort: #199e70;
+  --part-trend: #c98500; --part-easy_to_attempt: #d55181; --part-obscurity_only: #0ca30c; --part-in_focus: #9085e9; }
 :root { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; } }
@@ -220,6 +230,30 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 .item .top .num { font-size: 17px; font-weight: 700; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cat { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
 .prio { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+/* A priority that shows how it was worked out when the mouse rests on it, it has focus or it is clicked */
+.prio-why { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.prio-why:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#prio-pop { position: fixed; z-index: 20; width: min(460px, calc(100vw - 16px)); max-height: 70vh; overflow: auto;
+  padding: 10px 12px; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
+#prio-pop[hidden] { display: none; }
+#prio-pop p { margin: 0 0 8px; }
+#prio-pop table { border-collapse: collapse; width: 100%; margin-bottom: 8px; }
+#prio-pop th, #prio-pop td { text-align: left; vertical-align: top; padding: 3px 8px 3px 0; border-top: 1px solid var(--line); }
+#prio-pop thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
+#prio-pop .n { font-family: var(--mono); white-space: nowrap; text-align: right; }
+#prio-pop .result { font-weight: 600; }
+#prio-pop { width: min(560px, calc(100vw - 16px)); }
+#prio-pop .says { display: block; color: var(--muted); font-size: 12px; }
+/* The chart cell of each part: a waterfall on a log scale, so parts that multiply add up along it */
+#prio-pop td.wf-cell { width: 42%; padding-right: 8px; }
+.wf { position: relative; height: 14px; margin-top: 4px; }  /* level with the part's name */
+.wf .zero { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--line-strong); }
+.wf .seg { position: absolute; top: 2px; height: 10px; border-radius: 4px; min-width: 2px; }
+/* how much further the part could take the priority at its best: a faint outline in its colour */
+.wf .room { position: absolute; top: 2px; height: 10px; border-radius: 4px; border: 1px dashed; opacity: 0.6; }
+.wf .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+#prio-pop .total th, #prio-pop .total td { border-top: 2px solid var(--line-strong); font-weight: 600; }
 .item .t { font-weight: 600; margin-top: 4px; font-size: 14px; line-height: 1.35; display: -webkit-box;
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .item .meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
@@ -244,6 +278,7 @@ article .head .ask-peers[hidden] { display: none; }
 article .head .ask-peers:not([hidden]) + .num { margin-left: 0; }
 .ask-box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; font-size: 14px; }
 .ask-box[hidden] { display: none; }
+#d-peer-asks q { display: block; white-space: pre-wrap; margin: 4px 0 0; }  /* a message from another Senti can be a whole finding, in sections */
 .ask-box textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: inherit; margin: 6px 0; }
 .ask-box .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 article .head .num { margin: -14px 0 10px auto; font-size: 32px; font-weight: 700; line-height: 1; color: var(--ink);
@@ -578,7 +613,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <div class="head"><span class="cat" id="d-cat"></span><span class="key" id="d-from"></span><span class="key finding-only" id="d-key"></span><span id="d-state"></span><span id="d-when"></span><span id="d-class"></span><button type="button" class="ask-peers" id="ask-peers-btn" data-testid="ask-peers-btn" hidden>Ask Linked Sentis</button><span class="num" id="d-num"></span></div>
       <div class="ask-box" id="ask-box" data-testid="ask-box" hidden>
         <label for="ask-text" id="ask-to"></label>
-        <textarea id="ask-text" maxlength="2000"></textarea>
+        <textarea id="ask-text"></textarea>
         <div class="row"><button type="button" class="primary" id="ask-send">Send</button><button type="button" id="ask-cancel">Cancel</button><span class="sub" id="ask-said" role="status"></span></div>
       </div>
       <div class="titlebar">
@@ -595,7 +630,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <div class="d-main" id="d-item" data-testid="item-detail"></div>
       <div class="d-main finding-only">
       <div class="scores">
-        <div class="p"><small>Priority</small><b id="d-priority"></b></div>
+        <div class="p"><small>Priority</small><b id="d-priority" class="prio-why"></b></div>
         <div><small>Impact</small><b id="d-impact"></b></div>
         <div><small>Confidence</small><b id="d-confidence"></b></div>
         <div><small>Effort</small><b id="d-effort"></b></div>
@@ -779,6 +814,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
   </section>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<div id="prio-pop" role="dialog" aria-label="How this priority was worked out" hidden></div>
 <script>
 // Everything shown comes from sentinel.db, partly derived from OBP-API logs: set as text, never as HTML.
 // In the order a finding moves through them, as on a kanban board
@@ -789,6 +825,7 @@ const TABS = [
   ['queued', 'Queued', []],  // Fix this, whatever the status (FIX_TABS): waiting its turn,
   ['fixing', 'Being fixed', []],  // then Claude at work,
   ['commit', 'To commit', []],  // then staged in the working tree, for a person to commit or Discard
+  ['failed', 'Fix failed', []],  // or Fix this tried and did not manage it: the harder ones, to look at or try again
   ['done', 'Done', ['accepted', 'acted', 'fixed', 'dismissed']],
 ];
 // Your ratings, whatever stage the finding is at: each a tab after the stages
@@ -809,7 +846,11 @@ const inTab = (f, tab) => fromShown(f) && (tab.startsWith('rated-')
   ? `rated-${f.rating}` === tab && (f.rating === 'dismissed' || tabOf(f) !== 'done')  // done: in Done, not under its rating
   : tabOf(f) === tab);
 const FIX_TABS = { queued: 'queued', running: 'fixing', ready: 'queued', staging: 'queued', staged: 'commit' };
-const tabOf = (f) => FIX_TABS[f.fix_status] || (TABS.find((t) => t[2].includes(f.status)) || TABS[0])[0];
+const DONE_STATUSES = TABS.find((t) => t[0] === 'done')[2];
+// a failed fix puts a finding in Fix failed until it is tried again, unless it was done with in another way
+const tabOf = (f) => FIX_TABS[f.fix_status]
+  || (f.fix_status === 'failed' && !DONE_STATUSES.includes(f.status) ? 'failed' : null)
+  || (TABS.find((t) => t[2].includes(f.status)) || TABS[0])[0];
 // A suggested finding says when Senti first suggested it (put it in a digest), e.g. Suggested to you on 15 Nov
 const statusLabel = (f) => f.status === 'suggested' && f.first_suggested
   ? `Suggested to you on ${new Date(f.first_suggested * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
@@ -1204,6 +1245,153 @@ function renderCats() {
   }));
 }
 
+// How a finding's priority was worked out (store.priority_parts): each part that applies, its weight and what it
+// does to the result. Shown while the mouse rests on a priority or it has focus; a click keeps it open.
+let prioAnchor = null;   // the priority the popup is for, while it is shown
+let prioPinned = false;  // clicked: open until it is clicked again, a click elsewhere or Escape
+let prioHideTimer = null;
+const fmtFactor = (n) => String(Number(n.toFixed(3)));
+
+// The chart: each part is a bar on a log scale, starting where the part before it ended, so the bars add up to the
+// priority the way the parts multiply into it. A part that raises the priority goes right, one that lowers it goes
+// left, and a dashed outline shows how much further it could go at its best. The last row is the priority itself,
+// with a mark at the highest a finding like this one can have.
+function prioPopContent(f) {
+  const worked = f.priority_worked;
+  const product = worked.parts.map((p, i) => (i ? (p.divides ? ' ÷ ' : ' × ') : '') + fmtFactor(p.factor)).join('');
+  // a factor of 0 (confidence 0%) has no place on a log scale: it is drawn as a very small one
+  const gain = (p) => Math.log(Math.max(1e-3, p.divides ? 1 / p.factor : p.factor));
+  const bestGain = (p) => Math.log(p.divides ? 1 / p.best : p.best);
+  let at = 0;
+  const rows = worked.parts.map((p) => { const from = at; at += gain(p); return { p, from, to: at, best: from + bestGain(p) }; });
+  // a page served before Senti was restarted has no highest: the priority itself stands in for it
+  const highest = worked.highest || worked.priority;
+  const top = Math.log(highest);
+  const ends = [0, top, ...rows.flatMap((r) => [r.from, r.to, r.best])];
+  const low = Math.min(...ends), high = Math.max(...ends), span = high - low || 1;
+  const x = (v) => `${((v - low) / span) * 100}%`;
+  const width = (a, b) => `${(Math.abs(b - a) / span) * 100}%`;
+  const piece = (cls, a, b, style = {}) => { const e = el('span', { className: cls }); Object.assign(e.style, { left: x(Math.min(a, b)), width: width(a, b), ...style }); return e; };
+  const chart = (r, colour, title) => {
+    const cell = el('div', { className: 'wf', title });
+    cell.append(Object.assign(el('span', { className: 'zero' }), { style: `left:${x(0)}` }));
+    if (Math.abs(r.best - r.to) > 1e-9) cell.append(piece('room', r.to, r.best, { borderColor: colour }));
+    cell.append(piece('seg', r.from, r.to, { background: colour }));
+    return cell;
+  };
+  const partRows = rows.map((r) => {
+    const colour = `var(--part-${r.p.key})`;
+    const effect = `${r.p.divides ? 'Divides by' : 'Multiplies by'} ${fmtFactor(r.p.factor)}`;
+    const best = r.p.divides ? `at best it divides by ${fmtFactor(r.p.best)}` : `at best ${fmtFactor(r.p.best)}`;
+    return el('tr', {}, [
+      el('th', { scope: 'row' }, [r.p.name, el('span', { className: 'says', textContent: r.p.says })]),
+      el('td', { className: 'wf-cell' }, [chart(r, colour, `${r.p.name}: ${effect}; ${best}. Weight ${fmtFactor(r.p.weight)}.`)]),
+      el('td', { className: 'n', textContent: effect, title: `Weight ${fmtFactor(r.p.weight)}; ${best}` }),
+    ]);
+  });
+  const total = el('div', { className: 'wf', title: `Priority ${worked.priority.toFixed(2)}; the highest a finding like this can have is ${fmtFactor(highest)}.` });
+  total.append(Object.assign(el('span', { className: 'zero' }), { style: `left:${x(0)}` }));
+  total.append(piece('room', at, top, { borderColor: 'var(--ink)' }));
+  total.append(piece('seg', 0, at, { background: 'var(--ink)' }));
+  total.append(Object.assign(el('span', { className: 'mark' }), { style: `left:${x(top)}` }));
+  const share = Math.round((worked.priority / highest) * 100);
+  return [
+    el('p', { textContent: `How Senti worked out the priority of #${f.id}. The parts are multiplied together, so the chart `
+      + 'uses a log scale where they add up: each bar starts where the one above it ended. A bar to the right raises the '
+      + 'priority and one to the left lowers it. The dashed outline is how much more the part would give at its best.' }),
+    el('table', {}, [
+      el('thead', {}, [el('tr', {}, ['Part', 'Its share, on a log scale from ×1', 'What it does']
+        .map((t, i) => el('th', { scope: 'col', className: i === 2 ? 'n' : '', textContent: t })))]),
+      el('tbody', {}, [...partRows, el('tr', { className: 'total' }, [
+        el('th', { scope: 'row' }, ['Priority', el('span', { className: 'says',
+          textContent: `${share}% of the highest a finding like this can have (${fmtFactor(highest)}), at the mark.` })]),
+        el('td', { className: 'wf-cell' }, [total]),
+        el('td', { className: 'n', textContent: worked.priority.toFixed(2) }),
+      ])]),
+    ]),
+    el('p', { className: 'result', textContent: `Priority: ${product} = ${worked.priority.toFixed(2)}.` }),
+    el('p', {}, ['The weights are on the ', el('a', { href: '/settings', textContent: 'Settings' }), ' page.']),
+  ];
+}
+
+// Beside the priority, below it unless there is no room, and always inside the window
+function placePrio() {
+  const pop = $('prio-pop'), at = prioAnchor.getBoundingClientRect();
+  const width = pop.offsetWidth, height = pop.offsetHeight;
+  pop.style.left = `${Math.max(8, Math.min(at.left, innerWidth - width - 8))}px`;
+  const below = at.bottom + 4, above = at.top - height - 4;
+  pop.style.top = `${Math.max(8, below + height <= innerHeight - 8 || above < 8 ? below : above)}px`;
+}
+
+function showPrio(anchor) {
+  clearTimeout(prioHideTimer);
+  const f = anchor.finding;
+  if (!f || !f.priority_worked) return;
+  if (prioAnchor && prioAnchor !== anchor) prioAnchor.setAttribute('aria-expanded', 'false');
+  prioAnchor = anchor;
+  const pop = $('prio-pop');
+  pop.replaceChildren(...prioPopContent(f));
+  pop.hidden = false;
+  anchor.setAttribute('aria-expanded', 'true');
+  placePrio();
+}
+
+function hidePrio() {
+  clearTimeout(prioHideTimer);
+  if (prioAnchor) prioAnchor.setAttribute('aria-expanded', 'false');
+  prioAnchor = null;
+  prioPinned = false;
+  $('prio-pop').hidden = true;
+}
+
+// A moment's grace, so the mouse can move from the priority onto the popup to reach its link
+const hidePrioSoon = () => { if (!prioPinned) { clearTimeout(prioHideTimer); prioHideTimer = setTimeout(hidePrio, 250); } };
+
+function explainsPriority(anchor, finding) {
+  anchor.finding = finding;
+  anchor.tabIndex = 0;
+  anchor.setAttribute('role', 'button');
+  anchor.setAttribute('aria-haspopup', 'dialog');
+  anchor.setAttribute('aria-controls', 'prio-pop');
+  anchor.setAttribute('aria-expanded', 'false');
+  anchor.addEventListener('mouseenter', () => showPrio(anchor));
+  anchor.addEventListener('focus', () => showPrio(anchor));
+  anchor.addEventListener('mouseleave', hidePrioSoon);
+  anchor.addEventListener('blur', (e) => { if (!$('prio-pop').contains(e.relatedTarget)) hidePrioSoon(); });
+  anchor.addEventListener('click', (e) => {
+    e.stopPropagation();  // not the list's click, which would open the finding and draw the list again
+    if (prioPinned && prioAnchor === anchor) return hidePrio();
+    showPrio(anchor);
+    prioPinned = true;
+  });
+  anchor.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    anchor.click();
+  });
+  return anchor;
+}
+
+$('prio-pop').addEventListener('mouseenter', () => clearTimeout(prioHideTimer));
+$('prio-pop').addEventListener('mouseleave', hidePrioSoon);
+$('prio-pop').addEventListener('focusout', (e) => {
+  if (!$('prio-pop').contains(e.relatedTarget) && e.relatedTarget !== prioAnchor) hidePrioSoon();
+});
+explainsPriority($('d-priority'), null);
+// Escape closes it, and a click anywhere but on it or its priority closes it when it was kept open
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || $('prio-pop').hidden) return;
+  const anchor = prioAnchor, inside = $('prio-pop').contains(document.activeElement);
+  hidePrio();
+  if (inside && anchor && anchor.isConnected) anchor.focus({ preventScroll: true });
+});
+document.addEventListener('click', (e) => {
+  if (prioPinned && !$('prio-pop').contains(e.target) && e.target !== prioAnchor) hidePrio();
+});
+addEventListener('scroll', () => { if (prioAnchor && !$('prio-pop').hidden) placePrio(); }, true);
+addEventListener('resize', () => { if (prioAnchor && !$('prio-pop').hidden) placePrio(); });
+
 // Suggestions go above the monitoring sections while something waits for review.
 function render() {
   // The open finding moved to another tab (a comment or rating, Fix this, a rescan): follow it there, rather than
@@ -1260,7 +1448,7 @@ function render() {
         ...(place >= 0 ? [el('span', { className: 'qpos', textContent: place === 0 ? 'Next' : `${place + 1}`,
                                        title: place === 0 ? 'Fix this works on this one next' : `Number ${place + 1} in the queue` })] : []),
         el('span', { className: 'cat', textContent: f.category }),
-        ...(isItem(f) ? [] : [el('span', { className: 'prio', textContent: `P ${f.priority.toFixed(2)}` })]),
+        ...(isItem(f) ? [] : [explainsPriority(el('span', { className: 'prio prio-why', textContent: `P ${f.priority.toFixed(2)}` }), f)]),
         el('span', { className: 'num', textContent: `#${f.id}` }),
       ]),
       el('div', { className: 't' }, breakAfterSlashes(f.title)),
@@ -1288,6 +1476,10 @@ function render() {
     b.onkeydown = (e) => { if (e.key === 'Enter') pick(); };
     return b;
   }) : [el('div', { className: 'empty', textContent: 'Nothing here. Senti only suggests what it is sure about.' })]));
+  if (prioAnchor && !prioAnchor.isConnected) {  // the list was drawn again: follow the same finding's priority
+    const again = [...$('list').querySelectorAll('.prio-why')].find((s) => s.finding.id === prioAnchor.finding.id);
+    if (again) showPrio(again); else hidePrio();
+  }
 
   $('detail').hidden = !current;
   showCommentDraft(current && current.id);
@@ -1320,6 +1512,8 @@ function render() {
     return;
   }
   $('d-priority').textContent = current.priority.toFixed(2);
+  $('d-priority').finding = current;  // what its popup explains
+  if (prioAnchor === $('d-priority') && !$('prio-pop').hidden) showPrio($('d-priority'));  // a refresh: new numbers
   $('d-impact').textContent = `${current.impact}/5`;
   $('d-confidence').textContent = `${Math.round(current.confidence * 100)}%`;
   $('d-effort').textContent = `${current.effort}/5`;
@@ -1601,8 +1795,9 @@ function renderPeerAsks(f) {
   $('d-peer-asks').replaceChildren(...asks.map((a) => {
     const peer = el('a', { href: '/peer?user_id=' + encodeURIComponent(a.user_id), textContent: `${a.peer}'s Senti` });
     const when = heardAgo(a.at);
+    const theirs = a.number ? ` (their #${a.number})` : '';  // the finding's number on the Senti that asked
     return el('p', {}, a.direction === 'in'
-      ? [peer, ` asked about this ${when}: `, el('q', { textContent: a.text })]
+      ? [peer, ` asked about this${theirs} ${when}: `, el('q', { textContent: a.text })]
       : ['You asked ', peer, ` about this ${when}.`]);
   }));
 }
@@ -1674,17 +1869,34 @@ function openService() {
   return state.instances.find((i) => i.name === state.instance)?.service || '';
 }
 
-// What the message suggests: the service and key first, as the other Senti knows a finding by them (its numbers are its own), never code or log lines. A security finding goes without its title or key.
+// What the message suggests: the whole finding as the page shows it, so the other Senti and its person have the full context: this finding's number here, the service and key (what the other Senti knows a finding by, as its numbers are its own), every section, and each comment with Senti's answer. Security findings go in full too, between ***** lines that say it is sensitive: the point is to talk about them quickly, and the message goes privately, only to the linked Sentis. Its length is limited only by OBP-API, which says when a message is too long.
 function askText(f) {
   const service = openService();
-  const what = f.category === 'security' ? `a security finding in ${service}`
-    : `${service} issue ${f.key}: "${f.title}"`;
-  return `About ${what}. Have you seen this, or are you working on it? Anything you know about it would help.`;
+  const section = (heading, text) => text && String(text).trim() ? `${heading}:\n${String(text).trim()}` : '';
+  const exchanges = (f.exchanges || []).map((x, i, all) => {
+    // Answers given before they were kept with their comments: only the latest one is known, kept on the finding
+    const reply = x.reply || (i === all.length - 1 && f.reply_status !== 'running' && f.reply_to === x.comment ? f.reply : '');
+    return `Me: ${x.comment.trim()}` + (reply ? `\nSenti: ${reply.trim()}` : '');
+  });
+  const sensitive = f.category === 'security' && '***** SECURITY FINDING: sensitive, please keep it private *****';
+  return [
+    sensitive,
+    `About #${f.id} on my Senti, ${service} issue ${f.key}: "${f.title}".`,
+    section('Summary', f.summary),
+    section('Evidence', f.evidence),
+    section('Why it happens', f.hypothesis),
+    section('Where', (f.files || []).join('\n')),
+    section('Suggested change', f.suggested_fix),
+    section('Rescan answered', f.recheck),
+    section('Fix this reported', f.fix),
+    exchanges.length ? 'Comments and questions to my Senti, with its answers:\n\n' + exchanges.join('\n\n') : '',
+    sensitive,
+  ].filter(Boolean).join('\n\n');
 }
 
-// Sent with the message, so the other Senti can show it on its own finding: the same key, or exactly the same files. A security finding's key is left out, as it can say what the weakness is.
+// Sent with the message, so the other Senti can show it on its own finding: the same key, or exactly the same files, and this finding's number here.
 function askAbout(f) {
-  return { service: openService(), key: f.category === 'security' ? '' : f.key, files: f.files || [] };
+  return { service: openService(), key: f.key, files: f.files || [], number: f.id };
 }
 
 $('ask-peers-btn').addEventListener('click', () => {
@@ -1697,8 +1909,18 @@ $('ask-peers-btn').addEventListener('click', () => {
   $('ask-send').disabled = false;
   $('ask-box').dataset.findingId = String(f.id);
   $('ask-box').hidden = false;
+  fitAskText();
   $('ask-text').focus();
+  $('ask-text').setSelectionRange(0, 0);  // start at the top, where the finding's number is
+  $('ask-text').scrollTop = 0;
 });
+// The message box is as tall as the message, up to most of the window, so the whole message shows without scrolling
+function fitAskText() {
+  const box = $('ask-text');
+  box.style.height = 'auto';
+  box.style.height = Math.min(box.scrollHeight + 4, Math.round(window.innerHeight * 0.6)) + 'px';
+}
+$('ask-text').addEventListener('input', fitAskText);
 $('ask-cancel').addEventListener('click', () => { $('ask-box').hidden = true; });
 $('ask-send').addEventListener('click', async () => {
   const text = $('ask-text').value.trim();

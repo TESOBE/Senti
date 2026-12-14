@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from senti import scoring
-from senti.store import DEFAULT_WEIGHTS, FOCUS_WEIGHT, Store, priority_of
+from senti.store import DEFAULT_WEIGHTS, FOCUS_WEIGHT, Store, priority_of, priority_parts
 
 from test_web import finding, request, serving
 
@@ -49,7 +49,62 @@ def test_saving_weights_works_out_every_findings_priority_again_on_every_instanc
     assert priority_of_key(config, "later") == 2
 
 
-@pytest.mark.parametrize("weights", [None, {"impact": 1}, {**DEFAULT_WEIGHTS, "impact": 9},
+def test_the_parts_of_a_priority_give_the_same_number_as_the_priority():
+    weights = {**DEFAULT_WEIGHTS, "effort": 2, "ease_easy": 1.7}
+    worked = priority_parts(4, 0.8, 2, "rising", True, "easy", True, True, weights)
+    assert worked["priority"] == priority_of(4, 0.8, 2, "rising", True, "easy", True, True, weights)
+    shown = {p["key"]: p for p in worked["parts"]}
+    assert list(shown) == ["impact", "confidence", "effort", "trend", "easy_to_attempt", "obscurity_only", "in_focus"]
+    assert shown["effort"]["weight"] == 2 and shown["effort"]["factor"] == 4 and shown["effort"]["divides"]
+    assert shown["easy_to_attempt"]["factor"] == 1.7 and shown["easy_to_attempt"]["name"] == "Easy to attempt"
+    assert shown["trend"]["weight_key"] == "trend_rising" and shown["trend"]["says"].endswith(".")
+    product = 1
+    for p in worked["parts"]:
+        product = product / p["factor"] if p["divides"] else product * p["factor"]
+    assert round(product, 3) == worked["priority"]
+
+
+def test_each_part_says_its_best_and_the_priority_its_highest_for_the_chart():
+    weights = {**DEFAULT_WEIGHTS, "impact": 2, "trend_rising": 1.3, "ease_very_easy": 2, "in_focus": 3}
+    worked = priority_parts(3, 0.5, 2, "new", True, "harder", True, False, weights)
+    best = {p["key"]: p["best"] for p in worked["parts"]}
+    assert best == {"impact": 25, "confidence": 1, "effort": 1, "trend": 1.5, "easy_to_attempt": 2, "obscurity_only": 1}
+    assert worked["highest"] == 25 * 1.5 * 2  # the default new trend (1.5) is the highest; no focus, as not in focus
+    assert worked["priority"] < worked["highest"]
+    from_code = priority_parts(3, 0.5, 2, "new", False, None, False, True, weights)
+    assert from_code["highest"] == 25 * 2 * 3  # no trend for a finding from the code; easy to attempt at its best
+
+
+def test_the_parts_that_do_not_apply_to_a_finding_are_left_out():
+    worked = priority_parts(3, 1, 1, "new", from_logs=False)  # found in the code: no trend, ease, obscurity or focus
+    assert [p["key"] for p in worked["parts"]] == ["impact", "confidence", "effort"] and worked["priority"] == 3
+
+
+def test_the_findings_api_says_how_each_priority_was_worked_out(config):
+    store = Store(config.db_path)
+    store.upsert_finding(finding("one"))
+    store.add_item_finding("feature", 900, "A feature request has no priority")
+    store.commit()
+    store.close()
+    port, stop = serving([config])
+    try:
+        shown = json.loads(request(port, "GET", "/api/findings")[1])
+        one = next(f for f in shown if f["key"] == "one")
+        assert one["priority_worked"]["priority"] == one["priority"] == priority_of(4, 0.8, 1, "rising")
+        assert {p["key"] for p in one["priority_worked"]["parts"]} == {"impact", "confidence", "effort", "trend"}
+        assert all(f["priority_worked"] is None for f in shown if f["kind"] != "finding")
+        page = request(port, "GET", "/")[1].decode()
+        assert '<div id="prio-pop" role="dialog"' in page and 'id="d-priority" class="prio-why"' in page
+        for listens in ("'mouseenter', () => showPrio(anchor)", "'focus', () => showPrio(anchor)",
+                        "'mouseleave', hidePrioSoon", "anchor.addEventListener('click'"):
+            assert listens in page
+        assert "e.key !== 'Escape' || $('prio-pop').hidden" in page  # Escape closes it
+        assert "el('a', { href: '/settings'" in page and "explainsPriority(el('span'" in page
+    finally:
+        stop()
+
+
+@pytest.mark.parametrize("weights", [None, {"impact": 1},{**DEFAULT_WEIGHTS, "impact": 9},
                                      {**DEFAULT_WEIGHTS, "in_focus": "high"}, {**DEFAULT_WEIGHTS, "obscurity_only": True}])
 def test_weights_must_each_be_sent_within_their_range(config, weights):
     with pytest.raises(ValueError):
