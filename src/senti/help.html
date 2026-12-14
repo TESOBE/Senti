@@ -91,13 +91,13 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
   <li><strong>Dismiss</strong> hides the finding and its log messages for good. Say why in the comment box first: the
     analyst reads it and will not raise that kind of finding again. A dismissed finding that is waiting in the Fix this
     queue leaves the queue, and a fix Senti had prepared for it is thrown away.</li>
-  <li>The <strong>Your ratings</strong> tabs list the findings you gave each rating that are not done yet. On the Urgent,
-    Important and Relevant tabs, <strong>Fix all</strong> queues Fix this, with tests, for each of them. <strong>Fix all without tests</strong> does the same without running tests; CI runs them once you push.</li>
+  <li><strong>Your ratings</strong>, above the tabs, shows only the findings you rated Urgent, Important or Relevant, on every tab. Pressing the rating again shows every finding. With one picked, <strong>Fix all</strong> queues Fix this, with tests, for each of them. <strong>Fix all without tests</strong> does the same without running tests; CI runs them once you push.</li>
   <li><strong>From</strong>, above the tabs, shows only the findings from one source, on every tab: SonarCloud, the
-    build, the container image, the source scanner's code review or the analyst. Each button counts the findings
-    from there that are not done. With one picked, <strong>Fix all from</strong> queues Fix this for each finding
-    from there that Fix this has not been tried on, rated or not, and Fix all on a ratings tab queues only those from
-    there. <strong>Show its findings</strong> in the SonarCloud settings box picks SonarCloud. A finding whose fix was committed is shown only under the last button, <strong>Fix committed</strong>, whatever its source, so All and each source show what is still to be done or decided.</li>
+    build, the container image, the source scanner's code review, the analyst, feature requests or observations. Each button counts the findings
+    from there. With one picked, <strong>Fix all from</strong> queues Fix this for each finding
+    from there that Fix this has not been tried on, rated or not, and Fix all with a rating picked queues only those from
+    there. <strong>Show its findings</strong> in the SonarCloud settings box picks SonarCloud.</li>
+  <li>Finished findings are hidden until you press <strong>Show finished</strong>, at the end of the tabs. It adds three tabs: <strong>Committed</strong> (Senti's fix was committed in git), <strong>Done</strong> (accepted, acted on or fixed another way) and <strong>Dismissed</strong>. From and Your ratings apply to them too. Pressing it again hides them, and every page load starts with it off. Go to finding still opens a finished finding, and turns Show finished on to do so.</li>
 </ul>
 <h3>History</h3>
 <ul>

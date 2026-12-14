@@ -1,11 +1,13 @@
 import json
 import time
 import os
+import shutil
 import subprocess
 import threading
 from dataclasses import replace
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -61,6 +63,52 @@ def test_page_and_findings(server):
     source = json.loads(data)
     assert status == 200 and source["total"] == 0 and source["instances"] == [{"name": "default", "listed_at": None}]
     assert source["scanner"]["on"] is True and source["scanner"]["scans"] == []  # on from the start
+
+
+# The main page's tab and filter code, run in Node against a few findings: from const TABS up to savedFrom
+FILTER_FINDINGS = [
+    {"id": 1, "source": "code", "status": "suggested", "rating": "urgent"},
+    {"id": 2, "source": "code", "status": "dismissed"},
+    {"id": 3, "source": "sonarcloud", "status": "fixed", "fix_status": "committed"},
+    {"id": 4, "source": "analyst", "status": "accepted", "rating": "urgent"},
+    {"id": 5, "source": "code", "status": "open", "fix_status": "failed"},
+    {"id": 6, "source": "code", "status": "dismissed", "fix_status": "failed"},
+]
+
+
+def page_filters(script):
+    page = (Path(web.__file__).parent / "ui.html").read_text()
+    code = page[page.index("const TABS = ["):page.index("function savedFrom()")]
+    run = subprocess.run(["node"], input=f"let state = {{}};\nconst FINDINGS = {json.dumps(FILTER_FINDINGS)};\n{code}\n{script}",
+                         capture_output=True, text=True, check=True)
+    return json.loads(run.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_finished_findings_are_shown_only_with_show_finished_and_follow_from_and_the_rating():
+    shown = page_filters("""
+const tabs = (s) => { state = { from: null, rating: null, finished: false, ...s };
+  return Object.fromEntries(TABS.map(([id]) => [id, FINDINGS.filter((f) => inTab(f, id)).map((f) => f.id)])); };
+console.log(JSON.stringify({ off: tabs({}), on: tabs({ finished: true }), code: tabs({ finished: true, from: 'code' }),
+  urgent: tabs({ finished: true, rating: 'urgent' }), urgentOff: tabs({ rating: 'urgent' }),
+  open: (state = { from: 'analyst', rating: null, finished: false }, showFor(FINDINGS[2])) }));
+""")
+    # Off: committed, done and dismissed findings are in no tab at all
+    assert {tab: ids for tab, ids in shown["off"].items() if ids} == {"review": [1], "failed": [5]}
+    # On: each finished one is in its own tab, the committed one whatever its status
+    assert shown["on"]["committed"] == [3] and shown["on"]["done"] == [4] and shown["on"]["dismissed"] == [2, 6]
+    # From and the rating apply to the finished tabs too
+    assert shown["code"]["dismissed"] == [2, 6] and shown["code"]["committed"] == []
+    assert shown["urgent"]["done"] == [4] and shown["urgent"]["review"] == [1] and shown["urgent"]["dismissed"] == []
+    assert shown["urgentOff"]["done"] == []
+    # Opening a finished finding turns Show finished on, opens its tab and drops a From that hides it
+    assert shown["open"] == {"from": None, "rating": None, "finished": True, "tab": "committed"}
+
+
+def test_the_page_offers_show_finished_and_no_fix_committed_source(server):
+    page = request(server, "GET", "/")[1].decode()
+    assert "'Show finished'" in page and 'id="ratings"' in page
+    assert "'Fix committed', '" not in page and "Snoozed by you" not in page
 
 
 def test_the_fixed_page_is_served(server):

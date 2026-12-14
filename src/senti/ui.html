@@ -114,8 +114,10 @@ nav { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--l
 nav button { min-height: 44px; padding: 0 14px; border: 0; background: none; cursor: pointer; margin-bottom: -1px;
   border-bottom: 2px solid transparent; color: var(--muted); font-weight: 500; }
 nav button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 600; }
-nav .rated-label { align-self: center; margin-left: 12px; padding-left: 16px; border-left: 1px solid var(--line-strong);
-  color: var(--muted); font-size: 14px; }
+/* Show finished: a switch after the tabs, not a tab, so drawn like the filter buttons */
+nav .show-finished { align-self: center; min-height: 32px; margin: 0 0 0 12px; padding: 0 10px; border: 1px solid var(--line);
+  border-radius: 16px; font-size: 14px; }
+nav .show-finished[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 .cats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: -12px 0 12px; font-size: 14px; color: var(--muted); }
 .cats[hidden] { display: none; }
@@ -586,6 +588,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     <input id="jump-to" type="search" autocomplete="off" placeholder="#57 or words from its title" aria-describedby="status" aria-controls="jump-results"><button type="submit">Go</button></form>
   <ul class="jump-results" id="jump-results" data-testid="jump-results" aria-label="Items whose title has those words" hidden></ul>
   <div class="cats froms" id="froms" data-testid="froms" role="group" aria-label="Show only the findings from one source" hidden></div>
+  <div class="cats froms" id="ratings" data-testid="ratings" role="group" aria-label="Show only the findings you gave one rating" hidden></div>
   <div class="sweep" id="fix-from" data-testid="fix-from" hidden>
     <button type="button" id="fix-from-btn" data-testid="fix-from-btn">Fix all</button>
     <button type="button" id="fix-from-fast-btn" data-testid="fix-from-fast-btn">Fix all without tests</button>
@@ -826,11 +829,15 @@ const TABS = [
   ['fixing', 'Being fixed', []],  // then Claude at work,
   ['commit', 'To commit', []],  // then staged in the working tree, for a person to commit or Discard
   ['failed', 'Fix failed', []],  // or Fix this tried and did not manage it: the harder ones, to look at or try again
-  ['done', 'Done', ['accepted', 'acted', 'fixed', 'dismissed']],
+  // The finished tabs, shown only while Show finished is on
+  ['committed', 'Committed', []],  // the fix was committed in git, whatever the status
+  ['done', 'Done', ['accepted', 'acted', 'fixed']],
+  ['dismissed', 'Dismissed', ['dismissed']],
 ];
-// Your ratings, whatever stage the finding is at: each a tab after the stages
-const RATED_TABS = [['urgent', 'Urgent'], ['important', 'Important'], ['relevant', 'Relevant'],
-                    ['later', 'Snoozed by you'], ['dismissed', 'Dismissed']].map(([rating, label]) => [`rated-${rating}`, label, rating]);
+const FINISHED_TABS = ['committed', 'done', 'dismissed'];
+const finished = (f) => FINISHED_TABS.includes(tabOf(f));
+// Your ratings: a filter across the stages, beside From; none picked shows every finding
+const RATINGS = [['urgent', 'Urgent'], ['important', 'Important'], ['relevant', 'Relevant']];
 const RATED_LABEL = { urgent: 'Urgent', important: 'Important', relevant: 'Relevant', later: 'Snoozed', dismissed: 'Dismissed' };
 // Where a finding came from (store.source_of): the From filter above the tabs shows only one source's findings
 const SOURCES = [['sonarcloud', 'SonarCloud', "SonarCloud's security and reliability issues in the code"],
@@ -840,22 +847,19 @@ const SOURCES = [['sonarcloud', 'SonarCloud', "SonarCloud's security and reliabi
                  ['analyst', 'Analyst', "The analyst, from the instance's logs, metrics and what people noticed"],
                  ['feature', 'Feature requests', 'What a person (or Claude) asked the service to do, which Fix this builds'],
                  ['observation', 'Observations', 'What a person noticed, for the analyst to look into']];
-// The last button of the From row: the findings whose fix was committed, from every source. They are shown only there,
-// so All and each source show what is still to be done or decided
-const COMMITTED = 'committed';
-const committed = (f) => f.fix_status === COMMITTED;
-const SOURCE_NAME = { ...Object.fromEntries(SOURCES.map(([source, label]) => [source, label])), [COMMITTED]: 'Fix committed' };
-const fromShown = (f) => state.from === COMMITTED ? committed(f) : !committed(f) && (!state.from || f.source === state.from);
-// The From to open a finding under: the one picked if it shows the finding, else Fix committed or All
-const fromFor = (f) => fromShown(f) ? state.from : committed(f) ? COMMITTED : null;
-const inTab = (f, tab) => fromShown(f) && (tab.startsWith('rated-')
-  ? `rated-${f.rating}` === tab && (f.rating === 'dismissed' || tabOf(f) !== 'done')  // done: in Done, not under its rating
-  : tabOf(f) === tab);
-const FIX_TABS = { queued: 'queued', running: 'fixing', ready: 'queued', staging: 'queued', staged: 'commit' };
-const DONE_STATUSES = TABS.find((t) => t[0] === 'done')[2];
+const SOURCE_NAME = Object.fromEntries(SOURCES.map(([source, label]) => [source, label]));
+// While Show finished is off, a committed, done or dismissed finding is nowhere: no tab, rating or count
+const fromShown = (f) => (!state.from || f.source === state.from) && (state.finished || !finished(f));
+const ratingShown = (f) => !state.rating || f.rating === state.rating;
+const inTab = (f, tab) => fromShown(f) && ratingShown(f) && tabOf(f) === tab;
+// The filters to open a finding under: those picked if they show it, and Show finished on for a finished one
+const showFor = (f) => ({ from: !state.from || f.source === state.from ? state.from : null,
+                          rating: ratingShown(f) ? state.rating : null, finished: state.finished || finished(f), tab: tabOf(f) });
+const FIX_TABS = { queued: 'queued', running: 'fixing', ready: 'queued', staging: 'queued', staged: 'commit', committed: 'committed' };
+const FINISHED_STATUSES = ['accepted', 'acted', 'fixed', 'dismissed'];
 // a failed fix puts a finding in Fix failed until it is tried again, unless it was done with in another way
 const tabOf = (f) => FIX_TABS[f.fix_status]
-  || (f.fix_status === 'failed' && !DONE_STATUSES.includes(f.status) ? 'failed' : null)
+  || (f.fix_status === 'failed' && !FINISHED_STATUSES.includes(f.status) ? 'failed' : null)
   || (TABS.find((t) => t[2].includes(f.status)) || TABS[0])[0];
 // A suggested finding says when Senti first suggested it (put it in a digest), e.g. Suggested to you on 15 Nov
 const statusLabel = (f) => f.status === 'suggested' && f.first_suggested
@@ -870,13 +874,15 @@ const STATUS = { suggested: 'Suggested to you', open: 'Not suggested yet', later
 const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', ready: 'Fix prepared, waiting its turn', staging: 'Moving to To commit', staged: 'Fix staged', committed: 'Fix committed',
                      skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix discarded' };
 function savedFrom() {
-  try { return localStorage.getItem('sentinel-from') || null; } catch { return null; }
+  // Only a source: an old saved Fix committed, no longer in the row, gives All
+  try { const from = localStorage.getItem('sentinel-from'); return SOURCE_NAME[from] ? from : null; } catch { return null; }
 }
 const CAT_COLOR = { bug: 'var(--danger)', reliability: 'var(--danger)', security: 'var(--danger)' };
 // The kinds a finding can be (store.CATEGORIES), in the order their buttons appear above the list
 const CATEGORIES = [['security', 'Security'], ['bug', 'Bug'], ['reliability', 'Reliability'], ['performance', 'Performance'],
                     ['api-contract', 'API contract'], ['readability', 'Readability']];
-const state = { from: savedFrom(), instance: null, instances: [], checkouts: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
+// Show finished and the rating are not remembered: every page load starts with both off
+const state = { from: savedFrom(), rating: null, finished: false, instance: null, instances: [], checkouts: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
@@ -981,7 +987,7 @@ function parseHash() {
 function goToFinding(id) {
   const f = state.findings.find((x) => x.id === id);
   if (f) {
-    Object.assign(state, { from: fromFor(f), tab: tabOf(f), selected: f.id, kept: null });
+    Object.assign(state, showFor(f), { selected: f.id, kept: null });
     setStatus('');
     render();
     $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1050,14 +1056,14 @@ const fallbackOrder = (a, b) => isBuild(b) - isBuild(a) || (b.fix_front != null)
 const RATING_NAME = { urgent: 'Urgent', important: 'Important', relevant: 'Relevant' };
 const toFix = (rating) => state.findings.filter((f) => f.to_fix && f.rating === rating && fromShown(f)).length;
 
-// On the Urgent, Important or Relevant tab: the rating it shows, else null
-const tabRating = () => (state.tab.match(/^rated-(urgent|important|relevant)$/) || [])[1] || null;
+// The rating picked in Your ratings (Urgent, Important or Relevant), else null
+const tabRating = () => state.rating;
 
 function renderFixRated() {
   const off = !state.overview || state.overview.fix_unavailable;
   const rating = tabRating();
   const n = rating ? toFix(rating) : 0;
-  // Always shown on the Urgent, Important and Relevant tabs: with nothing to queue, it says why
+  // Always shown with Urgent, Important or Relevant picked: with nothing to queue, it says why
   $('fix-rated').hidden = !rating;
   $('fix-rated-btn').hidden = $('fix-rated-fast-btn').hidden = Boolean(off) || !n;
   const none = !rating ? '' : off ? `No Fix all here: ${off}.`
@@ -1098,26 +1104,28 @@ async function fixAllRated(tests) {
 $('fix-rated-btn').addEventListener('click', () => fixAllRated(true));
 $('fix-rated-fast-btn').addEventListener('click', () => fixAllRated(false));
 
-// Above the tabs: All, then one button per source with its findings not yet done; pressing one shows only those, on
-// every tab, until All. With one picked, Fix all from queues each of its findings Fix this has not been tried on.
-const notDone = (f) => tabOf(f) !== 'done';
+// Above the tabs: All, then one button per source with its findings not yet finished; pressing one shows only those,
+// on every tab, until All. With one picked, Fix all from queues each of its findings Fix this has not been tried on.
 const fromToFix = (source) => state.findings.filter((f) => f.source === source && !f.fix_status
                                                       && !['fixed', 'dismissed'].includes(f.status));
 function pickFrom(source) {
   state.from = source;
   try { if (source) localStorage.setItem('sentinel-from', source); else localStorage.removeItem('sentinel-from'); } catch {}
-  // A tab with something from there, if the open one has nothing
-  if (!state.findings.some((f) => inTab(f, state.tab))) {
-    const tab = TABS.find(([id]) => state.findings.some((f) => inTab(f, id)));
-    if (tab) state.tab = tab[0];
-  }
+  findTab();
   Object.assign(state, { selected: null, kept: null });
   $('fix-from-state').textContent = '';
   render();
 }
+// A tab with something the filters show, if the open one has nothing
+function findTab() {
+  if (state.findings.some((f) => inTab(f, state.tab))) return;
+  const tab = shownTabs().find(([id]) => state.findings.some((f) => inTab(f, id)));
+  if (tab) state.tab = tab[0];
+}
+// The stage tabs, and the finished ones while Show finished is on
+const shownTabs = () => TABS.filter(([id]) => state.finished || !FINISHED_TABS.includes(id));
 function renderFroms() {
-  const count = (source) => state.findings.filter((f) => f.source === source && !committed(f) && notDone(f)).length;
-  const fixed = state.findings.filter(committed).length;
+  const count = (source) => state.findings.filter((f) => f.source === source && (state.finished || !finished(f))).length;
   const sources = SOURCES.filter(([source]) => count(source) || source === state.from);
   $('froms').hidden = !state.from && sources.length < 2;
   const button = (source, label, title, n) => {
@@ -1128,9 +1136,9 @@ function renderFroms() {
     return b;
   };
   $('froms').replaceChildren(el('span', { textContent: 'From:' }),
-    button(null, 'All', 'Findings from every source, except those whose fix was committed', state.findings.filter((f) => !committed(f) && notDone(f)).length),
-    ...sources.map(([source, label, title]) => button(source, label, `${title}: show only these, on every tab, except those whose fix was committed`, count(source))),
-    ...(fixed || state.from === COMMITTED ? [button(COMMITTED, 'Fix committed', 'Findings from every source whose fix was committed: shown only here', fixed)] : []));
+    button(null, 'All', 'Findings from every source', state.findings.filter((f) => state.finished || !finished(f)).length),
+    ...sources.map(([source, label, title]) => button(source, label, `${title}: show only these, on every tab`, count(source))));
+  renderRatings();
   const off = !state.overview || state.overview.fix_unavailable;
   const n = state.from && state.from !== 'feature' ? fromToFix(state.from).length : 0;
   $('fix-from').hidden = !state.from || tabRating() !== null || (!n && !$('fix-from-state').textContent);
@@ -1141,6 +1149,35 @@ function renderFroms() {
   $('fix-from-btn').title = `Queues Fix this, with tests, for each finding from ${name} that Fix this has not been tried on and that is not fixed or dismissed, on any tab.`;
   $('fix-from-fast-btn').textContent = `Fix all ${n} from ${name} without tests`;
   $('fix-from-fast-btn').title = 'The same without running tests; CI runs them once you push.';
+}
+// Your ratings: one button per rating with findings the other filters show; pressing it again shows them all
+function renderRatings() {
+  const count = (rating) => state.findings.filter((f) => f.rating === rating && fromShown(f)).length;
+  const ratings = RATINGS.filter(([rating]) => count(rating) || rating === state.rating);
+  $('ratings').hidden = !ratings.length;
+  $('ratings').replaceChildren(el('span', { textContent: 'Your ratings:' }), ...ratings.map(([rating, label]) => {
+    const b = el('button', { type: 'button', title: state.rating === rating ? 'Show every finding, whatever its rating'
+                               : `Only the findings you rated ${label}, at every stage` },
+                 [label, el('span', { className: 'n', textContent: count(rating) })]);
+    b.dataset.rating = rating;
+    b.setAttribute('aria-pressed', String(state.rating === rating));
+    b.onclick = () => {
+      state.rating = state.rating === rating ? null : rating;
+      findTab();
+      Object.assign(state, { selected: null, kept: null });
+      $('fix-rated-state').textContent = '';
+      render();
+    };
+    return b;
+  }));
+}
+// Show finished, at the end of the tabs: adds Committed, Done and Dismissed, or hides them again
+function toggleFinished() {
+  state.finished = !state.finished;
+  if (!state.finished && FINISHED_TABS.includes(state.tab)) state.tab = 'review';
+  Object.assign(state, { selected: null, kept: null });
+  findTab();
+  render();
 }
 async function fixAllFrom(tests) {
   const source = state.from;
@@ -1193,7 +1230,7 @@ function visible() {
 
 // The yellow panel above the open finding when it moved to another tab: after the page followed it there, where it
 // came from, with a link back; while Fix this keeps it in view in its old tab, where it is now, with a link to it there
-const tabName = (id) => ([...TABS, ...RATED_TABS].find((t) => t[0] === id) || [, id])[1];
+const tabName = (id) => (TABS.find((t) => t[0] === id) || [, id])[1];
 function renderMoved() {
   const box = $('d-moved');
   const f = state.findings.find((x) => x.id === state.selected);
@@ -1212,7 +1249,7 @@ function renderMoved() {
     const to = tabOf(f);
     box.replaceChildren(number, ` has moved to ${tabName(to)}. It stays here until you pick another. `,
       link(`Open it in ${tabName(to)}`, () => {
-        Object.assign(state, { from: fromFor(f), tab: to, selected: f.id, kept: null });
+        Object.assign(state, showFor(f), { selected: f.id, kept: null });
         render();
       }), '.');
   } else {
@@ -1411,12 +1448,13 @@ addEventListener('resize', () => { if (prioAnchor && !$('prio-pop').hidden) plac
 function render() {
   // The open finding moved to another tab (a comment or rating, Fix this, a rescan): follow it there, rather than
   // showing another finding in its place. Not one you dismissed: that one is gone, and the next one in the tab opens.
+  // Nor one that finished while Show finished is off: it is hidden, as finished ones are.
   const moved = state.selected != null && state.selected !== state.dismissed && state.selected !== state.kept
     && !state.findings.some((f) => f.id === state.selected && inTab(f, state.tab))
-    && state.findings.find((f) => f.id === state.selected);
+    && state.findings.find((f) => f.id === state.selected && (state.finished || !finished(f)));
   if (moved) {
     state.moved = { id: moved.id, from: state.tab, to: tabOf(moved) };
-    Object.assign(state, { from: fromFor(moved), tab: tabOf(moved) });
+    Object.assign(state, showFor(moved));
   }
   const count = (id) => state.findings.filter((f) => inTab(f, id)).length;
   const tab = ([id, label]) => {
@@ -1425,11 +1463,15 @@ function render() {
     b.onclick = () => { state.tab = id; state.selected = null; state.kept = null; setStatus(''); $('fix-rated-state').textContent = ''; render(); };
     return b;
   };
-  // Empty tabs are left out, except To review, To commit (a tab that comes and goes reads like a menu item disappearing) and the one open
-  const shown = (tabs) => tabs.filter(([id]) => id === 'review' || id === 'commit' || id === state.tab || count(id));
-  const rated = shown(RATED_TABS);
-  $('tabs').replaceChildren(...shown(TABS).map(tab),
-    ...(rated.length ? [el('span', { className: 'rated-label', textContent: 'Your ratings:' }), ...rated.map(tab)] : []));
+  // Empty tabs are left out, except To review, To commit (a tab that comes and goes reads like a menu item disappearing),
+  // the finished ones you asked for and the one open
+  const shown = (tabs) => tabs.filter(([id]) => id === 'review' || id === 'commit' || FINISHED_TABS.includes(id) || id === state.tab || count(id));
+  const finishedBtn = el('button', { type: 'button', className: 'show-finished', textContent: 'Show finished',
+                                     title: state.finished ? 'Hide the Committed, Done and Dismissed tabs again'
+                                       : 'Add the Committed, Done and Dismissed tabs: the findings already finished with' });
+  finishedBtn.setAttribute('aria-pressed', String(state.finished));
+  finishedBtn.onclick = toggleFinished;
+  $('tabs').replaceChildren(...shown(shownTabs()).map(tab), finishedBtn);
 
   renderFroms();
   renderCats();
@@ -1468,10 +1510,10 @@ function render() {
       ]),
       el('div', { className: 't' }, breakAfterSlashes(f.title)),
       ...(place >= 0 ? [el('span', { className: 'why-here', textContent: whyHere(f, places) })] : []),
-      el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && (!state.from || state.from === COMMITTED) ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
+      el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && !state.from ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
                                          // a trend only means something for a problem seen in log messages
                                          ...((f.signature_ids || []).length ? [TREND[f.trend] || f.trend, '·'] : []), statusLabel(f),
-                                         ...(f.rating && !state.tab.startsWith('rated-') ? ['·', RATED_LABEL[f.rating]] : []),
+                                         ...(f.rating && !state.rating ? ['·', RATED_LABEL[f.rating]] : []),
                                          ...(f.easy_to_attempt ? ['·', EASE[f.easy_to_attempt] || f.easy_to_attempt] : []),
                                          ...(f.obscurity_only ? ['·', 'Protected only by obscurity'] : []),
                                          ...(f.in_focus ? ['·', 'In your focus'] : []),
@@ -2722,7 +2764,7 @@ function undoLink(id) {
       state.findings = await api('/api/findings');
       loadLearned();
       const f = state.findings.find((x) => x.id === id);
-      if (f) Object.assign(state, { from: fromFor(f), tab: tabOf(f), selected: id });
+      if (f) Object.assign(state, showFor(f), { selected: id });
       render();
       setStatus(`Undone: “${done.undone}” on #${id}.`);
     } catch (err) {
@@ -2853,7 +2895,7 @@ async function load() {
                                                                      api('/api/code-findings').catch(() => null)]);
     if (state.pendingFinding) {  // opened from another instance's list of the service's code findings
       const f = state.findings.find((x) => x.id === state.pendingFinding);
-      if (f) Object.assign(state, { from: fromFor(f), tab: tabOf(f), selected: f.id });
+      if (f) Object.assign(state, showFor(f), { selected: f.id });
       else setStatus(`There is no finding #${state.pendingFinding} on ${state.instance}.`, true);
       state.pendingFinding = null;
     }
