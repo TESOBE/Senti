@@ -638,19 +638,35 @@ def fix_the_build(config: Config) -> dict:
     return {"finding_id": finding_id}
 
 
+# What a build finding Senti queued by itself says while queued: only such a fix looks for a pull request again
+BUILD_QUEUED = "Queued by Senti, because the build fails: it is fixed before the other findings."
+
+
+def _elsewhere_text(elsewhere: dict) -> str:
+    """What the finding says when an open pull request already fixes it: the sentence, then the link on its own line."""
+    return f"{elsewhere['text']}\n{elsewhere['url']}"
+
+
 def fix_failing_builds(config: Config) -> list[int]:
     """Queue Fix the build, ahead of the others, for each build finding that is still open and not being fixed: what
     Senti does by itself when it sees a workflow fail, or fail again at a later run. A finding the person put off
     (Snooze), dismissed or marked fixed is left alone. Returns the findings queued."""
     store = Store(config.db_path)
     try:
-        ids = [r[0] for r in store.db.execute(
-            "SELECT id FROM findings WHERE substr(key, 1, ?) = ? AND status IN ('open', 'suggested', 'accepted') "
+        rows = store.db.execute(
+            "SELECT id, key, evidence FROM findings WHERE substr(key, 1, ?) = ? AND status IN ('open', 'suggested', 'accepted') "
             "AND (fix_status IS NULL OR fix_status NOT IN ('queued', 'running', 'ready', 'staging', 'staged'))",
-            (len(build.KEY_PREFIX), build.KEY_PREFIX))]
-        for finding_id in ids:  # a failing build is always fixed first
-            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = NULL, fix_at = ?, fix_front = ?, "
-                             "fix_tests = 1 WHERE id = ?", (now(), now(), finding_id))
+            (len(build.KEY_PREFIX), build.KEY_PREFIX)).fetchall()
+        ids = []
+        for row in rows:
+            # Someone's open pull request already fixes it: say so rather than fix it again
+            if elsewhere := build.fixed_in_pull_request(config, dict(row)):
+                store.db.execute("UPDATE findings SET fix_status = 'elsewhere', fix = ?, fix_at = ?, fix_front = NULL "
+                                 "WHERE id = ?", (_elsewhere_text(elsewhere), now(), row["id"]))
+                continue
+            ids.append(row["id"])  # a failing build is always fixed first
+            store.db.execute("UPDATE findings SET fix_status = 'queued', fix = ?, fix_at = ?, fix_front = ?, "
+                             "fix_tests = 1 WHERE id = ?", (BUILD_QUEUED, now(), now(), row["id"]))
         store.commit()
     finally:
         store.close()
@@ -1188,6 +1204,12 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
     worktree, toolchain = config.fix_worktree, toolchain_of(config)
     store = Store(config.db_path)  # this thread's, for the log
     finding = dict(store.db.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone())
+    # Queued by Senti itself: a pull request opened since may fix it already; a person's Fix this always goes ahead
+    if (finding["key"].startswith(build.KEY_PREFIX) and finding["fix"] == BUILD_QUEUED
+            and (elsewhere := build.fixed_in_pull_request(config, finding))):
+        store.close()
+        _record(config, finding_id, "elsewhere", _elsewhere_text(elsewhere))
+        return "elsewhere"
     store.db.execute("UPDATE findings SET fix_status = 'running', fix_at = ? WHERE id = ?", (now(), finding_id))
     store.db.execute("DELETE FROM fix_steps WHERE finding_id = ?", (finding_id,))  # the log is of the latest fix
     store.commit()

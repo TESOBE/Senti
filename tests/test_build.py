@@ -1,6 +1,8 @@
 import subprocess
 from dataclasses import replace
 
+import httpx
+
 from senti import build
 from senti.store import Store
 
@@ -253,3 +255,76 @@ def test_a_run_going_does_not_hide_that_the_run_before_it_failed(monkeypatch, co
     # A run going after one that passed is only running, with nothing to fix
     fake(monkeypatch, [runs[0], run(7, "Build", sha="2222222222222")])
     assert "fixable" not in build.check(REPO, "develop") and build.failure(config) is None
+
+
+# The failure of 14 December 2026: two messages in ErrorMessages.scala had the same number
+DUPLICATED = {"key": "build:ada/OBP-API:develop:Build:5", "evidence": (
+    "https://github.com/ada/OBP-API/actions/runs/5\nJob test (2) failed at step Run tests.\n"
+    "- obp-api/src/test/scala/code/util/DuplicatedMessagesTest.scala:30 OBP-35069 is used twice in ErrorMessages.scala")}
+HONGWEI = {"number": 3010, "title": "Consent access fixes", "updated_at": "2026-12-14T14:20:00Z",
+           "html_url": "https://github.com/OpenBankProject/OBP-API/pull/3010", "user": {"login": "hongwei1"}}
+
+
+def pull_requests(monkeypatch, pulls, commits, files, down=False):
+    """A GitHub with these open pull requests, their commits and each commit's files; `down`: it does not answer."""
+    asked = []
+    def get(url, text=False):
+        asked.append(url)
+        if down:
+            raise httpx.ConnectError("GitHub does not answer")
+        if "/actions/runs/5" in url:
+            return {"id": 5, "head_sha": "eb66ac61c0000", "head_commit": {"timestamp": "2026-12-14T14:00:00Z"}}
+        if "/pulls?" in url:
+            return pulls
+        if "/commits?" in url:
+            return commits[int(url.split("/pulls/")[1].split("/")[0])]
+        return {"files": [{"filename": f} for f in files[url.rsplit("/", 1)[1]]]}
+    monkeypatch.setattr(build, "_get", get)
+    monkeypatch.setattr(build, "merged_into", lambda source, own: "OpenBankProject/OBP-API")
+    return asked
+
+
+def commit(sha, message, date):
+    return {"sha": sha, "commit": {"message": message, "committer": {"date": date}}}
+
+
+def test_an_open_pull_request_with_a_newer_commit_to_a_file_the_failure_names_already_fixes_it(monkeypatch, config):
+    asked = pull_requests(monkeypatch, [HONGWEI], {3010: [
+        commit("0ld", "tidy the consent code", "2026-12-14T09:00:00Z"),
+        commit("17422c61a", "give the consent access storage error its own code, OBP-35070\n\nmore", "2026-12-14T14:19:00Z")]},
+        {"17422c61a": ["obp-api/src/main/scala/code/api/util/ErrorMessages.scala"]})
+    found = build.fixed_in_pull_request(config, DUPLICATED)
+    assert found["text"] == ("Already being fixed in pull request #3010 by hongwei1: give the consent access storage "
+                             "error its own code, OBP-35070")
+    assert found["url"] == "https://github.com/OpenBankProject/OBP-API/pull/3010"
+    assert "https://api.github.com/repos/OpenBankProject/OBP-API/pulls?state=open" in asked[1]
+    assert not any(url.endswith("/commits/0ld") for url in asked)  # older than the failure: its files are not read
+
+
+def test_an_unrelated_or_older_pull_request_does_not_count(monkeypatch, config):
+    other = {**HONGWEI, "number": 3011, "title": "Add a bank endpoint"}
+    stale = {**HONGWEI, "number": 2999, "title": "Old work on ErrorMessages.scala", "updated_at": "2026-12-01T10:00:00Z"}
+    pull_requests(monkeypatch, [other, stale], {
+        3011: [commit("abc", "add the endpoint", "2026-12-14T15:00:00Z")],
+        2999: [commit("def", "change ErrorMessages.scala", "2026-12-01T10:00:00Z")]},
+        {"abc": ["obp-api/src/main/scala/code/api/v6_0_0/APIMethods600.scala"],
+         "def": ["obp-api/src/main/scala/code/api/util/ErrorMessages.scala"]})
+    assert build.fixed_in_pull_request(config, DUPLICATED) is None
+
+
+def test_a_pull_request_whose_title_names_the_failing_test_already_fixes_it(monkeypatch, config):
+    named = {**HONGWEI, "title": "Make DuplicatedMessages pass again"}
+    pull_requests(monkeypatch, [named], {}, {})
+    assert build.fixed_in_pull_request(config, DUPLICATED)["text"].endswith(": Make DuplicatedMessages pass again")
+
+
+def test_when_github_does_not_answer_no_pull_request_is_said_to_fix_it(monkeypatch, config):
+    pull_requests(monkeypatch, [HONGWEI], {}, {}, down=True)
+    assert build.fixed_in_pull_request(config, DUPLICATED) is None
+
+
+def test_pull_requests_are_looked_for_on_the_upstream_remote_else_the_builds_own_repository(tmp_path):
+    git(tmp_path, "init", "-q", "-b", "develop")
+    assert build.merged_into(str(tmp_path), "hongwei1/OBP-API") == "hongwei1/OBP-API"
+    git(tmp_path, "remote", "add", "upstream", "https://github.com/OpenBankProject/OBP-API.git")
+    assert build.merged_into(str(tmp_path), "hongwei1/OBP-API") == "OpenBankProject/OBP-API"

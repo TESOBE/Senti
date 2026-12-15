@@ -872,7 +872,8 @@ const EASE = { very_easy: 'Very easy to attempt: no login', easy: 'Easy to attem
 const STATUS = { suggested: 'Suggested to you', open: 'Not suggested yet', later: 'Snoozed', accepted: 'Accepted', acted: 'Some action taken',
                  fixed: 'Fixed', dismissed: 'Dismissed' };
 const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', ready: 'Fix prepared, waiting its turn', staging: 'Moving to To commit', staged: 'Fix staged', committed: 'Fix committed',
-                     skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix discarded' };
+                     skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix discarded',
+                     elsewhere: 'Already being fixed in a pull request' };
 function savedFrom() {
   // Only a source: an old saved Fix committed, no longer in the row, gives All
   try { const from = localStorage.getItem('sentinel-from'); return SOURCE_NAME[from] ? from : null; } catch { return null; }
@@ -2077,6 +2078,13 @@ function renderFix(f) {
     : `What Senti did${f.fix_at ? `, ${fmtDate(f.fix_at)}` : ''}`;
   const ns = f.fix_not_staged;
   $('d-fixing').replaceChildren(el('b', { textContent: `${label}: ` }), ...withFindingLinks(text));
+  // Already fixed in someone's pull request: its sentence (#n is the pull request, not a finding), then its link
+  if (f.fix_status === 'elsewhere') {
+    const [said, url] = (f.fix || '').split('\n');
+    $('d-fixing').replaceChildren(el('b', { textContent: `${label}: ` }), `${said} `,
+      ...(url && url.startsWith('https://github.com/') ? [el('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'See the pull request' })] : []),
+      ' You can still press Fix this to fix it here as well.');
+  }
   // Built but not staged: the lead line first, then which tests failed, then the rest Senti said
   if (ns) $('d-fixing').replaceChildren(el('span', { className: 'not-staged-lead', textContent: ns.lead }),
     el('b', { textContent: `${label}: ` }), ...(ns.failed ? [`Which tests failed: ${ns.failed}\n`] : []),

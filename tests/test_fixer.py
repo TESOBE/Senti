@@ -585,6 +585,59 @@ def test_a_failing_build_is_queued_for_fixing_by_itself_unless_the_person_put_it
     assert fixer.fix_failing_builds(cfg) == [fid]  # a fix that did not work is tried again
 
 
+def build_finding(cfg):
+    failed = {"key": "build:ada/OBP-API:develop:Build:5", "run_id": 5, "name": "Build", "sha": "eb66ac61c0000",
+              "url": "https://github.com/x", "repo": "ada/OBP-API", "branch": "develop",
+              "details": "- obp-api/src/test/scala/DuplicatedMessagesTest.scala:30 OBP-35069 is twice in ErrorMessages.scala"}
+    store = Store(cfg.db_path)
+    fid = store.upsert_finding(fixer.build.as_finding(failed))
+    store.commit()
+    store.close()
+    return fid
+
+
+IN_3010 = {"number": 3010, "url": "https://github.com/OpenBankProject/OBP-API/pull/3010", "author": "hongwei1",
+           "text": "Already being fixed in pull request #3010 by hongwei1: give the consent access storage error its own code, OBP-35070"}
+
+
+def test_a_failing_build_an_open_pull_request_already_fixes_is_not_queued_and_says_which(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    fid = build_finding(cfg)
+    monkeypatch.setattr(fixer.build, "fixed_in_pull_request", lambda config, finding: IN_3010)
+    assert fixer.fix_failing_builds(cfg) == []
+    f = row(cfg, fid)
+    assert (f["status"], f["fix_status"]) == ("open", "elsewhere")
+    assert f["fix"] == IN_3010["text"] + "\nhttps://github.com/OpenBankProject/OBP-API/pull/3010"
+    fixer.queue(cfg, fid)  # the person wants it fixed here anyway: Fix this still works
+    assert row(cfg, fid)["fix_status"] == "queued" and fixer._next(cfg) == fid
+
+
+def test_an_unrelated_pull_request_or_github_not_answering_still_queues_the_fix(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    fid = build_finding(cfg)
+    def down(url, text=False):
+        raise fixer.build.httpx.ConnectError("GitHub does not answer")
+    monkeypatch.setattr(fixer.build, "_get", down)
+    assert fixer.fix_failing_builds(cfg) == [fid]
+    assert row(cfg, fid)["fix_status"] == "queued"
+
+
+def test_a_build_fix_senti_queued_looks_again_before_it_starts_but_a_persons_does_not(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    fid = build_finding(cfg)
+    monkeypatch.setattr(fixer.build, "fixed_in_pull_request", lambda config, finding: None)
+    assert fixer.fix_failing_builds(cfg) == [fid]
+    monkeypatch.setattr(fixer.build, "fixed_in_pull_request", lambda config, finding: IN_3010)  # opened since
+    assert fixer.fix(cfg, fid) == "elsewhere"
+    assert row(cfg, fid)["fix_status"] == "elsewhere" and fixer._next(cfg) is None
+    fixer.queue(cfg, fid)
+    asked = []
+    monkeypatch.setattr(fixer.build, "fixed_in_pull_request", lambda config, finding: asked.append(finding) or IN_3010)
+    monkeypatch.setattr(fixer, "ready_worktree", lambda config, log: "the test stops here")
+    assert fixer.fix(cfg, fid) == "failed"  # the person pressed Fix this: it goes ahead, without asking GitHub
+    assert asked == []
+
+
 def test_sentinel_makes_its_worktree_with_the_props_when_first_needed(cfg, trees):
     source, worktree = trees
     git(source, "worktree", "remove", "--force", str(worktree))

@@ -13,6 +13,8 @@ failing, the same finding follows its latest failed run. When its latest run pas
 unless the person has already acted on it or dismissed it. If it fails again later, that is a new finding. Each time a
 build finding is added or moves on to a later failed run, Senti queues Fix the build for it by itself, ahead of the other
 fixes (fixer.fix_failing_builds), unless the person put it off or dismissed it. The fix is staged for review, as usual.
+Before queuing it, and again before that fix starts, Senti looks for an open pull request that already fixes the failure
+(fixed_in_pull_request); if there is one, the finding says so and stays open, and Fix this still fixes it on request.
 
 GITHUB_TOKEN, if set, is sent along: for a private repository, a higher rate limit, and a failed job's log (GitHub serves
 job logs only to a logged-in caller, even for a public repository). Of the log, Senti keeps the failed steps' failure lines.
@@ -347,6 +349,74 @@ def record(config: Config) -> dict:
     finally:
         store.close()
     return done
+
+
+PULLS_MAX = 20  # of the open pull requests, the most recently updated are looked at
+COMMITS_MAX = 10  # of a pull request's commits newer than the failure, the newest whose files are read
+NAMED_FILE = re.compile(r"\b([\w-]+\.(?:scala|java|kt|py|rs|go|ts|js|svelte|vue|sql|xml|props|toml|ya?ml|json))\b")
+NAMED_TEST = re.compile(r"\b([A-Z]\w*?)(Tests?|Spec|Suite)\b")
+TEST_NAME_MIN = 8  # a shorter test name (Api, from ApiTest) would match too many titles
+
+
+def merged_into(source: str, own: str) -> str:
+    """The GitHub repository the service's code is merged into: the remote named upstream, else the build's own."""
+    m = GITHUB_REMOTE.search(_git(source, "remote", "get-url", "upstream")) if source else None
+    return f"{m['owner']}/{m['repo']}" if m else own
+
+
+def _named(evidence: str) -> tuple[set[str], set[str]]:
+    """The file names (without folders) and the test names a failure's evidence names."""
+    tests = set()
+    for m in NAMED_TEST.finditer(evidence):  # ErrorMessagesTest names the test ErrorMessages too
+        tests |= {name for name in (m.group(0), m.group(1)) if len(name) >= TEST_NAME_MIN}
+    return set(NAMED_FILE.findall(evidence)), tests
+
+
+def _names_a_test(text: str, tests: set[str]) -> bool:
+    return any(test.lower() in text.lower() for test in tests)
+
+
+def fixed_in_pull_request(config: Config, finding: dict) -> dict | None:
+    """An open pull request on the repository the code is merged into that already fixes a build finding's failure:
+    one with a commit newer than the failed run's commit that changes a file the failure names, or whose title or a
+    commit message names the failing test. {number, url, author, text}, or None when there is none or GitHub cannot
+    be reached (then the fix goes ahead as usual)."""
+    repo, run_id = finding["key"][len(KEY_PREFIX):].split(":")[0], finding["key"].rsplit(":", 1)[1]
+    files, tests = _named(finding.get("evidence") or "")
+    if not files and not tests:
+        return None
+    api = "https://api.github.com/repos"
+    try:
+        run = _get(f"{api}/{repo}/actions/runs/{run_id}")
+        since = _when((run.get("head_commit") or {}).get("timestamp") or run.get("created_at")) or 0
+        target = merged_into(config.obp_api_source, repo)
+        pulls = _get(f"{api}/{target}/pulls?state=open&sort=updated&direction=desc&per_page={PULLS_MAX}")
+        for pull in pulls:
+            if (_when(pull.get("updated_at")) or 0) < since:
+                break  # newest updated first: this one and those after it have nothing newer than the failure
+            if _names_a_test(pull["title"], tests):
+                return _fixing(pull, pull["title"])
+            commits = _get(f"{api}/{target}/pulls/{pull['number']}/commits?per_page=100")
+            read = 0
+            for commit in reversed(commits):  # newest first
+                subject = commit["commit"]["message"].splitlines()[0] if commit["commit"]["message"] else ""
+                if _names_a_test(commit["commit"]["message"], tests):
+                    return _fixing(pull, subject)
+                if not files or read >= COMMITS_MAX or (_when(commit["commit"]["committer"]["date"]) or 0) <= since:
+                    continue
+                read += 1
+                changed = _get(f"{api}/{target}/commits/{commit['sha']}").get("files", [])
+                if any(f["filename"].rsplit("/", 1)[-1] in files for f in changed):
+                    return _fixing(pull, subject)
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as e:
+        logger.warning("Could not look for an open pull request that fixes the build of %s: %s", repo, e)
+    return None
+
+
+def _fixing(pull: dict, what: str) -> dict:
+    author = (pull.get("user") or {}).get("login") or "someone"
+    return {"number": pull["number"], "url": pull["html_url"], "author": author,
+            "text": f"Already being fixed in pull request #{pull['number']} by {author}: {what or pull['title']}"}
 
 
 def watched(configs: list[Config]) -> list[Config]:
