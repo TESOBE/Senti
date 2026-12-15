@@ -946,10 +946,10 @@ def waiting(config: Config, finding_id: int | None = None) -> str | None:
     """Why the next fix or feature request waits for a person, or None if it need not: one commit each.
     With `finding_id`, a prepared fix that can be staged beside those already staged (room_for) need not wait."""
     from . import wanted  # it shares this queue, and uses this module
+    settle(config)  # what the person committed or took out is recorded even while the queue is paused
+    wanted.settle(config)
     if paused():
         return "the queue is paused: press Resume queue to go on"
-    settle(config)
-    wanted.settle(config)
     store = Store(config.db_path)
     try:
         row = store.db.execute("SELECT id FROM findings WHERE fix_status = 'staged' LIMIT 1").fetchone()

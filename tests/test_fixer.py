@@ -408,6 +408,19 @@ def test_a_fix_committed_or_taken_out_outside_sentinel_lets_the_queue_go_on(cfg,
     assert fixer.waiting(cfg) is None and row(cfg, taken_out)["fix_status"] == "discarded"
 
 
+def test_a_fix_committed_while_the_queue_is_paused_is_recorded_as_committed(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "run_claude", claude_that(worktree, FIXED))
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    fid = new_finding(cfg)
+    assert fixer.fix(cfg, fid) == "staged"
+    fixer.pause()  # paused, then committed with git (a rebase, say)
+    git(source, "commit", "-qm", "Committed while paused")
+    assert fixer.waiting(cfg).startswith("the queue is paused")  # nothing new starts
+    f = row(cfg, fid)
+    assert f["fix_status"] == "committed" and f["fix_message"] == "Committed while paused"  # but To commit is cleared
+
+
 def test_test_files_are_known_in_each_kinds_layout():
     for path in ("obp-api/src/test/scala/code/api/v6_0_0/CustomerTest.scala", "app/tests/routes.ts", "a/__tests__/b.ts",
                  "svc/handler_test.go", "src/senti/test_fixer.py", "src/lib/api.test.ts", "src/lib/api.spec.ts",
