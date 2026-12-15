@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .home import in_home
+from .home import in_home, inside
 
 if TYPE_CHECKING:
     from .config import Config
@@ -94,7 +94,7 @@ def findings_file(path: str, config: "Config", service: str | None = None) -> li
         raise HeldError(f"This run is held to the code of {only_service()}: import with --service {only_service()}")
     if is_held():
         folder = code_folder(service) if service else instance_folder(config.name)
-        if folder.resolve() not in Path(path).resolve().parents:
+        if not inside(path, folder):
             raise HeldError(f"Import a file from this run's own folder, {folder}, not {path}")
     with open(path) as fh:
         content = json.load(fh)

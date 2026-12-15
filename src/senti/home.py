@@ -32,6 +32,12 @@ def in_home(path: str) -> str:
     return str(home() / path) if path and not Path(path).is_absolute() else path
 
 
+def inside(path: str | Path, folder: str | Path) -> bool:
+    """Whether `path` is below `folder`, compared folder by folder after resolving links and `..`. Never compare
+    paths as text: `work/senti-local-other` starts with `work/senti-local` but is not in it."""
+    return Path(folder).resolve() in Path(path).resolve().parents
+
+
 def remember() -> str | None:
     """Fix Senti's folder for this process and every process it starts. Why it cannot, if it cannot: run outside
     Senti's folder without SENTI_HOME, it would otherwise make new, empty files where it runs."""

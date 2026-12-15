@@ -1,13 +1,16 @@
 """An AI run is held to its own instance, or its own service's code, so that what it finds lands where it belongs (held.py)."""
 
+import ast
 import json
 import logging
 import threading
+from pathlib import Path
 
 import pytest
 
 from senti import cli, held
 from senti.config import Config
+from senti.home import inside
 from senti.store import Store
 
 SETUP = """
@@ -114,6 +117,78 @@ def test_a_file_from_another_runs_folder_is_refused(setup, monkeypatch):
                  {"instance": "node-a", "service": "node", "findings": [FINDING]})
     with pytest.raises(SystemExit, match="this run's own folder"):
         cli.main(["findings", "import", path])
+
+
+def test_a_file_from_a_neighbouring_folder_whose_name_starts_the_same_is_refused(setup, monkeypatch):
+    # work/node-a-other starts with the text work/node-a but is not inside it
+    held_to(monkeypatch, held.instance_env(setup["node-a"]))
+    neighbour = held.instance_folder("node-a-other")
+    path = write(neighbour, "findings-1.json", {"instance": "node-a", "service": "node", "findings": [FINDING]})
+    with pytest.raises(SystemExit, match="this run's own folder"):
+        cli.main(["findings", "import", path])
+    assert keys_in(setup["node-a"]) == {}
+
+
+def test_inside_compares_whole_folder_names_not_text(tmp_path):
+    (tmp_path / "work" / "senti-local").mkdir(parents=True)
+    assert inside(tmp_path / "work" / "senti-local" / "f.json", tmp_path / "work" / "senti-local")
+    assert not inside(tmp_path / "work" / "senti-local-other" / "f.json", tmp_path / "work" / "senti-local")
+    assert not inside(tmp_path / "work" / "senti-local" / ".." / "elsewhere.json", tmp_path / "work" / "senti-local")
+    assert not inside(tmp_path / "work" / "senti-local", tmp_path / "work" / "senti-local")
+
+
+def path_text_comparisons(tree: ast.AST) -> list[int]:
+    """Lines that ask whether a path is in a folder by hand, rather than through home.inside."""
+    def pathlike(node: ast.AST) -> bool:
+        for n in ast.walk(node):
+            name = n.attr if isinstance(n, ast.Attribute) else n.id if isinstance(n, ast.Name) else ""
+            if any(word in name.lower() for word in PATH_WORDS):
+                return True
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "Path":
+                return True
+        return False
+
+    def written_out(node: ast.AST) -> bool:
+        return isinstance(node, ast.Constant) or (isinstance(node, ast.Tuple) and all(map(written_out, node.elts)))
+
+    lines = []
+    for node in ast.walk(tree):
+        # x.startswith(y) where y is not written out and either side is a path
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "startswith"
+                and node.args and not written_out(node.args[0])
+                and (pathlike(node.func.value) or pathlike(node.args[0]))):
+            lines.append(node.lineno)
+        # os.path.commonprefix compares text too
+        if isinstance(node, ast.Attribute) and node.attr == "commonprefix":
+            lines.append(node.lineno)
+        # `folder in path.parents` is what home.inside does: only it may
+        if (isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops)
+                and any(isinstance(c, ast.Attribute) and c.attr == "parents" for c in node.comparators)):
+            lines.append(node.lineno)
+    return lines
+
+
+PATH_WORDS = ("path", "folder", "dir", "root", "home", "file", "resolve")
+# Each allowed by hand comparison, and why it is safe
+PATH_TEXT_ALLOWED = {
+    ("home.py", "inside"),  # the shared helper itself, comparing whole folders
+    ("sonar.py", "owns"),  # repository-relative paths against folders that end with "/"
+}
+
+
+def test_no_code_asks_whether_a_path_is_in_a_folder_by_comparing_text():
+    # A text prefix lets work/senti-local-other pass as work/senti-local
+    src = Path(held.__file__).parent
+    found = []
+    for file in sorted(src.rglob("*.py")):
+        tree = ast.parse(file.read_text(), str(file))
+        functions = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for line in path_text_comparisons(tree):
+            within = min((f for f in functions if f.lineno <= line <= f.end_lineno),
+                         key=lambda f: f.end_lineno - f.lineno, default=None)
+            if (file.name, within.name if within else "") not in PATH_TEXT_ALLOWED:
+                found.append(f"{file.relative_to(src)}:{line}")
+    assert not found, f"Use home.inside to ask whether a path is in a folder, not text or .parents: {found}"
 
 
 def test_an_unlabelled_list_is_refused(setup, monkeypatch):
