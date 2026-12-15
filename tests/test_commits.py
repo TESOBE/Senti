@@ -407,3 +407,63 @@ def test_discuss_with_agent_sends_all_of_the_groups_changes_and_checks_the_propo
     with pytest.raises(ValueError, match="not on the page"):
         commits.discuss(checkout, "g9", "Hello")
     assert len(asked) == 2
+
+
+def staged_fix(config, files, said="Fixed: it checks the bank."):
+    """A finding whose fix Senti has staged in the checkout, changing these files."""
+    from senti.store import Store
+    store = Store(config.db_path)
+    try:
+        fid = store.upsert_finding({"key": "k", "title": "t", "category": "security", "signature_ids": [], "evidence": "e",
+                                    "hypothesis": "h", "files": [], "suggested_fix": "f", "impact": 1, "confidence": 0.5,
+                                    "effort": 1, "trend": "new"})
+        store.db.execute("UPDATE findings SET fix_status = 'staged', fix = ?, fix_files = ? WHERE id = ?",
+                         (said, json.dumps(files), fid))
+        store.commit()
+        return fid
+    finally:
+        store.close()
+
+
+def fix_of(config, fid):
+    from senti.store import Store
+    store = Store(config.db_path)
+    try:
+        return dict(store.db.execute("SELECT status, fix_status, fix FROM findings WHERE id = ?", (fid,)).fetchone())
+    finally:
+        store.close()
+
+
+def test_revert_takes_a_groups_changes_out_and_a_stash_brings_them_back(checkout, repo, monkeypatch):
+    monkeypatch.setattr(commits.fixer, "start", lambda config: None)
+    git(repo, "add", "token.py")
+    reverted = commits.revert(checkout, [checkout.config], ["app.py", "old.py", "token.py"], "Check the token")
+    assert reverted["reverted"] == ["app.py", "old.py", "token.py"] and reverted["findings"] == []
+    assert (repo / "app.py").read_text() == "print('one')\n" and (repo / "old.py").exists() and not (repo / "token.py").exists()
+    assert {c["path"] for c in commits.changes(str(repo))} == {"test_token.py", ".env"}  # the others stay
+    assert "Senti Revert: Check the token" in git(repo, "stash", "list")
+    git(repo, "stash", "pop")
+    assert (repo / "app.py").read_text() == "print('two')\n" and (repo / "token.py").exists()
+
+
+def test_revert_refuses_secrets_and_files_that_are_not_changed(checkout):
+    with pytest.raises(ValueError, match="secrets"):
+        commits.revert(checkout, [checkout.config], [".env"])
+    with pytest.raises(ValueError, match="not changed"):
+        commits.revert(checkout, [checkout.config], ["nothing.py"])
+
+
+def test_revert_puts_a_staged_fix_back_open_with_what_claude_reported(checkout, repo, monkeypatch):
+    monkeypatch.setattr(commits.fixer, "start", lambda config: None)
+    monkeypatch.setattr(commits.fixer, "stage_next_now", lambda config: None)
+    fid = staged_fix(checkout.config, ["token.py", "test_token.py"])
+    assert commits.revert(checkout, [checkout.config], ["token.py", "test_token.py"])["findings"] == [fid]
+    after = fix_of(checkout.config, fid)
+    assert after == {"status": "open", "fix_status": "discarded", "fix": "Fixed: it checks the bank."}
+
+
+def test_revert_refuses_to_take_out_half_of_a_staged_fix(checkout, repo):
+    fid = staged_fix(checkout.config, ["token.py", "test_token.py"])
+    with pytest.raises(ValueError, match=f"#{fid}'s staged fix also changes test_token.py"):
+        commits.revert(checkout, [checkout.config], ["token.py"])
+    assert (repo / "token.py").exists() and fix_of(checkout.config, fid)["fix_status"] == "staged"

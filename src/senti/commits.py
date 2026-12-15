@@ -20,11 +20,12 @@ from datetime import date, datetime, timedelta
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
-from . import work
+from . import fixer, wanted, work
 from .analyst import ask, run_claude
 from .config import Config
 from .fixer import run_git
 from .home import home
+from .store import Store
 
 logger = logging.getLogger(__name__)
 
@@ -431,6 +432,64 @@ def commit(checkout: Checkout, group_id: str, subject: str, body: str) -> dict:
         sha = run_git(source, "rev-parse", "--short", "HEAD").stdout.strip()
         _save(source, {**saved, "groups": [g for g in saved["groups"] if g.get("id") != group_id]})
     return {"sha": sha, "subject": message.splitlines()[0]}
+
+
+def staged_fixes(configs: list[Config], source: str) -> list[tuple[Config, dict]]:
+    """Senti's fixes and feature requests staged in this checkout now (To commit on the main page), with the instance
+    each belongs to, each once even when instances share a database."""
+    found, seen = [], set()
+    for config in configs:
+        if config.obp_api_source != source:
+            continue
+        store = Store(config.db_path)
+        try:
+            rows = store.db.execute("SELECT id, kind, fix, fix_files FROM findings WHERE fix_status = 'staged'").fetchall()
+        finally:
+            store.close()
+        for row in rows:
+            if (config.db_path, row["id"]) not in seen:
+                seen.add((config.db_path, row["id"]))
+                found.append((config, {"id": row["id"], "kind": row["kind"], "fix": row["fix"], "files": json.loads(row["fix_files"] or "[]")}))
+    return found
+
+
+def revert(checkout: Checkout, configs: list[Config], files: list[str], subject: str = "") -> dict:
+    """Revert, when the person presses it: take these files' changes out of the checkout, staged or not, new files
+    included, and put back the staged fixes they held as Revert does on the main page: the finding stays open, with what Claude
+reported, to fix again or ask other Sentis about. Nothing
+    is lost: git keeps the changes as a stash, which `git stash pop` brings back. A staged fix that also changes files
+    outside these is refused, so half of a fix is never taken out."""
+    source = checkout.source
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) for f in files):
+        raise ValueError("Say which files to revert")
+    with _lock(source):
+        by_path = {c["path"]: c for c in changes(source)}
+        if unknown := [f for f in files if f not in by_path]:
+            raise ValueError(f"These are not changed in the checkout now: {', '.join(unknown[:5])}. Reload the page.")
+        if secrets := [f for f in files if by_path[f]["secret"]]:
+            raise ValueError(f"Not reverted, because these usually hold secrets: {', '.join(secrets[:5])}. "
+                             "Undo them yourself if you really mean to.")
+        paths = expand(files, by_path)
+        fixes = [(config, fix) for config, fix in staged_fixes(configs, source) if paths & set(fix["files"])]
+        for config, fix in fixes:
+            if outside := sorted(set(fix["files"]) - paths):
+                raise ValueError(f"#{fix['id']}'s staged fix also changes {', '.join(outside[:5])}: add those files to "
+                                 f"this group, or Revert #{fix['id']} on the main page.")
+        label = " ".join((subject or "").split())[:100] or f"{len(files)} file{'' if len(files) == 1 else 's'}"
+        out = run_git(source, "stash", "push", "--include-untracked", "-q", "-m", f"Senti Revert: {label}", "--",
+                      *sorted(paths))
+        if out.returncode != 0:
+            raise ValueError(f"git stash: {(out.stderr or out.stdout).strip()[:300]}")
+    for config, fix in fixes:  # their changes are out of the tree: back where they were before Fix this
+        if fix["kind"] == "feature":
+            wanted.record(config, fix["id"], "discarded", fix["fix"], patch=None)
+        else:
+            fixer._record(config, fix["id"], "discarded", fix["fix"], patch=None)
+    for config in {id(c): c for c, _ in fixes}.values():  # the queue was waiting for these: it goes on
+        threading.Thread(target=fixer.stage_next_now, args=(config,), daemon=True, name=f"stage-next-{config.name}").start()
+        fixer.start(config)
+    return {"reverted": sorted(paths), "findings": [fix["id"] for _, fix in fixes],
+            "stash": run_git(source, "rev-parse", "--short", "stash@{0}").stdout.strip()}
 
 
 # Asking Claude for the groups

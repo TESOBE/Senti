@@ -438,6 +438,9 @@ function groupCard(g, number) {
   const stageButton = el('button', { type: 'button', textContent: g.staged ? 'Stage again' : 'Stage these files', disabled: !g.files.length });
   const commitButton = el('button', { type: 'button', className: 'primary', textContent: 'Commit', disabled: !g.staged,
     title: g.staged ? '' : 'Stage these files first' });
+  const revertButton = el('button', { type: 'button', textContent: 'Revert', disabled: !g.files.length,
+    title: "Take this group's changes out of your checkout, staged or not, and put back any of Senti's fixes they held. git keeps them as a stash." });
+  revertButton.dataset.testid = 'revert-group';
   const removeButton = el('button', { type: 'button', textContent: 'Remove group' });
   const discussButton = el('button', { type: 'button', textContent: 'Discuss with agent', disabled: !g.files.length,
     title: 'Ask Claude about all the changes in this group, or ask for something different: another commit message, or other files in the group' });
@@ -463,6 +466,16 @@ function groupCard(g, number) {
     const r = await post(api('commit'), { id: g.id, subject: g.subject, body: g.body });
     return `Committed ${r.sha}: ${r.subject}`;
   }));
+  revertButton.addEventListener('click', () => {
+    if (!confirm(`Revert group ${number}? Its ${g.files.length} file${g.files.length === 1 ? '' : 's'} go back to how they are in the last commit, and new files are removed:\n\n${g.files.join('\n')}\n\ngit keeps the changes as a stash: git stash pop brings them back.`)) return;
+    act(`Reverting group ${number}…`, async () => {
+      const r = await post(api('revert'), { files: g.files, subject: g.subject });
+      data.groups = data.groups.filter((x) => x !== g);
+      await saveNow();
+      const back = r.findings.length ? ` ${r.findings.map((n) => `#${n}`).join(', ')} ${r.findings.length === 1 ? 'is' : 'are'} back where ${r.findings.length === 1 ? 'it was' : 'they were'} before Fix this.` : '';
+      return `Reverted ${r.reverted.length} file${r.reverted.length === 1 ? '' : 's'} of group ${number}.${back} To bring the changes back: git stash pop (stash ${r.stash}).`;
+    });
+  });
   removeButton.addEventListener('click', () => { data.groups = data.groups.filter((x) => x !== g); regroup(); render(); saveSoon(); });
   return el('article', { className: g.staged ? 'item staged' : 'item' }, [
     el('h2', { textContent: `Group ${number}${g.staged ? ' · staged' : ''}` }),
@@ -471,7 +484,7 @@ function groupCard(g, number) {
     el('label', { className: 'field', textContent: g.files.length ? `Files (${g.files.length})` : 'No files left in this group' }),
     el('ul', { className: 'files' }, g.files.map((f) => el('li', {}, [
       fileButton(f), ...(files[f] ? fileTags(files[f]) : []), openLink(f, 'Open'), moveSelect(f, g.id)]))),
-    el('div', { className: 'row' }, [stageButton, commitButton, removeButton, discussButton]),
+    el('div', { className: 'row' }, [stageButton, commitButton, revertButton, removeButton, discussButton]),
     ...(discussions[g.id] ? [discussions[g.id]] : []),
   ]);
 }
