@@ -109,8 +109,8 @@ button.file { border: 0; background: none; padding: 0; min-height: 0; font: 13px
 a.open { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; text-decoration: none; white-space: nowrap; }
 a.open.folder { font-size: 14px; display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; color: var(--ink); }
 button.file[aria-pressed="true"] { font-weight: 600; text-decoration: none; color: var(--ink); }
-/* A quick look at a file's changes, beside its name while the mouse rests on it or it has focus */
-#peek { position: fixed; z-index: 10; width: min(640px, calc(100vw - 16px)); max-height: 60vh; overflow: auto;
+/* A quick look at a file's changes, right of the mouse to the window's right edge and its whole height, while the mouse rests on the file's name (or it has focus) and while the mouse is in it, to scroll */
+#peek { position: fixed; z-index: 10; top: 8px; height: calc(100vh - 16px); overflow: auto; overscroll-behavior: contain;
   background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
 #peek[hidden] { display: none; }
 #peek pre { margin: 0; border: 0; padding: 8px 0; background: none; overflow: visible; }
@@ -141,7 +141,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <p class="lead" id="lead">Loading…</p>
 <p class="said" id="said" role="status"></p>
 <div id="layout"><div id="content"></div><aside id="diff" aria-label="Changes of the file" hidden></aside></div>
-<div id="peek" role="tooltip" hidden></div>
+<div id="peek" role="tooltip" tabindex="-1" hidden></div>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script>
@@ -182,28 +182,41 @@ function fileButton(path) {
   b.setAttribute('aria-pressed', String(path === shownPath));
   b.dataset.path = path;
   b.addEventListener('click', () => (path === shownPath ? closeDiff() : showDiff(path)));
-  b.addEventListener('mouseenter', () => peekSoon(b));
-  b.addEventListener('focus', () => peekSoon(b));
-  b.addEventListener('mouseleave', hidePeek);
-  b.addEventListener('blur', hidePeek);
+  b.addEventListener('mouseenter', (e) => peekSoon(b, e.clientX));
+  b.addEventListener('mousemove', (e) => { if (peekButton === b && $('peek').hidden) peekX = e.clientX; });  // where it opens
+  b.addEventListener('focus', () => peekSoon(b, null));
+  b.addEventListener('mouseleave', hidePeekSoon);  // not at once: the mouse may be on its way into the quick look
+  b.addEventListener('blur', hidePeekSoon);
   return b;
 }
 
 // The quick look: fetched once the mouse or focus has rested a moment, then kept while the page is open
 const PEEK_DELAY_MS = 400;
-const PEEK_LINES = 40;
+const PEEK_HIDE_MS = 300;  // time to move the mouse from the file name into the quick look
+const PEEK_LINES_MOST = 2000;  // the most lines in it, to scroll through; pressing the file name shows them all
+const PEEK_MIN_WIDTH = 480;  // with less room right of the mouse, it moves left to be this wide
 const peeked = {};       // each file's diff once fetched, by path
 let peekTimer = null;
+let peekHideTimer = null;
+let peekX = null;        // where the mouse was on the file name: the quick look opens right of it
 let peekButton = null;   // the file name the quick look is for, while it is shown or on its way
 
-function peekSoon(button) {
+function peekSoon(button, x) {
+  if (peekButton === button && !$('peek').hidden) { clearTimeout(peekHideTimer); return; }  // back on the same name
   hidePeek();
   peekButton = button;
+  peekX = x;
   peekTimer = setTimeout(() => showPeek(button), PEEK_DELAY_MS);
+}
+
+function hidePeekSoon() {
+  clearTimeout(peekHideTimer);
+  peekHideTimer = setTimeout(hidePeek, PEEK_HIDE_MS);
 }
 
 function hidePeek() {
   clearTimeout(peekTimer);
+  clearTimeout(peekHideTimer);
   if (peekButton) peekButton.removeAttribute('aria-describedby');
   peekButton = null;
   $('peek').hidden = true;
@@ -219,10 +232,7 @@ async function showPeek(button) {
   try {
     const d = await peeked[path];
     if (d.diff) {
-      const lines = d.diff.split('\n');
-      const more = lines.length - PEEK_LINES;
-      shown = [el('pre', {}, diffLines(lines.slice(0, PEEK_LINES).join('\n'))),
-        ...(more > 0 ? [el('p', { className: 'note', textContent: `${more} more line${more === 1 ? ' is' : 's are'} not shown here. Press the file name to see them all.` })] : [])];
+      shown = d.diff.split('\n');  // cut to the window's height once it is on the page, below
     } else {
       shown = [el('p', { className: 'note', textContent: d.note || 'Nothing to show.' })];
     }
@@ -231,21 +241,28 @@ async function showPeek(button) {
   }
   if (peekButton !== button || !button.isConnected) return;  // the mouse or focus moved on meanwhile
   const peek = $('peek');
+  peek.hidden = false;
+  if (typeof shown[0] === 'string') {  // a diff: all of it to scroll through, up to PEEK_LINES_MOST lines
+    const lines = shown;
+    const more = lines.length - PEEK_LINES_MOST;
+    shown = [el('pre', {}, diffLines(lines.slice(0, PEEK_LINES_MOST).join('\n'))),
+      ...(more > 0 ? [el('p', { className: 'note', textContent: `${more} more line${more === 1 ? ' is' : 's are'} not shown here. Press the file name to see them all.` })] : [])];
+  }
   peek.replaceChildren(...shown);
   peek.scrollTop = 0;
-  peek.hidden = false;
+  peek.scrollLeft = 0;
   button.setAttribute('aria-describedby', 'peek');
-  // Beside the name if there is room on the right, else on its left, else below it
-  const at = button.getBoundingClientRect();
-  const width = peek.offsetWidth, height = peek.offsetHeight;
-  let left = at.right + 12, top = at.top;
-  if (left + width > innerWidth - 8) left = at.left - width - 12;
-  if (left < 8) { left = Math.max(8, Math.min(at.left, innerWidth - width - 8)); top = at.bottom + 6; }
+  // Right of the mouse (or of the name, from the keyboard) to the window's right edge; the CSS gives it the whole height
+  const from = (peekX ?? button.getBoundingClientRect().right) + 12;
+  const left = Math.max(8, Math.min(from, innerWidth - PEEK_MIN_WIDTH - 8));
   peek.style.left = `${left}px`;
-  peek.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
+  peek.style.width = `${innerWidth - left - 8}px`;
 }
 
 window.addEventListener('scroll', hidePeek, { passive: true });  // fixed in place, so it would drift from its file
+// The mouse in the quick look keeps it, to scroll and read; leaving it closes it, and so does Escape (below)
+$('peek').addEventListener('mouseenter', () => clearTimeout(peekHideTimer));
+$('peek').addEventListener('mouseleave', hidePeekSoon);
 
 function closeDiff() {
   shownPath = null;

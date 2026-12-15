@@ -236,10 +236,14 @@ def test_the_commit_page_shows_a_files_changes(server):
 def test_resting_on_a_file_name_shows_a_quick_look_at_its_changes(server):
     port, service = server
     page = call(port, "GET", "/changes")[1].decode()
-    assert '<div id="peek" role="tooltip" hidden></div>' in page
-    for listens in ("'mouseenter', () => peekSoon(b)", "'focus', () => peekSoon(b)", "'mouseleave', hidePeek", "'blur', hidePeek"):
+    assert '<div id="peek" role="tooltip" tabindex="-1" hidden></div>' in page
+    for listens in ("'mouseenter', (e) => peekSoon(b, e.clientX)", "'focus', () => peekSoon(b, null)",
+                    "'mouseleave', hidePeekSoon", "'blur', hidePeekSoon",
+                    "$('peek').addEventListener('mouseenter', () => clearTimeout(peekHideTimer))",  # the mouse in it keeps it
+                    "$('peek').addEventListener('mouseleave', hidePeekSoon)"):
         assert listens in page
-    assert "const PEEK_LINES = 40;" in page and "more line" in page
+    assert "const PEEK_LINES_MOST = 2000;" in page and "more line" in page  # all of a diff, to scroll
+    assert "peek.style.width = `${innerWidth - left - 8}px`" in page and "height: calc(100vh - 16px)" in page
     assert "peeked[path] ||= fetch(`/api/commits/diff?service=" in page  # kept once fetched, with 3 lines of context
     assert "if (!$('peek').hidden) hidePeek();" in page  # Escape closes it
     status, data = call(port, "GET", f"/api/commits/diff?service={service}&path=app.py")
