@@ -117,6 +117,9 @@ class Kind:
     notes: str = ""  # what every AI run is told about this kind of code (Markdown)
     history_notes: str = ""  # what to know when tracing which commit introduced a problem
     toolchain: Toolchain | None = None  # None: Fix this is not set up for this kind yet
+    # The API endpoints a finding is about, from the checkout (source) and the finding, each with its verb, full path,
+    # operation id and the link to its documentation (the last argument: the documentation site's address, or "")
+    endpoints: Callable[[str | None, dict, str], list[dict]] | None = None
 
 
 def notes(path: Path) -> str:

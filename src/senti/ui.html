@@ -258,6 +258,10 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 #prio-pop .total th, #prio-pop .total td { border-top: 2px solid var(--line-strong); font-weight: 600; }
 .item .t { font-weight: 600; margin-top: 4px; font-size: 14px; line-height: 1.35; display: -webkit-box;
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item .endpoint { margin-top: 3px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+ul.endpoints { list-style: none; padding: 0; margin: 4px 0 0; }
+ul.endpoints li { margin: 3px 0; overflow-wrap: anywhere; }
+ul.endpoints li.also { margin-top: 8px; font-size: 12px; color: var(--muted); }
 .item .meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .empty { padding: 24px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--muted); text-align: center; }
 /* The finding on the left; its status, ratings and actions on the right, kept in view while you read */
@@ -643,6 +647,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <p class="peer-claim" id="d-code" data-testid="code-finding" hidden></p>
       <p class="peer-claim" id="d-peer" data-testid="peer-claim" hidden></p>
       <div class="peer-claim" id="d-peer-asks" data-testid="peer-asks" hidden></div>
+      <div id="d-endpoints-box" data-testid="endpoints" hidden><h3>Endpoints</h3><ul class="endpoints" id="d-endpoints"></ul></div>
       <h3>Evidence</h3><p id="d-evidence"></p>
       <h3>Why it happens</h3><p id="d-hypothesis"></p>
       <h3>Suggested change</h3><p id="d-fix"></p>
@@ -702,7 +707,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
                 <div class="act"><button type="button" class="fix-action" data-action="unstage" data-testid="unstage-btn" title="Take them out of what is staged; the changes stay">Unstage</button></div>
                 <div class="act"><button type="button" class="fix-action" data-action="commit" data-testid="commit-btn" title="Commit what is staged, with the message above">Commit</button></div>
                 <div class="act"><button type="button" id="copy-commands-btn" title="To run them in a terminal">Copy the commands</button></div>
-                <div class="act"><button type="button" class="fix-action" data-action="discard" id="discard-btn" title="Take this fix back out of your working tree">Discard</button></div>
+                <div class="act"><button type="button" class="fix-action" data-action="discard" id="discard-btn" title="Take this fix's changes back out of your working tree. The finding stays open, with what Claude reported, so Fix this can try again or you can ask linked Sentis about it.">Revert</button></div>
               </div>
             </div>
             <details id="fix-log-box" hidden>
@@ -827,7 +832,7 @@ const TABS = [
   ['later', 'Snoozed', ['later']],
   ['queued', 'Queued', []],  // Fix this, whatever the status (FIX_TABS): waiting its turn,
   ['fixing', 'Being fixed', []],  // then Claude at work,
-  ['commit', 'To commit', []],  // then staged in the working tree, for a person to commit or Discard
+  ['commit', 'To commit', []],  // then staged in the working tree, for a person to Commit or Revert
   ['failed', 'Fix failed', []],  // or Fix this tried and did not manage it: the harder ones, to look at or try again
   // The finished tabs, shown only while Show finished is on
   ['committed', 'Committed', []],  // the fix was committed in git, whatever the status
@@ -872,7 +877,7 @@ const EASE = { very_easy: 'Very easy to attempt: no login', easy: 'Easy to attem
 const STATUS = { suggested: 'Suggested to you', open: 'Not suggested yet', later: 'Snoozed', accepted: 'Accepted', acted: 'Some action taken',
                  fixed: 'Fixed', dismissed: 'Dismissed' };
 const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', ready: 'Fix prepared, waiting its turn', staging: 'Moving to To commit', staged: 'Fix staged', committed: 'Fix committed',
-                     skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix discarded',
+                     skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix reverted',
                      elsewhere: 'Already being fixed in a pull request' };
 function savedFrom() {
   // Only a source: an old saved Fix committed, no longer in the row, gives All
@@ -1510,6 +1515,8 @@ function render() {
         el('span', { className: 'num', textContent: `#${f.id}` }),
       ]),
       el('div', { className: 't' }, breakAfterSlashes(f.title)),
+      // the endpoint its title is about, by verb and full path, so it is plain which one without opening it
+      ...((f.endpoints || []).filter((e) => e.in_title).slice(0, 2).map((e) => el('div', { className: 'endpoint', textContent: endpointLine(e) }))),
       ...(place >= 0 ? [el('span', { className: 'why-here', textContent: whyHere(f, places) })] : []),
       el('div', { className: 'meta' }, isItem(f) ? [itemName(f), '·', itemState(f)].map((s) => el('span', { textContent: s })) : [...(f.source && f.source !== 'analyst' && !state.from ? [SOURCE_NAME[f.source] || f.source, '·'] : []),
                                          // a trend only means something for a problem seen in log messages
@@ -1589,6 +1596,7 @@ function render() {
   renderFix(current);
   renderHistory(current);
   $('d-hypothesis').textContent = current.hypothesis;
+  renderEndpoints(current);
   renderWhere(current);
   loadLines(current);
   $('d-fix').textContent = current.suggested_fix;
@@ -1609,6 +1617,23 @@ function render() {
 // The Changes page of the service's checkout, with one file's changes shown when `path` is given
 function changesHref(path) {
   return `/changes?service=${encodeURIComponent(openService())}` + (path ? `&path=${encodeURIComponent(path)}` : '');
+}
+
+// Endpoints: the OBP-API endpoints the finding is about, by verb and full path (/obp/v5.1.0/...), those its title names
+// first; each with a link to its resource doc in API Explorer II when SENTINEL_API_EXPLORER_URL is set
+const endpointLine = (e) => `${e.verb} ${e.path}`;
+function renderEndpoints(f) {
+  const shown = f.endpoints || [];
+  $('d-endpoints-box').hidden = !shown.length;
+  const item = (e) => el('li', {}, [
+    el('code', { textContent: endpointLine(e), title: `${e.summary} (${e.operation_id})` }),
+    ...(e.url ? [' ', el('a', { href: e.url, target: '_blank', rel: 'noopener', textContent: 'API documentation',
+                               title: `The resource doc of ${e.operation_id} in API Explorer II` })] : []),
+  ]);
+  const named = shown.filter((e) => e.in_title);
+  const others = shown.filter((e) => !e.in_title);
+  $('d-endpoints').replaceChildren(...named.map(item),
+    ...(others.length ? [el('li', { className: 'also', textContent: named.length ? 'Also named in the finding:' : 'Named in the finding:' }), ...others.map(item)] : []));
 }
 
 // Related files: each file the finding names opens the Changes page with that file
@@ -1657,7 +1682,7 @@ const isItem = (f) => Boolean(f && ITEM_KINDS[f.kind]);
 // A feature request made towards a goal is a goal step
 const itemName = (f) => (f.request && f.request.goal_id ? 'Goal step' : ITEM_KINDS[f.kind]);
 const REQUEST_STATES = { new: 'Press Fix this to build it', tried: 'Not built: Fix this tries again', building: 'Being built',
-  waiting: 'Staged: review it, then Commit or Discard', done: 'Done' };
+  waiting: 'Staged: review it, then Commit or Revert', done: 'Done' };
 
 function itemState(f) {
   if (f.kind === 'observation') return f.observation && f.observation.answered_at ? 'The analyst looked into it' : 'Waiting for the analyst';
@@ -1759,7 +1784,7 @@ function fixNow(f) {
     const runs = n.running === true ? `; ${state.instance} runs it` : n.running === false ? `; ${state.instance} does not run it yet` : '';
     return `committed as ${n.sha}, ${pushed}${runs}.`;
   }
-  if (f.fix_status === 'discarded') return 'not in your working tree. Fix this can try again.';
+  if (f.fix_status === 'discarded') return 'reverted: not in your working tree. The finding is still open: Fix this can try again, or Ask Linked Sentis about it.';
   return null;
 }
 
@@ -1943,6 +1968,7 @@ function askText(f) {
     section('Summary', f.summary),
     section('Evidence', f.evidence),
     section('Why it happens', f.hypothesis),
+    section('Endpoints', (f.endpoints || []).map((e) => `${endpointLine(e)} (${e.operation_id})`).join('\n')),
     section('Where', (f.files || []).join('\n')),
     section('Suggested change', f.suggested_fix),
     section('Rescan answered', f.recheck),
@@ -2039,7 +2065,7 @@ function renderFix(f) {
   const p = f.fix_status === 'running' && f.fix_progress;
   const text = {
     queued: f.fix || 'Queued. Claude fixes one finding at a time; this one starts when those before it are done.',
-    ready: 'Prepared: Claude fixed it in Senti\'s worktree, and it passed. Senti stages it in your working tree once the fixes before it are committed or discarded.',
+    ready: 'Prepared: Claude fixed it in Senti\'s worktree, and it passed. Senti stages it in your working tree once the fixes before it are committed or reverted.',
     staging: 'Moving to To commit: Senti is staging the prepared fix in your working tree. If your code changed since it was prepared, Senti first checks it still applies and compiles, which can take a few minutes.',
     running: 'Claude is fixing it in Senti\'s worktree: check it is real, change, compile, run its tests.'
       + (p ? ` Started ${ago(Date.now() / 1000 - p.started)}, ${p.steps} command${p.steps === 1 ? '' : 's'} run so far. Now: ${p.step}` : ''),
@@ -2192,12 +2218,12 @@ $('copy-commands-btn').addEventListener('click', async () => {
   }
 });
 
-// Stage, Commit and Discard a staged fix. Only Commit and Discard let the queue go on.
+// Stage, Commit and Revert a staged fix. Only Commit and Revert let the queue go on.
 const FIX_DONE = {
   stage: (id, r) => `Staged ${r.staged.length} file${r.staged.length === 1 ? '' : 's'} for #${id}.`,
   unstage: (id, r) => `Unstaged ${r.unstaged.length} file${r.unstaged.length === 1 ? '' : 's'} for #${id}; your changes are still in them.`,
   commit: (id, r) => `Committed the fix for #${id} as ${r.commit}.`,
-  discard: (id) => `Took the fix for #${id} out of your working tree.`,
+  discard: (id) => `Reverted the fix for #${id}: its changes are out of your working tree, and #${id} is open again.`,
 };
 document.querySelectorAll('.fix-action').forEach((button) => button.addEventListener('click', async () => {
   const id = state.selected;
@@ -2266,9 +2292,9 @@ function renderFixQueue() {
                              ' (if your code changed since it was prepared, Senti first checks it still applies and compiles)'] : null;
   const now = moving && !running ? moving : running ? [staged ? 'Being prepared in the background: ' : 'Being fixed: ', ...named(running), running.fix_tests === 0 ? ', without tests' : ', with tests',
                          ...(held ? ['; the queue pauses after it'] : [])]
-    : stagedAll.length > 1 ? ['Staged in your working tree, each its own commit: Commit or Discard them to go on: ',
+    : stagedAll.length > 1 ? ['Staged in your working tree, each its own commit: Commit or Revert them to go on: ',
                               ...withFindingLinks(stagedAll.map((f) => `#${f.id}`).join(', '))]
-    : staged ? ['Staged in your working tree, Commit or Discard it to go on: ', ...named(staged)]
+    : staged ? ['Staged in your working tree, Commit or Revert it to go on: ', ...named(staged)]
     : held ? ['nothing being fixed']  // the paused banner above says why
     : ready.length && !waiting ? preparedLine(ready[0], named)
     : paused ? [`Paused at Claude's usage limit; next: `, ...named(paused)]
@@ -2277,7 +2303,7 @@ function renderFixQueue() {
     of('committed').length ? `${of('committed').length} committed` : null,
     of('skipped').length ? `${of('skipped').length} needed no change` : null,
     of('failed').length ? `${of('failed').length} failed` : null,
-    of('discarded').length ? `${of('discarded').length} discarded` : null,
+    of('discarded').length ? `${of('discarded').length} reverted` : null,
   ].filter(Boolean);
   $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length;
   $('fix-queue').classList.toggle('held', held);
@@ -2339,7 +2365,7 @@ function queueBoard({ queued, running, ready, staging, staged }) {
     arrow(),
     // A fix on its way in shows there already, with Senti's latest line, instead of Nothing to commit
     lane('kb-commit', 'To commit', [...(staging ? [el('div', { className: 'kb-preparing' }, [card(staging, 'Preparing to commit'), saidBox(staging, 'senti')])] : []),
-                                    ...staged.map((f) => card(f, 'Commit or Discard it'))], 'Nothing to commit'),
+                                    ...staged.map((f) => card(f, 'Commit or Revert it'))], 'Nothing to commit'),
   ]);
   // The board is drawn again on each refresh: keep where the person scrolled the board and its waiting lane to, else
   // start the waiting lane at its right end, beside Next. Positions are kept as the distance from the right end, so the

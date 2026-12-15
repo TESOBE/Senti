@@ -31,6 +31,7 @@ from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reaso
 from .config import Config, current_setup, env_setup_notice
 from .digest import top_up
 from .health import health
+from .kinds import kind_of
 from .packs.obp import help as obp_help
 from .scanner import Scanner
 from .source import Reviews, progress
@@ -58,7 +59,7 @@ FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
 FIX_RATED_PATH = "/api/fix-queue/fix-all-rated"
 QUEUE_PAUSE_PATH = re.compile(r"^/api/fix-queue/(pause|resume)$")  # so the person can commit without a fix starting
 CLAUDE_CHECK_PATH = "/api/claude-check"
-COMMITS_POST_PATH = re.compile(r"^/api/commits/(suggest|groups|stage|commit|fetch|pull|pull-rebase|push|explain|discuss)$")
+COMMITS_POST_PATH = re.compile(r"^/api/commits/(suggest|groups|stage|revert|commit|fetch|pull|pull-rebase|push|explain|discuss)$")
 COMMITS_BODY_BYTES = 200_000  # the groups of a large change: every path and message
 MAX_BODY_BYTES = 10_000
 NOTICED_PATH = "/api/noticed"
@@ -387,6 +388,7 @@ def findings(store: Store, config: Config) -> list[dict]:
     claimed = signal_channels.claims()  # what other Sentis are working on: a warning on the finding, nothing more
     asked = signal_channels.asks()  # messages with other Sentis about a finding (Ask Linked Sentis), shown on it
     weights = store.weights()  # the Settings page's, as the priorities were worked out with them
+    endpoints_of = kind_of(config.kind).endpoints  # only kinds that know their endpoints (OBP-API) have it
     result = []
     for f in store.findings(every_kind=True):  # with the feature requests' and observations' rows (step 2 shows them)
         item = dict(f)
@@ -424,6 +426,8 @@ def findings(store: Store, config: Config) -> list[dict]:
         item["noticed"] = noticed.get(f["id"], [])
         item["comments"] = fixer.comments_of(store, f["id"])  # what people wrote; Fix this follows them
         item["exchanges"] = fixer.exchanges_of(store, f["id"])  # each comment with Senti's answer (Ask Linked Sentis sends them)
+        # The OBP-API endpoints it is about, by verb and full path, with links to their resource docs in API Explorer II
+        item["endpoints"] = endpoints_of(config.obp_api_source, item, config.api_explorer_url) if endpoints_of else []
         item["feedback"] = latest_feedback.get(f["id"])
         item["rating"] = rating.get(f["id"])
         item["to_fix"] = f["id"] in to_fix  # Fix all <its rating> would queue it
@@ -999,7 +1003,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             return checkout
 
         def _commits(self, action: str):
-            """Changes page actions: suggest groups, save the person's edit of them, stage a group, commit it; and
+            """Changes page actions: suggest groups, save the person's edit of them, stage a group, commit it or revert it; and
             fetch, pull, pull with rebase and push."""
             checkout = self._checkout()
             if checkout is None:
@@ -1032,6 +1036,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     return self._json(HTTPStatus.OK, commits.sync(checkout, action))
                 if action == "stage":
                     return self._json(HTTPStatus.OK, commits.stage(checkout, body.get("files")))
+                if action == "revert":  # Revert: the group's changes out of the checkout, kept as a stash
+                    return self._json(HTTPStatus.OK, commits.revert(checkout, configs, body.get("files"), body.get("subject", "")))
                 return self._json(HTTPStatus.OK, commits.commit(checkout, body.get("id"), body.get("subject"), body.get("body", "")))
             except ValueError as e:
                 return self._json(HTTPStatus.CONFLICT, {"error": str(e)})

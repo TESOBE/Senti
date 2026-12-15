@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ...kinds import Kind, LogFormat, notes
 from . import LIFT_REFERENCE
+from .api_docs import links
 
 NOTES = Path(__file__).parent / "notes"
 
@@ -43,6 +44,7 @@ def _kind() -> Kind:
         notes=notes(NOTES / "obp-api.md").replace("{lift_reference}", f"`{LIFT_REFERENCE}`"),
         history_notes=HISTORY_NOTES,
         toolchain=TOOLCHAIN,
+        endpoints=links,
     )
 
 

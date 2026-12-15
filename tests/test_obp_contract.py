@@ -27,6 +27,10 @@ NOT_CALLS = {
         "an app's own monitoring endpoint (see about in contract.json), not an OBP-API call",
     ("src/senti/packs/obp/app_source.py", 'self._monitoring("telemetry")'):
         "an app's own monitoring endpoint (see about in contract.json), not an OBP-API call",
+    ("src/senti/packs/obp/api_docs.py", 'FULL_PATH = re.compile(r"^/obp/v'):
+        "a pattern that finds OBP-API paths a finding names, to show the endpoints it is about",
+    ("src/senti/packs/obp/api_docs.py", 'shown.append({"verb": e["verb"], "path": f"/obp/v{e'):
+        "the full path of an endpoint a finding is about, shown on the page, not called",
     ("src/senti/packs/obp/kind.py", 'path=re.compile(r"/obp/v'):
         "a pattern that finds OBP-API paths in log lines",
     ("src/senti/kinds/go.py", 'PATH = re.compile(r"/obp/v'):
