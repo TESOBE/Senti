@@ -53,6 +53,7 @@ FIX_ACTION_PATH = re.compile(r"^/api/findings/(\d+)/fix/(stage|unstage|commit|di
 FIX_LOG_PATH = re.compile(r"^/api/findings/(\d+)/fix-log$")
 LINES_PATH = re.compile(r"^/api/findings/(\d+)/lines$")  # the lines of code the finding names
 SWEEP_PATH = "/api/findings/recheck-security"
+SONAR_SCAN_PATH = "/api/sonar-scan"  # Scan for Focus: GET its progress, POST to read SonarCloud now
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
 QUEUE_ORDER_PATH = "/api/fix-queue/order"  # {"efficient": true}: Apply efficient queue order; false: Undo queue order
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
@@ -678,6 +679,10 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     except (httpx.HTTPError, KeyError, ValueError) as e:
                         self._json(HTTPStatus.BAD_GATEWAY, {"error": f"Could not read SonarCloud: {e}"})
                 return
+            if path == SONAR_SCAN_PATH:  # the latest Scan for Focus, or {} if there has been none
+                if config := self._instance():
+                    self._json(HTTPStatus.OK, sonar.scan_progress(configs, config) or {})
+                return
             if log := FIX_LOG_PATH.match(path):
                 if config := self._instance():
                     if self._kind(config, int(log.group(1))) == "feature":  # what Claude did building it
@@ -858,6 +863,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     if reason := unavailable_reason(config, scheduled=False):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     return self._json(HTTPStatus.OK, recheck.sweep(config))
+                return
+            if path == SONAR_SCAN_PATH:  # Scan for Focus: read SonarCloud now, in the background
+                if config := self._instance():
+                    try:
+                        return self._json(HTTPStatus.OK, sonar.scan(configs, config))
+                    except ValueError as e:
+                        return self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
                 return
             if again := RECHECK_PATH.match(path):
                 if config := self._instance():

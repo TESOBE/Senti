@@ -65,6 +65,14 @@ def test_page_and_findings(server):
     assert source["scanner"]["on"] is True and source["scanner"]["scans"] == []  # on from the start
 
 
+def test_scan_for_focus_is_on_the_page_and_refused_without_a_sonarcloud_project(server, config):
+    assert b'id="sonar-scan"' in request(server, "GET", "/")[1]
+    status, data = request(server, "GET", "/api/sonar-scan")
+    assert status == 200 and json.loads(data) == {}  # no scan yet
+    status, data = request(server, "POST", "/api/sonar-scan", {}, {"Content-Type": "application/json"})
+    assert status == 404 and "has no SonarCloud project" in json.loads(data)["error"]
+
+
 # The main page's tab and filter code, run in Node against a few findings: from const TABS up to savedFrom
 FILTER_FINDINGS = [
     {"id": 1, "source": "code", "status": "suggested", "rating": "urgent"},

@@ -26,6 +26,7 @@ import time
 
 import httpx
 
+from . import work
 from .config import Config
 from .store import Store
 
@@ -254,6 +255,80 @@ def check_forever(configs: list[Config], stopped: threading.Event) -> None:
                 logger.info("SonarCloud %s (%s): %s", config.sonarcloud_project, config.name, done)
             except (httpx.HTTPError, ValueError, KeyError) as e:
                 logger.warning("Could not read SonarCloud %s: %s", config.sonarcloud_project, e)
+
+
+# --- Scan for Focus: the hourly check, now, from the instance's page ---------------------------------------------
+
+SCAN_WORK = "sonar-scan"  # in work.py, by instance read into: its latest scan, kept once it has finished
+
+
+def read_into(configs: list[Config], config: Config) -> Config:
+    """The instance the hourly check reads `config`'s project into: the first of its service naming the project."""
+    chosen = instances(configs)
+    return next((c for c in chosen if c.sonarcloud_project == config.sonarcloud_project and c.service == config.service),
+                config)
+
+
+def scan(configs: list[Config], config: Config) -> dict:
+    """Read the instance's SonarCloud project now, in the background, as check_forever does. Returns the progress."""
+    if not config.sonarcloud_project:
+        raise ValueError(f"{config.name} has no SonarCloud project: add sonarcloud for its service in senti.toml.")
+    into = read_into(configs, config)
+    if (going := scan_progress(configs, config)) and going["running"]:
+        return going
+    shown = {"running": True, "started": int(time.time()), "project": into.sonarcloud_project}
+    if not work.begin(SCAN_WORK, into.name, **shown):  # started by another request meanwhile
+        return scan_progress(configs, config) or shown
+    threading.Thread(target=_scan, args=(into, owner(instances(configs), into)), daemon=True,
+                     name=f"sonar-{into.name}").start()
+    return dict(shown)
+
+
+def _scan(config: Config, owns) -> None:
+    done = {}
+    try:
+        done = check(config, owns)
+    except Exception as e:  # kept for the page, which says it in words
+        logger.warning("Could not read SonarCloud %s: %s", config.sonarcloud_project, e)
+        done = {"error": scan_failed(config.sonarcloud_project, e)}
+    finally:
+        work.end(SCAN_WORK, config.name, **{**done, "project": config.sonarcloud_project, "running": False,
+                                            "finished": int(time.time())})
+
+
+def scan_failed(project: str, e: Exception) -> str:
+    """Why a scan read nothing, in whole sentences."""
+    if isinstance(e, httpx.TransportError):
+        return (f"Senti could not reach SonarCloud, so it read nothing from {project}. "
+                f"Check this machine's network and try again ({type(e).__name__}: {e}).")
+    if isinstance(e, httpx.HTTPStatusError):
+        return (f"SonarCloud refused to give Senti the issues of {project} (status {e.response.status_code}). "
+                f"Check that the project key in senti.toml is right, and SONARCLOUD_TOKEN if the project is private.")
+    return f"Senti could not read SonarCloud's issues of {project}, because of an error: {e}"
+
+
+def scan_said(done: dict) -> str:
+    """What a finished scan came to, in a whole sentence."""
+    if done.get("error"):
+        return done["error"]
+    n = lambda count: f"{count} finding{'' if count == 1 else 's'}"
+    return (f"Senti read SonarCloud's project {done.get('project')}: it added {n(done.get('added', 0))}, "
+            f"updated {done.get('updated', 0)} and marked {done.get('fixed', 0)} fixed.")
+
+
+def scan_progress(configs: list[Config], config: Config) -> dict | None:
+    """The latest scan of the instance's project, running or finished, with what it came to in `said`; None if
+    there has been none. One that was running when its Senti process stopped shows as not running."""
+    if not config.sonarcloud_project:
+        return None
+    found = work.last(SCAN_WORK, read_into(configs, config).name)
+    if not found:
+        return None
+    shown = {**found["progress"], "running": found["running"]}
+    if not shown["running"]:
+        shown["said"] = scan_said(shown) if "finished" in shown else (
+            "The last scan stopped before it finished, because the Senti process doing it ended.")
+    return shown
 
 
 # --- Suggested SonarCloud settings, for the panel on the page ------------------------------------------------------

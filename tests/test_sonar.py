@@ -133,6 +133,82 @@ def test_a_monorepos_project_is_split_between_its_services_by_folder(config):
     assert not owns_portal("packages/shared/src/x.ts")
 
 
+class AtOnce:
+    """A thread that runs its work when started, so a test sees what it came to; started counts them."""
+    started = 0
+
+    def __init__(self, target, args=(), **_):
+        self.target, self.args = target, args
+
+    def start(self):
+        AtOnce.started += 1
+        self.target(*self.args)
+
+
+class Never(AtOnce):
+    """A thread that never gets going, so its scan stays running."""
+    def start(self):
+        AtOnce.started += 1
+
+
+def test_scan_for_focus_reads_sonarcloud_now_and_says_what_it_came_to_in_a_sentence(config, monkeypatch):
+    config = replace(config, sonarcloud_project=PROJECT)
+    monkeypatch.setattr(sonar.threading, "Thread", AtOnce)
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH"), issue("b", "s:7", MAIN, 11, "SECURITY", "HIGH")])
+    assert sonar.scan_progress([config], config) is None
+    assert sonar.scan([config], config)["running"] is True
+    done = sonar.scan_progress([config], config)
+    assert (done["running"], done["added"], done["updated"], done["fixed"]) == (False, 2, 0, 0)
+    assert done["said"] == f"Senti read SonarCloud's project {PROJECT}: it added 2 findings, updated 0 and marked 0 fixed."
+    store = Store(config.db_path)
+    assert store.db.execute("SELECT COUNT(*) FROM findings WHERE key LIKE 'sonar:%'").fetchone()[0] == 2
+    store.close()
+
+
+def test_a_scan_already_running_is_not_started_again(config, monkeypatch):
+    config = replace(config, sonarcloud_project=PROJECT)
+    monkeypatch.setattr(sonar.threading, "Thread", Never)
+    AtOnce.started = 0
+    sonar.scan([config], config)
+    again = sonar.scan([config], config)
+    assert again["running"] is True and AtOnce.started == 1
+    assert "said" not in sonar.scan_progress([config], config)
+
+
+def test_a_scan_that_cannot_reach_sonarcloud_says_so_in_plain_english(config, monkeypatch):
+    import httpx
+    config = replace(config, sonarcloud_project=PROJECT)
+    monkeypatch.setattr(sonar.threading, "Thread", AtOnce)
+
+    def unreachable(path, params):
+        raise httpx.ConnectError("Name or service not known")
+    monkeypatch.setattr(sonar, "_get", unreachable)
+    sonar.scan([config], config)
+    done = sonar.scan_progress([config], config)
+    assert done["running"] is False and done["said"].startswith(
+        f"Senti could not reach SonarCloud, so it read nothing from {PROJECT}.")
+
+
+def test_scan_for_focus_reads_into_the_instance_the_hourly_check_reads_into(config, monkeypatch):
+    first = replace(config, name="first", sonarcloud_project=PROJECT)
+    second = replace(first, name="second")  # another instance of the same service
+    monkeypatch.setattr(sonar.threading, "Thread", AtOnce)
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH")])
+    sonar.scan([first, second], second)
+    assert sonar.work.last(sonar.SCAN_WORK, "first") and not sonar.work.last(sonar.SCAN_WORK, "second")
+    assert sonar.scan_progress([first, second], second)["added"] == 1
+
+
+def test_an_instance_without_a_sonarcloud_project_cannot_be_scanned(config):
+    config = replace(config, sonarcloud_project="")
+    assert sonar.scan_progress([config], config) is None
+    try:
+        sonar.scan([config], config)
+        assert False, "scanned an instance with no SonarCloud project"
+    except ValueError as e:
+        assert "has no SonarCloud project" in str(e)
+
+
 def test_javascript_tests_are_tests_and_its_src_is_main_code():
     assert sonar.TEST_CODE.search("apps/portal/test/unit/a.test.ts") and sonar.TEST_CODE.search("apps/portal/src/lib/a.spec.ts")
     assert sonar.TEST_CODE.search("obp-api/src/test/scala/A.scala") and not sonar.TEST_CODE.search("apps/portal/src/lib/a.ts")

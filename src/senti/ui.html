@@ -807,7 +807,9 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <span class="pulse"><span id="sonar-title">SonarCloud settings</span></span>
       <span class="sub" id="sonar-when"></span>
       <button type="button" class="run-now" id="sonar-show" title="Show only the findings Senti made from SonarCloud's issues, at the top of the page">Show its findings</button>
+      <button type="button" class="run-now" id="sonar-scan" data-testid="sonar-scan" title="Read SonarCloud's issues now, as Senti does every hour, then show the findings Senti made from them">Scan for Focus</button>
     </div>
+    <p class="sub" id="sonar-scan-state" data-testid="sonar-scan-state"></p>
     <details class="more" id="sonar-more">
     <summary>Suggested settings file</summary>
     <ul class="waiting" id="sonar-notes"></ul>
@@ -3087,6 +3089,7 @@ function openInstance(name) {
   loadAnalysis();
   $('sonar-box').hidden = true;
   $('sonar-more').open = false;
+  $('sonar-scan-state').textContent = '';  // the scan said belongs to the instance before
   loadSonar();  // shows the panel only when the instance names a SonarCloud project
 }
 
@@ -3459,6 +3462,7 @@ async function loadSonar() {
     if (shown !== state.instance) return;
     $('sonar-box').hidden = !s.project;
     if (!s.project) return;
+    pollSonarScan(false);  // a scan another tab started shows as running here too
     const issues = (c) => [c.vulnerabilities && `${c.vulnerabilities} vulnerabilities`, c.bugs && `${c.bugs} bugs`,
       c.security_hotspots && `${c.security_hotspots} security hotspots`, c.code_smells && `${c.code_smells} code smells`]
       .filter(Boolean).join(', ') || 'no issues';
@@ -3476,9 +3480,52 @@ async function loadSonar() {
     $('sonar-when').textContent = `Could not read SonarCloud: ${e.message}`;
   }
 }
-$('sonar-show').addEventListener('click', () => {
+function showSonarFindings() {
   pickFrom('sonarcloud');
   $('froms').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('sonar-show').addEventListener('click', showSonarFindings);
+
+// Scan for Focus: the button says a scan is running; the sentence says what it came to
+function renderSonarScan(s) {
+  const running = !!(s && s.running);
+  $('sonar-scan').disabled = running;
+  $('sonar-scan').textContent = running ? 'Reading SonarCloud…' : 'Scan for Focus';
+  $('sonar-scan-state').textContent = running
+    ? `Senti is reading SonarCloud${s.project ? `'s project ${s.project}` : ''} now. `
+      + 'Its findings show at the top of the page when it has finished.'
+    : (s && s.said) || '';
+}
+// Until the scan has finished, ask how it is going; then, if asked, show its findings
+let sonarScanTimer = null;
+async function pollSonarScan(showAfter) {
+  const shown = state.instance;
+  clearTimeout(sonarScanTimer);
+  try {
+    const s = await api('/api/sonar-scan');
+    if (shown !== state.instance) return;
+    renderSonarScan(s);
+    if (s.running) {
+      sonarScanTimer = setTimeout(() => { if (shown === state.instance) pollSonarScan(showAfter); }, 2000);
+    } else if (showAfter) {
+      await load();
+      showSonarFindings();
+    }
+  } catch (e) {
+    $('sonar-scan-state').textContent = `Senti could not say how the SonarCloud scan is going: ${e.message}`;
+    $('sonar-scan').disabled = false;
+  }
+}
+$('sonar-scan').addEventListener('click', async () => {
+  renderSonarScan({ running: true });
+  try {
+    await api('/api/sonar-scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    pollSonarScan(true);
+  } catch (e) {
+    $('sonar-scan-state').textContent = `Senti could not start the SonarCloud scan: ${e.message}`;
+    $('sonar-scan').disabled = false;
+    $('sonar-scan').textContent = 'Scan for Focus';
+  }
 });
 $('sonar-more').addEventListener('toggle', () => { if ($('sonar-more').open) loadSonar(); });
 $('sonar-copy').addEventListener('click', async () => {
