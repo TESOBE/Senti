@@ -269,10 +269,7 @@ uv run senti ui                      # only the web page
 ```
 
 `run`, `collect` and `ui` also schedule the analyst (`--no-analyst` to leave it out). It runs headless
-(`claude -p --agent senti-analyst`) once soon after startup, then every `SENTINEL_ANALYSE_MINUTES` (60). The instances'
-first runs are spread evenly over that interval (with 4 instances: at startup, then 15, 30 and 45 minutes later), so
-the analysts never all start at once,
-but only when it is worth the tokens:
+(`claude -p --agent senti-analyst`) once soon after startup, then every `SENTINEL_ANALYSE_MINUTES` (60). The first runs of the instances whose analyst can run are spread evenly over that interval (with 4 of them: at startup, then 15, 30 and 45 minutes later), and they share the one interval, so they stay that far apart. At most `SENTINEL_ANALYSE_AT_ONCE` (1) scheduled analyses run at once over all instances: one that is due while they are all taken waits its turn, the longest waiting first, and the page says so. An analysis you start yourself, with **Run analysis now** under Analyst or **Analyse now** beside a service's Focus box, never waits, but counts while it runs. It runs only when it is worth the tokens:
 
 - at least `SENTINEL_ANALYSE_MIN_WATCH_HOURS` (2) watched in the last 6h; until then it checks every minute;
 - something new since the last run: a new problem, one at least twice as frequent as before, or a
@@ -382,6 +379,12 @@ The **Resilience** page (`/resilience`) shows how well a service's code resists 
 - **Cryptography** (weight 15): weak or quantum-breakable cryptography in the code, not its tests (ECB, DES, RSA with PKCS#1 v1.5, data encrypted to an RSA key, AES-CBC, MD5 or SHA-1), and whether the post-quantum key exchange X25519MLKEM768 is configured. It is found by pattern, so each place is listed to check by hand. `src/senti/notes/cryptography.md` says why.
 
 Senti also suggests what would make the code harder to break. A probe that gets through, or a kind of bug fixed 3 times, becomes a feature request for a guard test or a shared helper, which is built only when you press Fix this. At most one a day, and never twice for the same thing.
+
+### ISO 27001
+
+The **ISO 27001** page (`/iso27001`, linked at the top of the main page) arranges the findings by the ISO/IEC 27001:2022 Annex A control each one relates to, as evidence that the controls about code operate. The controls are listed in `src/senti/iso_controls.py`: the ones code can meet or break, from A.8.3 Information access restriction to A.5.30 ICT readiness for business continuity, which is where ISO 27001 meets ISO 22301. The analyst and the source reviewer are told them and name one for each finding as `iso_control` (or "none"); it is a label, never a reason to report something. Findings without one are labelled in the background by Claude with no tools, from their own text, 25 to a question (`iso27001.py`).
+
+Every control is listed, with its findings open, done and dismissed, when each was found and closed, and the commit that fixed it; controls with no findings are listed too. A period can be chosen and downloaded as CSV. The page also lists where the evidence comes from (Senti, the checkout's git history, GitHub, SonarCloud and Trivy, when they are set up) and the controls each supports, for a Statement of Applicability. It does not say the service complies: most of ISO 27001 is about the organisation, which Senti cannot see.
 
 ### Other Sentis via Signal Channels
 

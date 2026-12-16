@@ -260,6 +260,7 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .item .endpoint { margin-top: 3px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 ul.endpoints { list-style: none; padding: 0; margin: 4px 0 0; }
+#d-iso { color: var(--muted); font-size: 14px; margin: 8px 0; }
 ul.endpoints li { margin: 3px 0; overflow-wrap: anywhere; }
 ul.endpoints li.also { margin-top: 8px; font-size: 12px; color: var(--muted); }
 .item .meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
@@ -555,6 +556,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     <a class="help-link" href="/fixed">Fixed</a>
     <a class="help-link" id="resilience-link" href="/resilience" title="How well the code resists careless changes: its score, parts and trend">Resilience</a>
     <a class="help-link" href="/changes">Changes</a>
+    <a class="help-link" id="iso-link" href="/iso27001" title="The findings by the ISO 27001 control each relates to, as evidence for an audit">ISO 27001</a>
     <a class="help-link" href="/setup">Setup</a>
     <a class="help-link" href="/settings" title="How much each part of a finding counts towards its priority">Settings</a>
     <a class="help-link" href="/help">Help</a>
@@ -647,6 +649,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <p class="peer-claim" id="d-code" data-testid="code-finding" hidden></p>
       <p class="peer-claim" id="d-peer" data-testid="peer-claim" hidden></p>
       <div class="peer-claim" id="d-peer-asks" data-testid="peer-asks" hidden></div>
+      <p class="iso" id="d-iso" data-testid="iso-control" hidden></p>
       <div id="d-endpoints-box" data-testid="endpoints" hidden><h3>Endpoints</h3><ul class="endpoints" id="d-endpoints"></ul></div>
       <h3>Evidence</h3><p id="d-evidence"></p>
       <h3>Why it happens</h3><p id="d-hypothesis"></p>
@@ -1527,6 +1530,7 @@ function render() {
                                          ...(f.easy_to_attempt ? ['·', EASE[f.easy_to_attempt] || f.easy_to_attempt] : []),
                                          ...(f.obscurity_only ? ['·', 'Protected only by obscurity'] : []),
                                          ...(f.in_focus ? ['·', 'In your focus'] : []),
+                                         ...(f.iso_control_name ? ['·', `ISO 27001 ${f.iso_control}`] : []),
                                          ...(f.fix_tests === 0 && f.fix_status ? ['·', 'Tests not run'] : []),
                                          ...(f.fix_status ? ['·', FIX_STATUS[f.fix_status] || f.fix_status] : [])]
         .map((s) => el('span', { textContent: s }))),
@@ -1598,6 +1602,7 @@ function render() {
   renderFix(current);
   renderHistory(current);
   $('d-hypothesis').textContent = current.hypothesis;
+  renderIso(current);
   renderEndpoints(current);
   renderWhere(current);
   loadLines(current);
@@ -1636,6 +1641,14 @@ function renderEndpoints(f) {
   const others = shown.filter((e) => !e.in_title);
   $('d-endpoints').replaceChildren(...named.map(item),
     ...(others.length ? [el('li', { className: 'also', textContent: named.length ? 'Also named in the finding:' : 'Named in the finding:' }), ...others.map(item)] : []));
+}
+
+// The ISO 27001 control the finding relates to, linking to it on the ISO 27001 page
+function renderIso(f) {
+  $('d-iso').hidden = !f.iso_control_name;
+  if (f.iso_control_name) $('d-iso').replaceChildren('Relates to ISO 27001 control ', el('a', {
+    href: `/iso27001?instance=${encodeURIComponent(state.instance)}#${f.iso_control}`, textContent: `${f.iso_control} ${f.iso_control_name}`,
+    title: 'See every finding about this control on the ISO 27001 page' }), '.');
 }
 
 // Related files: each file the finding names opens the Changes page with that file
@@ -2998,9 +3011,45 @@ function focusCell(service) {
       save.disabled = false;
     }
   };
-  const cell = el('td', { className: 'focus' }, [el('div', { className: 'row' }, [box, el('div', { className: 'save' }, [save, note])])]);
-  cell.refresh = () => { if (document.activeElement !== box && save.disabled) box.value = state.focus[service] || ''; changed(); };
-  changed();
+  // Analyse now: saves the focus if it changed, then starts an analysis of the service at once, which does not wait for its turn
+  const target = () => (state.instances.find((i) => i.name === state.instance && i.service === service)
+                        || state.instances.find((i) => i.service === service));
+  const analyse = el('button', { type: 'button', textContent: 'Analyse now' });
+  analyse.onclick = async () => {
+    const instance = target();
+    analyse.disabled = true;
+    note.className = '';
+    try {
+      if (!save.disabled) {
+        note.textContent = 'Saving…';
+        const saved = await postFocus(service, box.value);
+        state.focus[service] = saved.focus;
+        box.value = saved.focus;
+        changed();
+      }
+      note.textContent = 'Starting…';
+      const r = await fetch(`/api/analysis/run?instance=${encodeURIComponent(instance.name)}`,
+                            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error || r.statusText);
+      note.textContent = `Analysis of ${instance.name} started${state.focus[service] ? ', with this focus' : ''}. It shows under Analyst on ${instance.name}'s page.`;
+      if (instance.name === state.instance) loadAnalysis();
+    } catch (e) {
+      note.className = 'error';
+      note.textContent = `Not started: ${e.message}`;
+    } finally {
+      analyse.disabled = false;
+    }
+  };
+  const cell = el('td', { className: 'focus' }, [el('div', { className: 'row' }, [box, el('div', { className: 'save' }, [save, analyse, note])])]);
+  cell.refresh = () => {
+    if (document.activeElement !== box && save.disabled) box.value = state.focus[service] || '';
+    changed();
+    const instance = target();
+    analyse.hidden = !instance;
+    if (instance) analyse.title = `Start an analysis of ${instance.name} now, with this focus (saved first if you changed it). It runs at once, without waiting for its turn.`;
+  };
+  cell.refresh();
   focusCells.set(service, cell);
   return cell;
 }
@@ -3077,6 +3126,7 @@ function openInstance(name) {
   document.getElementById('observe-link').href = '/make-observation?instance=' + encodeURIComponent(name);
   document.getElementById('features-link').href = '/features?instance=' + encodeURIComponent(name);
   document.getElementById('resilience-link').href = '/resilience?instance=' + encodeURIComponent(name);
+  document.getElementById('iso-link').href = '/iso27001?instance=' + encodeURIComponent(name);
   document.getElementById('goals-link').href = '/goals?instance=' + encodeURIComponent(name);
   Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null, code: null, kept: null });
   closeSearch();  // what was found belongs to the instance before

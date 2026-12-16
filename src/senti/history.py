@@ -174,8 +174,8 @@ def untraced(config: Config, limit: int = AUTO_PER_CHECK) -> list[int]:
 def trace_forever(configs: list[Config], stopped: threading.Event) -> None:
     """Trace history by itself: every AUTO_EVERY_SECONDS, a few findings never traced, per instance, one at a time.
     A new finding is traced within a check or two of being recorded. Then a few findings in Done are given their
-    bug class (classes.py), and a few findings judged on how easy they are to attempt and whether only obscurity protects them (reach.py)."""
-    from . import classes, reach
+    bug class (classes.py), and a few findings judged on how easy they are to attempt and whether only obscurity protects them (reach.py), and a few batches labelled with the ISO 27001 control they relate to (iso27001.py)."""
+    from . import classes, iso27001, reach
     delay = 60  # the first check soon after Senti starts
     while not stopped.wait(delay):
         delay = AUTO_EVERY_SECONDS
@@ -192,5 +192,7 @@ def trace_forever(configs: list[Config], stopped: threading.Event) -> None:
                     logger.exception("Tracing the history of finding %s (%s) failed", finding_id, config.name)
         if not stopped.is_set():
             classes.classify_all(configs)
+        if not stopped.is_set():
+            iso27001.label_all(configs)  # the ISO 27001 control of findings that have none yet
         if not stopped.is_set():
             reach.judge_all(configs)

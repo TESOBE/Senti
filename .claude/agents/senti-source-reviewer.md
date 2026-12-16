@@ -104,7 +104,8 @@ finding nothing is the usual, good result.
      "trend": "new",
      "easy_to_attempt": "very_easy | easy | harder | hard",
      "obscurity_only": false,
-     "in_focus": false
+     "in_focus": false,
+     "iso_control": "A.8.3"
    }
    ```
 
@@ -116,6 +117,8 @@ finding nothing is the usual, good result.
      within the focus, stands in the way of a goal or would move towards one, false when not; leave it out when
      there is neither. Senti raises the priority of findings in focus by
      itself: do not change `impact` or `confidence` for it.
+
+   - `iso_control`: the ISO/IEC 27001:2022 Annex A control the finding relates to, its number only, from the list the prompt gives, or "none" when none fits. It is a label for the ISO 27001 page: never report something because of it, and do not change `impact` or `confidence` for it.
 
    Start `evidence` with "Whilst reading the source code at <commit> I noticed", the commit short (its first 9
    characters, e.g. b6a258c16): the commit is the code you

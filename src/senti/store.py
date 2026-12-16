@@ -7,6 +7,7 @@ import time
 
 from .masking import mask
 from . import numbers
+from .iso_controls import control_of
 
 # What a row of findings is: a finding Senti made, or a feature request or observation a person (or Claude) added,
 # which shares its number and place on the page (wanted, noticed). Everything that suggests, scores, learns or fixes
@@ -149,6 +150,8 @@ CREATE TABLE IF NOT EXISTS findings (
     -- fix_by_hand (added later): a script for the person to run, for the files Senti may not change (fixer.BY_HAND)
     fix_patch     TEXT,                    -- the staged fix, to take it back out (Discard)
     bug_class     TEXT,                    -- the kind of bug, for counting what was fixed (classes.py)
+    iso_control   TEXT,                    -- the ISO 27001 Annex A control it relates to ("A.8.3"), "-" for none;
+                                           -- NULL: not judged yet (iso27001.py)
     fix_tests     INTEGER,                 -- 0: Fix this without tests (the tests are left to CI); else they are run
     reply         TEXT,                    -- the agent's answer to the person's latest comment (replies.py)
     reply_to      TEXT,                    -- that comment
@@ -511,7 +514,7 @@ class Store:
                  "recheck_status": "TEXT", "rechecked_at": "INTEGER", "fix_status": "TEXT", "fix": "TEXT",
                  "fix_at": "INTEGER", "fix_message": "TEXT", "fix_files": "TEXT", "fix_patch": "TEXT",
                  "introduced_commit": "TEXT", "introduced_when": "TEXT", "introduced_who": "TEXT",
-                 "introduced_where": "TEXT", "bug_class": "TEXT",
+                 "introduced_where": "TEXT", "bug_class": "TEXT", "iso_control": "TEXT",
                  "easy_to_attempt": "TEXT", "obscurity_only": "INTEGER", "fix_tests": "INTEGER", "in_focus": "INTEGER",
                  "reply": "TEXT", "reply_to": "TEXT", "reply_status": "TEXT", "replied_at": "INTEGER",
                  "origin": "TEXT",
@@ -846,6 +849,7 @@ class Store:
                           else existing["obscurity_only"] if existing else None)
         in_focus = f.get("in_focus")  # the same
         in_focus = int(bool(in_focus)) if in_focus is not None else existing["in_focus"] if existing else None
+        iso_control = control_of(f.get("iso_control"))  # None when not given: judged later, or kept as judged
         fields = (
             f["title"], f.get("summary"), f["category"], json.dumps(f.get("signature_ids", [])), f["evidence"], f["hypothesis"],
             json.dumps(f.get("files", [])), f["suggested_fix"], impact, confidence, effort, trend, easy_to_attempt,
@@ -861,6 +865,8 @@ class Store:
                    WHERE id = ?""",
                 (ts, *fields, origin, existing["id"]),
             )
+            if iso_control:
+                self.db.execute("UPDATE findings SET iso_control = ? WHERE id = ?", (iso_control, existing["id"]))
             return existing["id"]
         # Its number, from the counter all instances share (numbers.py)
         number = numbers.take(self._highest())
@@ -871,6 +877,8 @@ class Store:
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (number, f["key"], ts, ts, *fields, origin),
         )
+        if iso_control:
+            self.db.execute("UPDATE findings SET iso_control = ? WHERE id = ?", (iso_control, number))
         return number
 
     def set_ease(self, finding_id: int, easy_to_attempt: str, obscurity_only: bool) -> None:

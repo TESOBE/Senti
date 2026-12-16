@@ -16,6 +16,7 @@ from pathlib import Path
 from . import focus, held
 from .analyst import GIT_READ_COMMANDS, read_rules, run_claude, unavailable_reason
 from .context import CRYPTOGRAPHY, focus_text
+from .iso_controls import PROMPT as ISO_PROMPT
 from .config import Config
 from .home import home
 from .source import Reviews, open_reviews
@@ -59,7 +60,7 @@ def command(config: Config) -> list[str]:
               f"Your work folder is {folder}: write your findings file there, as "
               f'{{"service": "{config.service}", "origin": "code", "findings": [...]}}, and list and import with '
               f"--service {config.service}. Senti keeps the findings with the service and shows them on each of its "
-              f"instances.\n\n{CRYPTOGRAPHY}")
+              f"instances.\n\n{CRYPTOGRAPHY}\n\n{ISO_PROMPT}")
     if wanted := focus.get([config], config.service):
         prompt += "\n\n" + focus_text(config.service, wanted)
     return [

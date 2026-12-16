@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Senti ISO 27001</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+// The theme chosen on the main page, if any
+try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme') || 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }  // navy, as on senti.tesobe.com, unless Light mode was chosen (saved as senti-theme, so a choice made before the navy look is forgotten)
+</script>
+<style>
+:root {
+  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); }
+header { background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { max-width: 760px; margin: 0 auto; padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.bar strong { font-size: 18px; }
+a { color: var(--accent); }
+main { max-width: 760px; margin: 0 auto; padding: 8px 16px 64px; overflow-wrap: break-word; }
+h1 { font-size: 28px; line-height: 1.2; margin: 24px 0 8px; }
+h2 { font-size: 20px; margin: 40px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 16px; margin: 24px 0 4px; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 16px; }
+code { font: 14px var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+pre { font: 13px/1.4 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px; overflow-x: auto; }
+table { border-collapse: collapse; } th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+li { margin: 4px 0; }
+.source { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 40px; }
+.item { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+.item h2 { font-size: 17px; margin: 0 0 4px; padding: 0; border: 0; }
+.meta { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+.item p { margin: 4px 0; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+footer.from { margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; text-align: center; }
+footer.from a { color: inherit; }
+.score { display: flex; align-items: baseline; gap: 12px; margin: 8px 0 0; }
+.score .n { font-size: 48px; font-weight: 700; line-height: 1; }
+.score .of { color: var(--muted); }
+.part h2 { display: flex; justify-content: space-between; gap: 12px; }
+.part .n { font-variant-numeric: tabular-nums; }
+.part ul { margin: 4px 0 0; padding-left: 20px; }
+.places { color: var(--muted); font: 13px var(--mono); overflow-wrap: anywhere; }
+.range { display: flex; gap: 4px; margin: 8px 0 12px; }
+.range button { border-color: var(--line); color: var(--ink); }
+.range button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.chart { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px 4px; }
+.chart.main { grid-column: 1 / -1; }
+.chart h3 { margin: 0; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+.chart h3 .now { font-variant-numeric: tabular-nums; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font: 11px var(--sans); }
+.chart .series { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.chart .cross { stroke: var(--muted); stroke-width: 1; }
+.chart .none { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; font-size: 12px; line-height: 1.4; white-space: nowrap; box-shadow: 0 2px 6px rgb(0 0 0 / 0.12); z-index: 1; }
+.tip strong { font-size: 14px; }
+.tip span { color: var(--muted); display: block; }
+details.table { margin: 8px 0; font-size: 14px; }
+details.table table { margin-top: 8px; font-variant-numeric: tabular-nums; }
+.status { font-weight: 600; }
+.status.caught { color: var(--accent); }
+.status.missed { color: #B3261E; }
+button { font: inherit; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--accent); cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: default; }
+.address { margin: 6px 0 4px; }
+.address button { font-size: 14px; padding: 3px 10px; }
+.address form { display: grid; gap: 8px; margin-top: 4px; }
+.address textarea { font: 14px/1.5 var(--sans); width: 100%; min-height: 120px; padding: 8px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.address fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.address .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+select { font: inherit; padding: 4px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+
+/* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
+th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter-spacing: .12em; }
+main, .bar { max-width: 960px; }
+.control { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; }
+.control > summary { cursor: pointer; padding: 10px 16px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+.control > summary .name { font-weight: 600; }
+.control > summary .num { font: 14px var(--mono); color: var(--muted); margin-right: 8px; }
+.control > summary .counts { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.control.empty > summary { cursor: default; }
+.control .body { padding: 0 16px 12px; }
+.control table { width: 100%; font-size: 14px; }
+.control td.when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.period { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; margin: 12px 0; }
+.period label { display: grid; font-size: 14px; color: var(--muted); }
+input[type="date"] { font: inherit; padding: 4px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+.open { color: #B3261E; } .done { color: var(--accent); }
+</style>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='24' height='26' role='img' aria-label='Senti' viewBox='-16 0 110 118' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2349B5D2'%3E%3Cg transform='rotate(25 48 21)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(145 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cg transform='rotate(265 48 64)'%3E%3Crect x='46' y='9' width='4' height='12'/%3E%3Ccircle cx='48' cy='7' r='6'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z'/%3E%3Cpath fill-rule='evenodd' d='M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z'/%3E%3Ccircle cx='49.5' cy='54.5' r='3'/%3E%3C/g%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/">Back to the suggestions</a>
+  </div>
+</header>
+<main>
+<h1>ISO 27001</h1>
+<p class="lead">Senti's findings, arranged by the ISO/IEC 27001:2022 Annex A control each one relates to. <label id="pick" hidden>Service: <select id="instance"></select></label></p>
+<p>Together they are evidence that the controls about code operate: what weaknesses were found in the code and in what the service did, when, and what became of each, with the commit that fixed it. Every control about code is listed, including those with no findings, so it is plain which ones had none.</p>
+<p>Senti does not make a service comply with ISO 27001, and this page does not say that it does. Most of the standard is about the organisation, such as its risk assessment, policies and reviews, which Senti cannot see. Control A.5.30 is where ISO 27001 meets ISO 22301 on business continuity.</p>
+<div class="period">
+  <label>From <input type="date" id="from"></label>
+  <label>To <input type="date" id="to"></label>
+  <button type="button" id="download" title="The findings shown, one row each, for a spreadsheet">Download as CSV</button>
+</div>
+<p class="meta">With no dates, every finding is shown. With dates, a finding is shown when it was found, done or dismissed in that period.</p>
+<div id="summary"><p>Loading…</p></div>
+<div id="controls"></div>
+<h2>Where the evidence comes from</h2>
+<p>The tools this evidence comes from, and the controls each one supports. Your Statement of Applicability can point to this page for those controls.</p>
+<ul id="tools"></ul>
+</main>
+<footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<script>
+// Everything shown is set as text, never as HTML: titles come from Claude.
+const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const $ = (id) => document.getElementById(id);
+const day = (ts) => ts ? new Date(ts * 1000).toISOString().slice(0, 10) : '';
+const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const params = new URLSearchParams(location.search);
+let instance = params.get('instance');
+let data = null;
+const GROUP_NAME = { open: 'Open', done: 'Done', dismissed: 'Dismissed' };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// A finding is in the period when it was found, done or dismissed in it; with no dates, every finding is
+function inPeriod(f) {
+  const from = $('from').value ? Date.parse($('from').value) / 1000 : -Infinity;
+  const to = $('to').value ? Date.parse($('to').value) / 1000 + 86400 : Infinity;
+  return [f.found, f.closed].some((ts) => ts && ts >= from && ts < to);
+}
+
+const statusText = (f) => f.commit ? `Fixed in ${f.commit}` : GROUP_NAME[f.group];
+
+function render() {
+  const shown = data.controls.map((c) => ({ ...c, findings: c.findings.filter(inPeriod) }));
+  const count = shown.reduce((n, c) => n + c.findings.length, 0);
+  const touched = shown.filter((c) => c.findings.length).length;
+  $('summary').replaceChildren(el('p', { textContent:
+    `${plural(count, 'finding relates', 'findings relate')} to ${plural(touched, 'control', 'controls')} of the ${data.controls.length} about code. ` +
+    (data.no_control ? `${plural(data.no_control, 'finding relates', 'findings relate')} to none of them. ` : '') +
+    (data.unlabelled ? `${plural(data.unlabelled, 'finding has', 'findings have')} not been given a control yet: Senti gives them one in the background, a few dozen every ten minutes, so they appear here soon.` : '') }));
+  $('controls').replaceChildren(...shown.map((c) => {
+    const by = { open: 0, done: 0, dismissed: 0 };
+    c.findings.forEach((f) => { by[f.group] += 1; });
+    const counts = c.findings.length
+      ? Object.entries(by).filter(([, n]) => n).map(([g, n]) => `${n} ${GROUP_NAME[g].toLowerCase()}`).join(' · ')
+      : 'No findings';
+    const summary = el('summary', { title: c.about }, [el('span', {}, [el('span', { className: 'num', textContent: c.number }), el('span', { className: 'name', textContent: c.name })]),
+                                                      el('span', { className: 'counts', textContent: counts })]);
+    const box = el('details', { className: 'control' + (c.findings.length ? '' : ' empty'), id: c.number }, [summary]);
+    if (!c.findings.length) {
+      summary.addEventListener('click', (e) => e.preventDefault());  // nothing to open
+      return box;
+    }
+    box.append(el('div', { className: 'body' }, [
+      el('p', { className: 'meta', textContent: `In code, this means ${c.about}.` }),
+      el('table', {}, [el('thead', {}, [el('tr', {}, ['Finding', 'Title', 'Status', 'Found', 'Done or dismissed'].map((h) => el('th', { textContent: h })))]),
+        el('tbody', {}, c.findings.map((f) => el('tr', {}, [
+          el('td', {}, [el('a', { href: `/#${encodeURIComponent(f.instance)}/${f.id}`, textContent: `#${f.id}`, title: 'Open the finding' })]),
+          el('td', { textContent: f.title }),
+          el('td', { className: f.group, textContent: statusText(f) }),
+          el('td', { className: 'when', textContent: fmtDate(f.found) }),
+          el('td', { className: 'when', textContent: fmtDate(f.closed) }),
+        ])))]),
+    ]));
+    return box;
+  }));
+  $('tools').replaceChildren(...data.tools.map((t) => el('li', {}, [el('strong', { textContent: t.name }), `: ${t.what}. Supports ${t.controls.join(', ')}.`])));
+}
+
+// The findings shown, one row each, as CSV: each value quoted, so commas and quotes in titles are kept
+function download() {
+  const q = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+  const rows = [['Control', 'Control name', 'Finding', 'Title', 'Category', 'Status', 'Found', 'Done or dismissed', 'Commit']];
+  data.controls.forEach((c) => c.findings.filter(inPeriod).forEach((f) =>
+    rows.push([c.number, c.name, f.id, f.title, f.category, GROUP_NAME[f.group], day(f.found), day(f.closed), f.commit])));
+  const a = el('a', { href: URL.createObjectURL(new Blob([rows.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' })),
+                      download: `iso27001-${data.service}-${$('from').value || 'start'}-to-${$('to').value || day(data.now)}.csv` });
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function load() {
+  const r = await fetch('/api/iso27001' + (instance ? '?instance=' + encodeURIComponent(instance) : ''));
+  const v = await r.json();
+  if (!r.ok) throw new Error(v.error || r.statusText);
+  data = v;
+  instance = instance || v.instance;
+  render();
+}
+
+$('from').addEventListener('change', render);
+$('to').addEventListener('change', render);
+$('download').addEventListener('click', download);
+(async () => {
+  try {
+    const instances = await fetch('/api/instances').then((r) => r.json());
+    if (instances.length > 1) {
+      const select = $('instance');
+      select.replaceChildren(...instances.map((i) => el('option', { value: i.name, textContent: i.name, selected: i.name === instance })));
+      select.addEventListener('change', () => { instance = select.value; history.replaceState(null, '', '?instance=' + encodeURIComponent(instance)); load(); });
+      $('pick').hidden = false;
+    }
+    await load();
+    // A link to one control (from a finding) opens it
+    const linked = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (linked) { linked.open = true; linked.scrollIntoView(); }
+    // Kept fresh while open, unless a control is open: the list would move under the reader
+    setInterval(() => { if (!document.querySelector('details.control[open]')) load().catch(() => {}); }, 60000);
+  } catch (e) {
+    $('summary').replaceChildren(el('p', { textContent: `Could not load the findings: ${e.message}` }));
+  }
+})();
+</script>
+</body>
+</html>

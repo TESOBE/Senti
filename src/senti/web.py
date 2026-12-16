@@ -24,13 +24,14 @@ from importlib.resources import files
 
 import httpx
 
-from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, preferences, probes, recheck, replies, resilience, scoring,
+from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, iso27001, preferences, probes, recheck, replies, resilience, scoring,
                setup_page, sonar, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
 from .config import Config, current_setup, env_setup_notice
 from .digest import top_up
 from .health import health
+from .iso_controls import NAMES as ISO_NAMES
 from .kinds import kind_of
 from .packs.obp import help as obp_help
 from .scanner import Scanner
@@ -67,6 +68,7 @@ NOTICED_PATH = "/api/noticed"
 ATTACHMENT_MAX_CHARS = 1_000_000  # a log file the person adds to an observation
 NOTICED_BODY_BYTES = 6 * ATTACHMENT_MAX_CHARS + MAX_BODY_BYTES  # in JSON a character can take up to 6 bytes (\u0000)
 WANTED_PATH = "/api/wanted"  # feature requests
+ISO27001_PATH = "/api/iso27001"  # the findings by ISO 27001 control, and the tools the evidence comes from
 RESILIENCE_PATH = "/api/resilience"  # the Resilience score, its parts, trend and probes
 PROBE_PATH = "/api/resilience/probe"  # queue a careless-edit probe now
 COVERAGE_PATH = "/api/resilience/coverage"  # queue a measure of test coverage now
@@ -398,6 +400,7 @@ def findings(store: Store, config: Config) -> list[dict]:
         if item["priority_worked"]:  # the number shown is the one the popup works out, even if the row is stale
             item["priority"] = item["priority_worked"]["priority"]
         item["files"] = json.loads(item["files"])
+        item["iso_control_name"] = ISO_NAMES.get(item.get("iso_control"))  # for the line linking to the ISO 27001 page
         item["signature_ids"] = json.loads(item["signature_ids"])
         item["history"] = json.loads(item["history"]) if item.get("history") else None
         item["source"] = source_of(f["key"], f["origin"])  # where it came from: the page's From filter
@@ -607,6 +610,12 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if path == RESILIENCE_PATH:
                 if config := self._instance():
                     self._json(HTTPStatus.OK, resilience.view(configs, config))
+                return
+            if path == "/iso27001":  # the findings by ISO 27001 control, as evidence (iso27001.py)
+                return self._send(HTTPStatus.OK, page("iso27001.html"), "text/html; charset=utf-8")
+            if path == ISO27001_PATH:
+                if config := self._instance():
+                    self._json(HTTPStatus.OK, iso27001.view(configs, config))
                 return
             if path == "/peer":  # one other Senti: what it is doing, and messages to and from it
                 return self._send(HTTPStatus.OK, page("peer.html"), "text/html; charset=utf-8")
