@@ -29,3 +29,4 @@ digests/*
 
 # Notes that are never committed, such as hints for grouping commits
 DO_NOT_COMMIT/
+node_modules/
