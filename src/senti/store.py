@@ -303,7 +303,9 @@ CREATE TABLE IF NOT EXISTS probes (
     caught_by  TEXT,                       -- what caught it, or what ran and passed
     answer     TEXT,                       -- Claude's answer, or why the probe failed
     cost_usd   REAL,
-    wanted_id  INTEGER                     -- the feature request for a guard it led to, if any
+    wanted_id  INTEGER,                    -- the feature request for a guard it led to, if any
+    iso_control TEXT                       -- the ISO 27001 control the broken rule protects ("A.8.3"), "-" for none;
+                                           -- NULL: not judged yet (iso27001.py)
 );
 
 -- Every measure of the Resilience score, for its history over days (one row per measure, where `resilience` keeps
@@ -535,6 +537,8 @@ class Store:
             self.rework_priorities()
             self.db.commit()
 
+        if "iso_control" not in {r[1] for r in self.db.execute("PRAGMA table_info(probes)")}:
+            self.db.execute("ALTER TABLE probes ADD COLUMN iso_control TEXT")  # iso27001.py
         if "goal_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}:
             self.db.execute("ALTER TABLE wanted ADD COLUMN goal_id INTEGER")  # the goal it is a step towards, if any
         if "asked_by" not in {r[1] for r in self.db.execute("PRAGMA table_info(wanted)")}:

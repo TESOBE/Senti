@@ -86,3 +86,50 @@ def test_the_page_lists_every_control_with_its_findings_by_status(config, server
     items = json.loads(request(server, "GET", "/api/findings")[1])
     shown = next(f for f in items if f["id"] == open_one)
     assert shown["iso_control"] == "A.8.3" and shown["iso_control_name"] == "Information access restriction"
+
+
+def test_a_controls_score_counts_open_weaknesses_by_impact_and_age():
+    now_ts = 100 * iso27001.DAY
+    new = {"group": "open", "found": now_ts - iso27001.DAY, "closed": None, "impact": 5}
+    old = {"group": "open", "found": now_ts - 40 * iso27001.DAY, "closed": None, "impact": 3}
+    fixed = {"group": "done", "found": now_ts - 50 * iso27001.DAY, "closed": now_ts - 10 * iso27001.DAY, "impact": 5}
+    dismissed = {"group": "dismissed", "found": now_ts - 5 * iso27001.DAY, "closed": now_ts, "impact": 5}
+    assert iso27001.score_at([new, old, fixed, dismissed], now_ts) == 100 - 25 - 12  # 8 points, half as many again
+    assert iso27001.score_at([fixed], now_ts - 20 * iso27001.DAY) == 75  # open then, for 30 days: not old yet
+    assert iso27001.score_at([fixed], now_ts - 15 * iso27001.DAY) == 62  # open for 35 days then: 25 points × 1.5
+    assert iso27001.score_at([new] * 5, now_ts) == 0  # never below 0
+
+
+def test_a_probe_names_the_control_it_tests():
+    from senti.resilience import parse_probe
+    found = parse_probe("Convention: Checks the bank.\nMistake: Removed it.\nFiles: a.scala\nControl: A.8.3\nCaught: yes: BankGuardTest failed.")
+    assert found["iso_control"] == "A.8.3" and found["caught"]
+    assert parse_probe("Convention: c.\nMistake: m.\nCaught: no: all passed.")["iso_control"] is None
+
+
+def test_controls_with_no_findings_or_evidence_have_no_data_and_evidence_gives_them_a_score(config, server):  # noqa: F811
+    store = Store(config.db_path)
+    store.db.execute("UPDATE findings SET iso_control = 'none'")  # the server's own finding
+    store.db.execute("INSERT INTO probes (queued_at, done_at, status, convention, mistake, iso_control) "
+                     "VALUES (1, 2, 'caught', 'Checks the bank.', 'Removed the bank check.', 'A.8.3')")
+    store.db.execute("INSERT INTO probes (queued_at, done_at, status, convention, mistake) VALUES (1, 2, 'missed', 'c', 'm')")
+    store.commit()
+    store.close()
+    view = json.loads(request(server, "GET", "/api/iso27001")[1])
+    by = {c["number"]: c for c in view["controls"]}
+    assert by["A.8.3"]["score"] == 100 and len(by["A.8.3"]["trend"]) == iso27001.TREND_DAYS
+    assert [p["status"] for p in by["A.8.3"]["evidence"]["probes"]] == ["caught"]  # the unlabelled probe is not shown
+    assert by["A.8.24"]["score"] is None and by["A.8.24"]["trend"] is None  # No data
+    assert view["score"] == 100
+    assert iso27001.unlabelled_probes(config) == [2]
+
+
+def test_the_source_reviewers_reading_is_evidence_for_the_controls_on_its_checklist(config, monkeypatch):
+    from senti import source
+    monkeypatch.setattr(source, "reachable", lambda configs: {"OBPv5.1.0-getBank": {}, "OBPv5.1.0-getBanks": {}})
+    reviews = source.Reviews(config.source_db_path)
+    reviews.record("OBPv5.1.0-getBank", "abc1234", {})
+    reviews.close()
+    looked = iso27001.looked_at([config], config, int(__import__("time").time()))
+    assert looked["endpoints"] == 2 and looked["reviewed"] == 1 and looked["recent"] == 1
+    assert "A.8.3" in iso27001.CHECKLIST and "A.8.4" not in iso27001.CHECKLIST

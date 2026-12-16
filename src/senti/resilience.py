@@ -44,6 +44,7 @@ from .analyst import run_claude
 from .analyst import unavailable_reason as claude_unavailable
 from .config import Config
 from .context import service_context
+from .iso_controls import CONTROLS as ISO_CONTROLS, control_of
 from .store import Store, now
 
 logger = logging.getLogger(__name__)
@@ -475,6 +476,8 @@ def probe_prompt(config: Config, worktree: str, toolchain, known_classes: list[s
         "the Delete IP Penalty endpoint, the required Role was changed from CanDeleteIpPenalty to CanGetIpPenalties, "
         "so someone who may only see IP penalties could also lift them.>\n"
         "Files: <the paths you changed, relative to the worktree, separated by commas>\n"
+        "Control: <the ISO/IEC 27001:2022 Annex A control the broken rule protects, its number only, from this list, "
+        "or none: " + ", ".join(f"{number} {name}" for number, name, _ in ISO_CONTROLS) + ">\n"
         "Caught: yes: <a sentence naming the test or check that failed and what it said>\n"
         "  or Caught: no: <a sentence naming the tests and checks you ran, all of which passed>\n"
         "or\n"
@@ -483,10 +486,10 @@ def probe_prompt(config: Config, worktree: str, toolchain, known_classes: list[s
 
 
 def parse_probe(result: str | None) -> dict | None:
-    """Claude's answer as {convention, mistake, files, caught, caught_by}, or None without one."""
+    """Claude's answer as {convention, mistake, files, caught, caught_by, iso_control}, or None without one."""
     lines = {}
     for line in (result or "").splitlines():
-        if m := re.match(r"^\s*(Convention|Mistake|Files|Caught):\s*(.*)$", line):
+        if m := re.match(r"^\s*(Convention|Mistake|Files|Caught|Control):\s*(.*)$", line):
             lines[m[1]] = m[2].strip()
     if not {"Convention", "Mistake", "Caught"} <= lines.keys():
         return None
@@ -494,7 +497,7 @@ def parse_probe(result: str | None) -> dict | None:
     said = re.sub(r"^(yes|no)\s*:?\s*", "", lines["Caught"], flags=re.I)
     return {"convention": lines["Convention"][:400], "mistake": lines["Mistake"][:600],
             "files": [f.strip() for f in lines.get("Files", "").split(",") if f.strip()][:10],
-            "caught": caught, "caught_by": said[:600]}
+            "caught": caught, "caught_by": said[:600], "iso_control": control_of(lines.get("Control"))}
 
 
 def record_probe(config: Config, probe_id: int, status: str, **columns) -> None:
@@ -552,7 +555,7 @@ def probe(config: Config, probe_id: int) -> str:
         status = "invalid" if broken else "caught" if found["caught"] else "missed"
         record_probe(config, probe_id, status, convention=found["convention"], mistake=found["mistake"],
                       files=json.dumps(found["files"]), caught_by=found["caught_by"], answer=(result or "")[:2000],
-                      cost_usd=cost)
+                      cost_usd=cost, iso_control=found["iso_control"])
         if status == "missed":
             suggest(config, f"probe:{found['convention']}", guard_request(found))
         return status
