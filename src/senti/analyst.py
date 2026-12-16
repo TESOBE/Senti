@@ -20,8 +20,9 @@ import threading
 import time
 from pathlib import Path
 
+from .iso_controls import PROMPT as ISO_PROMPT
 from .masking import KEY_FILE
-from . import held
+from . import held, work
 from .config import Config
 from .context import WRITING, service_context
 from .home import home
@@ -162,6 +163,7 @@ def command(config: Config) -> list[str]:
         f"commands work on {config.name} only.\n\n"
         + (CODE_ONLY if config.sources == ("code",) else "")
         + service_context(config)
+        + "\n\n" + ISO_PROMPT  # the control each finding relates to (iso_controls.py)
     )
     return [
         config.claude_command, "-p", prompt, "--agent", AGENT,
@@ -382,6 +384,8 @@ class Analyst:
             store.commit()
 
         status, error, cost, result = "failed", None, None, None
+        # Counts towards SENTINEL_ANALYSE_AT_ONCE; a scheduled one took its place already (take_turn)
+        work.begin(ANALYSIS_WORK, self.config.name, started=time.time(), by="hand")
         try:
             error, cost, result, _ = run_claude(
                 command(self.config), held.instance_env(self.config), self.config.analyse_timeout_minutes,
@@ -393,22 +397,32 @@ class Analyst:
                 (status, now(), cost, result, error, run_id),
             )
             store.commit()
+            work.end(ANALYSIS_WORK, self.config.name)
             logger.info("Analysis #%s %s%s", run_id, status, f": {error}" if error else "")
 
     def _set_process(self, process: subprocess.Popen | None) -> None:
         self.process = process
 
-    def check(self, startup: bool) -> None:
-        """Decide whether to run now; run if so. Records the decision for the web page."""
+    def check(self, startup: bool) -> bool:
+        """Decide whether to run now; run if so, when it is its turn (take_turn). Records the decision for the web
+        page. True when it is due but waiting for its turn."""
         store = Store(self.config.db_path)
         try:
             go, reason = decide(store, self.config)
-            store.set_state("analysis_check", {"ts": now(), "reason": reason, "ran": go})
+        finally:
+            store.close()
+        waits = take_turn(self.config) if go else None
+        if not go:
+            work.end(WAIT_WORK, self.config.name)  # no longer due: out of the line
+        store = Store(self.config.db_path)
+        try:
+            store.set_state("analysis_check", {"ts": now(), "reason": waits or reason, "ran": go and not waits})
             store.commit()
         finally:
             store.close()
-        if go:
-            self.run(("At startup: " if startup else "") + reason)
+        if go and not waits and self.run(("At startup: " if startup else "") + reason) is None:
+            work.end(ANALYSIS_WORK, self.config.name)  # another process is running it: give the place back
+        return bool(waits)
 
     def schedule_forever(self) -> None:
         """First after `first_delay`, then every `analyse_minutes`. While waiting for enough data, look again every
@@ -418,7 +432,9 @@ class Analyst:
         while not self._stop.is_set():
             if time.time() >= due:
                 try:
-                    self.check(startup)
+                    if self.check(startup):  # due, but waiting for its turn: look again in a minute, in its place
+                        self._stop.wait(CHECK_EVERY_SECONDS)
+                        continue
                 except Exception:
                     logger.exception("Analysis check failed")
                 store = Store(self.config.db_path)
@@ -454,6 +470,40 @@ def stagger(position: int, count: int, config: Config) -> int:
     return round(position * config.analyse_minutes * 60 / max(count, 1))
 
 
+def staggered(configs: list[Config]) -> dict[str, int]:
+    """Each instance's first delay (stagger), spread over only the analysts that can run on a schedule: one that cannot
+    takes no place, so the others are as far apart as they can be. One interval for all, so they stay that far apart."""
+    able = [c for c in configs if not unavailable_reason(c)]
+    return {c.name: stagger(position, len(able), c) for position, c in enumerate(able)}
+
+
+# Turns: at most `analyse_at_once` analyses run at once over every instance (work.py, so any process sees them). A
+# scheduled one that is due when they are all taken waits, the longest waiting first; one asked for by hand never waits.
+ANALYSIS_WORK = "analysis"  # an analysis running, by instance
+WAIT_WORK = "analysis-wait"  # a scheduled analysis due and waiting for its turn, by instance, with when it began to wait
+_turns = threading.Lock()  # two analysts of this process never take the last free place together
+
+
+def take_turn(config: Config) -> str | None:
+    """None when the scheduled analysis may run now, its place taken; otherwise why it waits, in words for the page.
+    It waits in line until a place is free and no analyst has waited longer."""
+    with _turns:
+        if work.get(WAIT_WORK, config.name) is None:
+            work.begin(WAIT_WORK, config.name, since=time.time())
+        waiting = work.running(WAIT_WORK)
+        since = waiting.get((config.name, 0), {}).get("since", time.time())
+        ahead = sum(1 for (name, _), p in waiting.items() if name != config.name and p.get("since", 0) < since)
+        running = len(work.running(ANALYSIS_WORK))
+        if running + ahead < config.analyse_at_once:
+            work.end(WAIT_WORK, config.name)
+            work.begin(ANALYSIS_WORK, config.name, started=time.time(), by="schedule")
+            return None
+    analyses = f"{running} {'analysis is' if running == 1 else 'analyses are'} running"
+    longer = f", and {ahead} {'has' if ahead == 1 else 'have'} waited longer" if ahead else ""
+    return (f"Due, and waiting for its turn: {analyses} (at most {config.analyse_at_once} at once, "
+            f"SENTINEL_ANALYSE_AT_ONCE){longer}. It starts as soon as a place is free.")
+
+
 def start_scheduler(config: Config, first_delay: int = 0, analyst: Analyst | None = None) -> Analyst | None:
     """Start the analyst's schedule in the background, or log why it cannot run. `analyst` is the one the page
     already holds, if any, so that its runs and the scheduled ones are the same analyst's."""
@@ -481,6 +531,7 @@ def _start_scheduler(config: Config, first_delay: int = 0, analyst: Analyst | No
     finally:
         store.close()
     analyst.start()
-    first = "at startup" if not first_delay else f"first in {round(first_delay / 60)} min"
-    logger.info("Analyst scheduled: %s, then every %s min", first, config.analyse_minutes)
+    first = "at startup" if not first_delay else time.strftime("first at %H:%M:%S", time.localtime(time.time() + first_delay))
+    logger.info("Analyst scheduled: %s, then every %s min, at most %s analyses at once", first, config.analyse_minutes,
+                config.analyse_at_once)
     return analyst

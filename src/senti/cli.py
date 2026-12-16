@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import build, fixer, held, history, images, preferences, resilience, sonar
 from .packs.obp import signal_channels
-from .analyst import Analyst, decide, stagger, start_scheduler, unavailable_reason
+from .analyst import Analyst, decide, staggered, start_scheduler, unavailable_reason
 from .collector import Collector
 from .scanner import Scanner
 from .config import Config, ConfigError, instance_names, setup_from_env
@@ -41,11 +41,12 @@ def analysts_for(configs: list[Config]) -> dict[str, Analyst]:
 
 def schedule_analysts(args, configs: list[Config], analysts: dict[str, Analyst]) -> None:
     """Start each analyst's schedule (unless --no-analyst), in a thread, so that the page does not wait for it. Their
-    first runs are spread over one interval (analyst.stagger), so they never all run at once."""
+    first runs are spread over one interval (analyst.staggered), and at most SENTINEL_ANALYSE_AT_ONCE run at once (analyst.take_turn)."""
     def schedule() -> None:
-        for position, config in enumerate(configs):
+        delays = staggered(configs)
+        for config in configs:
             try:
-                start_scheduler(config, stagger(position, len(configs), config), analysts[config.name])
+                start_scheduler(config, delays.get(config.name, 0), analysts[config.name])
             except Exception:
                 logger.exception("Could not schedule the analyst of %s", config.name)
 
@@ -91,8 +92,8 @@ def cmd_collect(args, configs: list[Config]) -> None:
             finally:
                 store.close()
         return
-    analysts = {c.name: a for position, c in enumerate(configs)
-                if (a := scheduled_analyst(args, c, stagger(position, len(configs), c)))}
+    delays = staggered(configs)
+    analysts = {c.name: a for c in configs if (a := scheduled_analyst(args, c, delays.get(c.name, 0)))}
     try:
         collect_forever(configs)
     finally:

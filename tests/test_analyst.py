@@ -218,3 +218,46 @@ def test_the_analysts_first_runs_are_spread_over_one_interval(config):
     # 4 instances: at startup, then 15, 30 and 45 minutes later, so their hourly runs never meet
     assert [stagger(position, 4, hourly) for position in range(4)] == [0, 900, 1800, 2700]
     assert stagger(0, 0, hourly) == 0
+
+
+def test_only_analysts_that_can_run_take_a_place_in_the_spread(analyst_config):
+    from senti.analyst import staggered
+    able = [replace(analyst_config, name=f"a{n}") for n in range(3)]
+    unable = [replace(analyst_config, name=f"off{n}", obp_api_source="") for n in range(3)]  # no checkout: never scheduled
+    assert staggered([unable[0], able[0], unable[1], able[1], unable[2], able[2]]) == {"a0": 0, "a1": 1200, "a2": 2400}
+
+
+def test_scheduled_analyses_wait_their_turn_the_longest_waiting_first(analyst_config):
+    from senti import work
+    from senti.analyst import ANALYSIS_WORK, WAIT_WORK, take_turn
+    a, b, c = (replace(analyst_config, name=n, analyse_at_once=1) for n in "abc")
+    assert take_turn(a) is None  # a place was free: a takes it
+    assert "1 analysis is running (at most 1 at once" in take_turn(b)
+    assert "1 has waited longer" in take_turn(c)
+    work.end(ANALYSIS_WORK, "a")  # a finished
+    assert "waited longer" in take_turn(c)  # b has waited longer, so c still waits
+    assert take_turn(b) is None and work.get(WAIT_WORK, "b") is None
+    work.end(ANALYSIS_WORK, "b")
+    assert take_turn(replace(c, analyse_at_once=2)) is None
+
+
+def test_an_analysis_asked_for_by_hand_never_waits(analyst_config):
+    from senti import work
+    from senti.analyst import ANALYSIS_WORK, take_turn
+    other = replace(analyst_config, name="other", analyse_at_once=1)
+    assert take_turn(other) is None  # a scheduled one is running
+    store = Store(analyst_config.db_path)
+    try:
+        watch(store, 3)
+    finally:
+        store.close()
+    analyst = Analyst(analyst_config)
+    run_id = analyst.run("By hand")  # runs, though all the places are taken
+    assert run_id is not None
+    store = Store(analyst_config.db_path)
+    try:
+        assert store.db.execute("SELECT status FROM analysis_runs WHERE id = ?", (run_id,)).fetchone()[0] == "done"
+    finally:
+        store.close()
+    # it counted while it ran, and gave its place back when done; the scheduled one is still running
+    assert work.get(ANALYSIS_WORK, analyst_config.name) is None and work.get(ANALYSIS_WORK, "other") is not None

@@ -219,6 +219,7 @@ class Config:
     analyse_min_watch_hours: float
     analyse_budget_usd: float
     analyse_timeout_minutes: int
+    analyse_at_once: int  # scheduled analyses running at once, over every instance; one asked for by hand never waits
     claude_command: str
     editor_url: str  # the link the Changes page opens a checkout or file with, in the person's editor: {path} is its full path
     api_explorer_url: str  # API Explorer II, for links to an OBP-API endpoint's resource doc; "": no links
@@ -379,6 +380,7 @@ class Config:
             analyse_min_watch_hours=float(env("SENTINEL_ANALYSE_MIN_WATCH_HOURS", "2")),
             analyse_budget_usd=float(env("SENTINEL_ANALYSE_BUDGET_USD", "10")),
             analyse_timeout_minutes=int(env("SENTINEL_ANALYSE_TIMEOUT_MINUTES", "30")),
+            analyse_at_once=max(1, int(env("SENTINEL_ANALYSE_AT_ONCE", "1"))),
             claude_command=env("SENTINEL_CLAUDE_COMMAND", "claude"),
             editor_url=env("SENTINEL_EDITOR_URL", "zed://file{path}"),
             api_explorer_url=env("SENTINEL_API_EXPLORER_URL", "").strip(),
