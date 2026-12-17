@@ -94,6 +94,21 @@ def checkout_of(configs: list[Config], service: str) -> Checkout | None:
     return next((c for c in checkouts(configs) if service in c.services), None)
 
 
+def worked_on(source: str, folders: dict[str, str], changed: list[dict]) -> dict[str, int | None]:
+    """When each service (by name: its folder in the checkout, "" for all of it) was last worked on: now if a file in its
+    folder has uncommitted changes, else the time of the last commit that touched its folder; None if git cannot say."""
+    now = int(time.time())
+    found = {}
+    for service, folder in folders.items():
+        inside = folder.strip("/") + "/" if folder.strip("/") else ""
+        if any(c["path"].startswith(inside) or (c.get("from") or "").startswith(inside) for c in changed):
+            found[service] = now
+            continue
+        out = run_git(source, "log", "-1", "--format=%ct", *(["--", inside] if inside else []))
+        found[service] = int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
+    return found
+
+
 def git_problem(source: str) -> str | None:
     """Why git cannot work in this checkout, in git's words, with what to do for the commonest reason; None if it can."""
     if not Path(source).is_dir():

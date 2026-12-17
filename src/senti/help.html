@@ -65,6 +65,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <section id="focus">
 <h1>Focus</h1>
 <ul>
+  <li>The services you are working on come first in the table at the top of the page: those with uncommitted changes in their folder of the checkout, or a commit there in the last 7 days, the most recently worked on first. The rest stay below them in their usual order.</li>
   <li>Each service has a <strong>Focus</strong> box under its row at the top of the page. Write in your own words what Senti should look at first, for example "consents and payments" or "slow account lists", and press <strong>Save</strong>. It applies to every instance of that service.</li>
   <li><strong>Analyse now</strong>, beside the box, saves the focus if you changed it and starts an analysis of the service at once, of the instance you have open if it is one of the service's, otherwise its first. The analysis appears under Analyst on that instance's page. <strong>Run analysis now</strong>, under Analyst, does the same for the instance you have open.</li>
   <li>Analyses that Senti starts on its own schedule run one at a time over all instances (<code>SENTINEL_ANALYSE_AT_ONCE</code> in <code>.env</code>, 1 unless you change it). One that is due while another runs waits its turn, and the Analyst section says so. An analysis you start yourself never waits.</li>
@@ -169,8 +170,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <h3>Findings from SonarCloud</h3>
 <p>A finding whose evidence starts "SonarCloud reports" comes from SonarCloud's analysis of OBP-API, read every hour.
   Senti keeps only security issues, security hotspots, serious reliability issues and new issues on your pull
-  request. Each links to the issue on SonarCloud. Static analysis can be wrong, so read the code before you press Fix
-  this. When SonarCloud stops reporting it, the finding moves to Done.</p>
+  request. Each links to the issue on SonarCloud, names the rule that flagged it, and says in plain English why SonarCloud
+  does not like the code and what change follows the rule: Claude writes both once for each rule, as SonarCloud's API does not give the rule's own explanation. When SonarCloud stops reporting it, the finding moves to Done.</p>
 </section>
 <h3>Resilience</h3>
 <p>The <a href="/resilience">Resilience</a> page shows how well a service's code resists careless changes: a score from 0 to 100 at each commit, with its parts and its trend. Its parts:</p>

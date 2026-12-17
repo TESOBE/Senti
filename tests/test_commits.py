@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import threading
 import time
@@ -48,6 +49,22 @@ def test_changes_lists_every_kind_of_change_and_marks_secrets(checkout):
     assert listed["app.py"]["state"] == "changed" and listed["old.py"]["state"] == "deleted"
     assert listed["token.py"]["state"] == "new" and not listed["token.py"]["staged"]
     assert listed[".env"]["secret"] and not listed["token.py"]["secret"]
+
+
+def test_a_service_was_last_worked_on_now_with_changes_in_its_folder_else_at_its_last_commit_there(repo):
+    (repo / "apps" / "portal").mkdir(parents=True)
+    (repo / "apps" / "portal" / "page.ts").write_text("one\n")
+    (repo / "apps" / "manager").mkdir(parents=True)
+    (repo / "apps" / "manager" / "page.ts").write_text("one\n")
+    git(repo, "add", "apps")
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "Apps"], check=True, capture_output=True,
+                   env={**os.environ, "GIT_COMMITTER_DATE": "@1000000000 +0000"})
+    (repo / "apps" / "manager" / "page.ts").write_text("two\n")
+    before = int(time.time())
+    found = commits.worked_on(str(repo), {"portal": "apps/portal", "manager": "apps/manager/", "all": ""},
+                              commits.changes(str(repo)))
+    assert found["portal"] == 1000000000  # its last commit
+    assert found["manager"] >= before and found["all"] >= before  # changed now
 
 
 def test_what_is_a_secret():
@@ -163,7 +180,8 @@ def test_the_changes_page_stages_and_commits_a_group(server, repo):
     status, page = call(port, "GET", "/changes")
     assert status == 200 and b"<title>Senti Changes</title>" in page
     status, data = call(port, "GET", "/api/commits")
-    assert status == 200 and json.loads(data)[0]["changed"] == 5
+    listed = json.loads(data)[0]
+    assert status == 200 and listed["changed"] == 5 and listed["worked_on"][service] >= time.time() - 60  # changed now
     q = f"?service={service}"
     status, _ = call(port, "POST", "/api/commits/groups" + q, {"groups": [{"id": "g1", "subject": "Add tokens", "body": "", "files": ["token.py"]}]})
     assert status == 200
@@ -236,18 +254,33 @@ def test_the_commit_page_shows_a_files_changes(server):
 def test_resting_on_a_file_name_shows_a_quick_look_at_its_changes(server):
     port, service = server
     page = call(port, "GET", "/changes")[1].decode()
-    assert '<div id="peek" role="tooltip" tabindex="-1" hidden></div>' in page
-    for listens in ("'mouseenter', (e) => peekSoon(b, e.clientX)", "'focus', () => peekSoon(b, null)",
-                    "'mouseleave', hidePeekSoon", "'blur', hidePeekSoon",
-                    "$('peek').addEventListener('mouseenter', () => clearTimeout(peekHideTimer))",  # the mouse in it keeps it
-                    "$('peek').addEventListener('mouseleave', hidePeekSoon)"):
-        assert listens in page
-    assert "const PEEK_LINES_MOST = 2000;" in page and "more line" in page  # all of a diff, to scroll
-    assert "peek.style.width = `${innerWidth - left - 8}px`" in page and "height: calc(100vh - 16px)" in page
-    assert "peeked[path] ||= fetch(`/api/commits/diff?service=" in page  # kept once fetched, with 3 lines of context
-    assert "if (!$('peek').hidden) hidePeek();" in page  # Escape closes it
+    assert '<script src="/peek.js"></script>' in page and "Peek.attach(b, { service, path," in page
+    assert "if (Peek.isOpen()) Peek.hide();" in page  # Escape closes it first
+    status, script = call(port, "GET", "/peek.js")
+    script = script.decode()
+    assert status == 200
+    for listens in ("'mouseenter', (e) => soon(target, e.clientX)", "'focus', () => soon(target, null)",
+                    "'mouseleave', hideSoon", "'blur', hideSoon",
+                    "peek.addEventListener('mouseenter', () => clearTimeout(hideTimer))",  # the mouse in it keeps it
+                    "peek.addEventListener('mouseleave', hideSoon)"):
+        assert listens in script
+    assert "const LINES_MOST = 2000;" in script and "more line" in script  # all of a diff, to scroll
+    assert "peek.style.width = `${innerWidth - left - 8}px`" in script and "height: calc(100vh - 16px)" in script
+    assert "fetched[key] ||= fetch(`/api/commits/diff?service=" in script  # kept once fetched, with 3 lines of context
     status, data = call(port, "GET", f"/api/commits/diff?service={service}&path=app.py")
     assert status == 200 and "+print('two')" in json.loads(data)["diff"]
+
+
+def test_a_findings_related_files_have_the_same_quick_look(server):
+    port, _ = server
+    page = call(port, "GET", "/")[1].decode()
+    assert '<script src="/peek.js"></script>' in page
+    assert "peekable(el('a', { href: changesHref(fileOf(named))" in page  # Related files
+    assert "peekable(el('a', { href: changesHref(p.path)" in page  # the lines it names
+    assert "'It has no uncommitted changes in the checkout.'" in page
+    assert "&back=${encodeURIComponent(findingHref(open.id))}" in page  # the Changes page links back to the finding
+    changes = call(port, "GET", "/changes")[1].decode()
+    assert '<a href="/" id="back">' in changes and "only an address on Senti's own page" in changes
 
 
 

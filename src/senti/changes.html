@@ -109,18 +109,6 @@ button.file { border: 0; background: none; padding: 0; min-height: 0; font: 13px
 a.open { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; text-decoration: none; white-space: nowrap; }
 a.open.folder { font-size: 14px; display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; color: var(--ink); }
 button.file[aria-pressed="true"] { font-weight: 600; text-decoration: none; color: var(--ink); }
-/* A quick look at a file's changes, right of the mouse to the window's right edge and its whole height, while the mouse rests on the file's name (or it has focus) and while the mouse is in it, to scroll */
-#peek { position: fixed; z-index: 10; top: 8px; height: calc(100vh - 16px); overflow: auto; overscroll-behavior: contain;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
-#peek[hidden] { display: none; }
-#peek pre { margin: 0; border: 0; padding: 8px 0; background: none; overflow: visible; }
-#peek pre span { display: block; padding: 0 12px; white-space: pre; min-height: 1.4em; }
-#peek .add { background: rgba(46, 160, 67, 0.15); }
-#peek .del { background: rgba(248, 81, 73, 0.15); }
-#peek .hunk { color: var(--accent); background: var(--bg); }
-#peek .meta { color: var(--muted); }
-#peek .note { padding: 8px 12px; margin: 0; color: var(--muted); font-size: 13px; }
-#peek pre + .note { border-top: 1px solid var(--line); }
 @media (max-width: 900px) { body.with-diff #layout { display: block; } #diff { position: static; max-height: 70vh; } }
 
 /* The look of the Senti product page (senti.tesobe.com): navy, Senti blue, small labels in spaced monospace capitals */
@@ -132,7 +120,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <header>
   <div class="bar">
     <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
-    <a href="/">Back to the suggestions</a>
+    <a href="/" id="back">Back to the suggestions</a>
     <a href="/changes">Changes</a>
   </div>
 </header>
@@ -141,15 +129,25 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <p class="lead" id="lead">Loading…</p>
 <p class="said" id="said" role="status"></p>
 <div id="layout"><div id="content"></div><aside id="diff" aria-label="Changes of the file" hidden></aside></div>
-<div id="peek" role="tooltip" tabindex="-1" hidden></div>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<script src="/peek.js"></script>
 <script>
 // Paths and messages come from the checkout and from Claude: set as text, never as HTML.
 const el = (tag, props = {}, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const $ = (id) => document.getElementById(id);
 const service = new URLSearchParams(location.search).get('service');
 const api = (action) => `/api/commits/${action}?service=${encodeURIComponent(service)}`;
+// Back to exactly where the suggestions page was (an open finding, #instance/number), when it linked here
+{
+  const query = new URLSearchParams(location.search);
+  const back = query.get('back') || '';
+  if (/^#[\w.%-]+(\/[\w.%-]+)*$/.test(back)) {  // only an address on Senti's own page
+    const title = query.get('back_title');
+    Object.assign($('back'), { href: '/' + back, textContent: title ? 'Back to the suggestion' : 'Back to where you were',
+      title: title ? `Back to “${title}”` : 'Back to the suggestions page where you were' });
+  }
+}
 let data = null;        // the state, as Senti last sent it
 let saveTimer = null;   // a pending save of the person's edits
 let polling = null;
@@ -182,87 +180,9 @@ function fileButton(path) {
   b.setAttribute('aria-pressed', String(path === shownPath));
   b.dataset.path = path;
   b.addEventListener('click', () => (path === shownPath ? closeDiff() : showDiff(path)));
-  b.addEventListener('mouseenter', (e) => peekSoon(b, e.clientX));
-  b.addEventListener('mousemove', (e) => { if (peekButton === b && $('peek').hidden) peekX = e.clientX; });  // where it opens
-  b.addEventListener('focus', () => peekSoon(b, null));
-  b.addEventListener('mouseleave', hidePeekSoon);  // not at once: the mouse may be on its way into the quick look
-  b.addEventListener('blur', hidePeekSoon);
+  Peek.attach(b, { service, path, unchanged: null, more: 'Press the file name to see them all.' });  // the quick look while the mouse rests on it
   return b;
 }
-
-// The quick look: fetched once the mouse or focus has rested a moment, then kept while the page is open
-const PEEK_DELAY_MS = 400;
-const PEEK_HIDE_MS = 300;  // time to move the mouse from the file name into the quick look
-const PEEK_LINES_MOST = 2000;  // the most lines in it, to scroll through; pressing the file name shows them all
-const PEEK_MIN_WIDTH = 480;  // with less room right of the mouse, it moves left to be this wide
-const peeked = {};       // each file's diff once fetched, by path
-let peekTimer = null;
-let peekHideTimer = null;
-let peekX = null;        // where the mouse was on the file name: the quick look opens right of it
-let peekButton = null;   // the file name the quick look is for, while it is shown or on its way
-
-function peekSoon(button, x) {
-  if (peekButton === button && !$('peek').hidden) { clearTimeout(peekHideTimer); return; }  // back on the same name
-  hidePeek();
-  peekButton = button;
-  peekX = x;
-  peekTimer = setTimeout(() => showPeek(button), PEEK_DELAY_MS);
-}
-
-function hidePeekSoon() {
-  clearTimeout(peekHideTimer);
-  peekHideTimer = setTimeout(hidePeek, PEEK_HIDE_MS);
-}
-
-function hidePeek() {
-  clearTimeout(peekTimer);
-  clearTimeout(peekHideTimer);
-  if (peekButton) peekButton.removeAttribute('aria-describedby');
-  peekButton = null;
-  $('peek').hidden = true;
-}
-
-async function showPeek(button) {
-  const path = button.dataset.path;
-  // A failed fetch is forgotten, so the next rest on the file tries again
-  peeked[path] ||= fetch(`/api/commits/diff?service=${encodeURIComponent(service)}&path=${encodeURIComponent(path)}`)
-    .then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`); return d; })
-    .catch((e) => { delete peeked[path]; throw e; });
-  let shown;
-  try {
-    const d = await peeked[path];
-    if (d.diff) {
-      shown = d.diff.split('\n');  // cut to the window's height once it is on the page, below
-    } else {
-      shown = [el('p', { className: 'note', textContent: d.note || 'Nothing to show.' })];
-    }
-  } catch (e) {
-    shown = [el('p', { className: 'note', textContent: `Could not show its changes: ${e.message}` })];
-  }
-  if (peekButton !== button || !button.isConnected) return;  // the mouse or focus moved on meanwhile
-  const peek = $('peek');
-  peek.hidden = false;
-  if (typeof shown[0] === 'string') {  // a diff: all of it to scroll through, up to PEEK_LINES_MOST lines
-    const lines = shown;
-    const more = lines.length - PEEK_LINES_MOST;
-    shown = [el('pre', {}, diffLines(lines.slice(0, PEEK_LINES_MOST).join('\n'))),
-      ...(more > 0 ? [el('p', { className: 'note', textContent: `${more} more line${more === 1 ? ' is' : 's are'} not shown here. Press the file name to see them all.` })] : [])];
-  }
-  peek.replaceChildren(...shown);
-  peek.scrollTop = 0;
-  peek.scrollLeft = 0;
-  button.setAttribute('aria-describedby', 'peek');
-  // Right of the mouse (or of the name, from the keyboard) to the window's right edge; the CSS gives it the whole height
-  const from = (peekX ?? button.getBoundingClientRect().right) + 12;
-  const left = Math.max(8, Math.min(from, innerWidth - PEEK_MIN_WIDTH - 8));
-  peek.style.left = `${left}px`;
-  peek.style.width = `${innerWidth - left - 8}px`;
-}
-
-window.addEventListener('scroll', hidePeek, { passive: true });  // fixed in place, so it would drift from its file
-// The mouse in the quick look keeps it, to scroll and read; leaving it closes it, and so does Escape (below)
-$('peek').addEventListener('mouseenter', () => clearTimeout(peekHideTimer));
-$('peek').addEventListener('mouseleave', hidePeekSoon);
 
 function closeDiff() {
   shownPath = null;
@@ -275,12 +195,7 @@ function markShown() {
   document.querySelectorAll('button.file').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.path === shownPath)));
 }
 
-function diffLines(text) {
-  return text.split('\n').map((line) => el('span', { textContent: line, className:
-    line.startsWith('@@') ? 'hunk'
-    : /^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) |old mode|new mode)/.test(line) ? 'meta'
-    : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '' }));
-}
+const diffLines = Peek.diffLines;
 
 async function showDiff(path) {
   shownPath = path;
@@ -374,7 +289,7 @@ function askBox(path, said) {
 // Escape closes the quick look first, if it is open, and the panel the next time
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!$('peek').hidden) hidePeek();
+  if (Peek.isOpen()) Peek.hide();
   else if (shownPath) closeDiff();
 });
 
@@ -644,7 +559,7 @@ function render() {
     ...(otherStaged.length && !data.groups.some((g) => g.staged) ? [el('p', { className: 'said',
       textContent: `Staged now, not by a group here: ${otherStaged.join(', ')}. Stage a group to replace it.` })] : []),
   );
-  if (peekButton && !peekButton.isConnected) hidePeek();  // its file name was drawn again, so no mouse is on it
+  Peek.hideIfGone();  // its file name was drawn again, so no mouse is on it
 }
 
 async function load() {

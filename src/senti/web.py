@@ -591,6 +591,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._send(HTTPStatus.OK, page("setup.html"), "text/html; charset=utf-8")
             if path == "/changes":
                 return self._send(HTTPStatus.OK, page("changes.html"), "text/html; charset=utf-8")
+            if path == "/peek.js":  # the quick look at a file's changes, shared by the Changes page and a finding's Related files
+                return self._send(HTTPStatus.OK, page("peek.js"), "text/javascript; charset=utf-8")
             if path == "/make-observation":
                 return self._send(HTTPStatus.OK, page("make-observation.html"), "text/html; charset=utf-8")
             if path == "/features":
@@ -1295,15 +1297,26 @@ def make_server(configs: list[Config], host: str, port: int, extra_hosts: tuple[
 
 
 def commit_checkouts(configs: list[Config]) -> list[dict]:
-    """The checkouts the Changes page can commit in: their services, and how many files are changed in each."""
+    """The checkouts the Changes page can commit in: their services, how many files are changed in each, and when each
+    service was last worked on."""
     out = []
     for checkout in commits.checkouts(configs):
         problem = commits.git_problem(checkout.source)
+        listed, worked_on = [], {}
         try:
-            changed = None if problem else len(commits.changes(checkout.source))
+            if not problem:
+                listed = commits.changes(checkout.source)
+                folders = {}  # each service's folder in the checkout, from its first instance
+                for c in configs:
+                    if c.service in checkout.services:
+                        folders.setdefault(c.service, c.folder)
+                worked_on = commits.worked_on(checkout.source, folders, listed)
+            changed = None if problem else len(listed)
         except ValueError as e:
             changed, problem = None, str(e)
-        out.append({"source": checkout.source, "services": checkout.services, "changed": changed, "problem": problem})
+        # worked_on: by service, when it was last worked on (uncommitted changes count as now), for the index page's order
+        out.append({"source": checkout.source, "services": checkout.services, "changed": changed, "problem": problem,
+                    "worked_on": worked_on})
     return out
 
 

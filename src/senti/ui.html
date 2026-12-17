@@ -828,6 +828,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <div id="prio-pop" role="dialog" aria-label="How this priority was worked out" hidden></div>
+<script src="/peek.js"></script>
 <script>
 // Everything shown comes from sentinel.db, partly derived from OBP-API logs: set as text, never as HTML.
 // In the order a finding moves through them, as on a kanban board
@@ -1442,6 +1443,8 @@ $('prio-pop').addEventListener('focusout', (e) => {
   if (!$('prio-pop').contains(e.relatedTarget) && e.relatedTarget !== prioAnchor) hidePrioSoon();
 });
 explainsPriority($('d-priority'), null);
+// Escape closes the quick look at a file's changes (peek.js), if it is open
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && Peek.isOpen()) Peek.hide(); });
 // Escape closes it, and a click anywhere but on it or its priority closes it when it was kept open
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || $('prio-pop').hidden) return;
@@ -1621,9 +1624,12 @@ function render() {
   }
 }
 
-// The Changes page of the service's checkout, with one file's changes shown when `path` is given
+// The Changes page of the service's checkout, with one file's changes shown when `path` is given; it links back to
+// exactly where this page is (the open finding, by its address), named by the finding's title
 function changesHref(path) {
-  return `/changes?service=${encodeURIComponent(openService())}` + (path ? `&path=${encodeURIComponent(path)}` : '');
+  const open = state.findings.find((f) => f.id === state.selected);
+  return `/changes?service=${encodeURIComponent(openService())}` + (path ? `&path=${encodeURIComponent(path)}` : '')
+    + (open ? `&back=${encodeURIComponent(findingHref(open.id))}&back_title=${encodeURIComponent(open.title)}` : '');
 }
 
 // Endpoints: the OBP-API endpoints the finding is about, by verb and full path (/obp/v5.1.0/...), those its title names
@@ -1651,12 +1657,25 @@ function renderIso(f) {
     title: 'See every finding about this control on the ISO 27001 page' }), '.');
 }
 
-// Related files: each file the finding names opens the Changes page with that file
+// Related files: each file the finding names opens the Changes page with that file, and resting the mouse on it shows its uncommitted changes, as on the Changes page
 function renderWhere(f) {
   const service = openService();
   const fileOf = (named) => named.split(":")[0];  // a.scala:12 or a.scala:409/441 → a.scala
-  $('d-files').replaceChildren(...f.files.map((named) => el('li', {}, [el('a', { href: changesHref(fileOf(named)), textContent: named,
-    title: `Open the Changes page of ${service} with ${fileOf(named)}: its uncommitted changes, if it has any` })])));
+  // Drawn again only when they change: the page refreshes itself often, and a new link under the mouse would lose its quick look
+  const drawn = JSON.stringify([service, f.id, f.files, state.checkouts.some((c) => c.services.includes(service))]);
+  if ($('d-files').dataset.drawn === drawn) return;
+  $('d-files').dataset.drawn = drawn;
+  $('d-files').replaceChildren(...f.files.map((named) => el('li', {}, [peekable(el('a', { href: changesHref(fileOf(named)), textContent: named,
+    title: `Open the Changes page of ${service} with ${fileOf(named)}: its uncommitted changes, if it has any` }), fileOf(named))])));
+  Peek.hideIfGone();  // no mouse is on the old names
+}
+
+// The quick look at a file's uncommitted changes (peek.js) on a link to it, when the open service has a checkout
+function peekable(link, path) {
+  const service = openService();
+  if (!state.checkouts.some((c) => c.services.includes(service))) return link;
+  return Peek.attach(link, { service, path, unchanged: 'It has no uncommitted changes in the checkout.',
+    more: 'Press the file name to see them all on the Changes page.' });
 }
 
 // File changes, beside a staged fix: View all changed files opens the Changes page of the service (only for a service with a checkout), and the fix's files follow
@@ -1684,8 +1703,8 @@ async function loadLines(f) {
   box.replaceChildren(el('div', { className: 'code-lines' }, [
     el('p', { className: 'desc', textContent: `The lines it names, at commit ${found.commit}:` }),
     ...found.places.flatMap((p) => [
-      el('p', { className: 'where' }, [el('a', { href: changesHref(p.path), textContent: `${p.path}:${p.line}${p.last > p.line ? '-' + p.last : ''}`,
-        title: `Open the Changes page with ${p.path}: its uncommitted changes, if it has any` })]),
+      el('p', { className: 'where' }, [peekable(el('a', { href: changesHref(p.path), textContent: `${p.path}:${p.line}${p.last > p.line ? '-' + p.last : ''}`,
+        title: `Open the Changes page with ${p.path}: its uncommitted changes, if it has any` }), p.path)]),
       el('pre', {}, p.lines.map(([n, text]) => el('span', { className: 'ln' + (n >= p.line && n <= p.last ? ' hit' : '') },
                                                     [el('span', { className: 'n', textContent: n }), text]))),
     ])]));
@@ -3089,11 +3108,21 @@ async function loadCheckouts() {
   } catch { /* the column shows no counts */ }
 }
 
+// The services being worked on first: those with uncommitted changes or a commit in the last HOT_DAYS, the latest
+// worked on first; the rest below them in their usual order, so the page keeps its shape
+const HOT_DAYS = 7;
+function hotFirst(services) {
+  const workedOn = Object.assign({}, ...state.checkouts.map((c) => c.worked_on || {}));
+  const since = Date.now() / 1000 - HOT_DAYS * 86400;
+  const hot = services.filter((s) => workedOn[s] >= since).sort((a, b) => workedOn[b] - workedOn[a]);
+  return [...hot, ...services.filter((s) => !hot.includes(s))];
+}
+
 function renderInstances() {
   const grid = $('fleet');
   grid.hidden = !state.instances.length;  // shown for one service too: its Focus box is here
   if (grid.hidden) return;
-  const services = [...new Set(state.instances.map((i) => i.service))];
+  const services = hotFirst([...new Set(state.instances.map((i) => i.service))]);
   const environments = [...new Set(state.instances.map((i) => i.environment))]
     .sort((a, b) => state.instances.find((i) => i.environment === a).environment_rank
                   - state.instances.find((i) => i.environment === b).environment_rank);
