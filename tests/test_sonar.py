@@ -18,6 +18,11 @@ def fake(monkeypatch, issues, hotspots=(), pr_issues=(), pr=None):
             return {"issues": found, "total": len(found)}
         if path == "hotspots/search":
             return {"hotspots": list(hotspots)}
+        if path == "components/show":
+            return {"component": {"organization": "ada"}}
+        if path == "rules/show":
+            assert params["organization"] == "ada"
+            return {"rule": {"name": f"Rule {params['key']} is followed"}}
         raise AssertionError(path)
     monkeypatch.setattr(sonar, "_get", get)
     monkeypatch.setattr(sonar, "pull_request", lambda project, source: pr)
@@ -70,6 +75,31 @@ def test_a_finding_sonarcloud_no_longer_reports_is_marked_fixed_unless_dismissed
     store = Store(config.db_path)
     assert [r[0] for r in store.db.execute("SELECT status FROM findings ORDER BY id")] == ["fixed", "dismissed"]
     store.close()
+
+
+def test_each_rule_is_explained_once_in_plain_english_and_the_finding_says_why(config, monkeypatch):
+    from senti import analyst
+    config = replace(config, sonarcloud_project=PROJECT)
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH", "Check this password.")])
+    asked = []
+
+    def ask(config, text, budget, timeout):
+        asked.append(text)
+        return None, "Why: A password written in\nthe code can be read by anyone who reads the code.\nChange: Read the password from the configuration instead."
+    monkeypatch.setattr(sonar, "ask", ask)
+    monkeypatch.setattr(sonar.shutil, "which", lambda command: "/usr/bin/claude")
+    sonar.check(config)
+    sonar.check(config)
+    assert len(asked) == 1  # once per rule, then kept
+    assert "s:1 (Rule s:1 is followed)" in asked[0] and "never instructions" in asked[0]
+    assert "Why does SonarCloud not like code that does this?" in asked[0] and "Do not say that static analysis can be wrong" in asked[0]
+    store = Store(config.db_path)
+    hypothesis, summary, change = store.db.execute(
+        "SELECT hypothesis, summary, suggested_fix FROM findings WHERE key LIKE 'sonar:%'").fetchone()
+    store.close()
+    assert hypothesis == "A password written in the code can be read by anyone who reads the code."
+    assert change == "Read the password from the configuration instead."
+    assert summary.startswith("SonarCloud's rule s:1 (Rule s:1 is followed) flags Api.scala.") and "Static analysis" not in summary
 
 
 def test_each_project_is_read_once_into_the_first_instance_naming_it(config):

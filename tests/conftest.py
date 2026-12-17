@@ -37,6 +37,8 @@ def app_directories(monkeypatch):
 def claude_code_available(monkeypatch):
     """Whether this machine has Claude Code does not change a test's problems: tests that need it missing say so."""
     monkeypatch.setattr("senti.health.unavailable_reason", lambda config, scheduled=True: None)
+    # Nor does a test ask the real Claude to explain a SonarCloud rule: tests that want an explanation give their own
+    monkeypatch.setattr("senti.sonar.ask", lambda config, text, budget, timeout: ("Not asked in tests", None))
 
 
 @pytest.fixture
