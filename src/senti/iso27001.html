@@ -13,17 +13,20 @@ try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme
 <style>
 :root {
   --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B;
+  --score-bad: #B3261E; --score-good: #1E7B34;  /* a score's colour runs from the first at 0 to the second at 100 */
   --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
+    --score-bad: #F07167; --score-good: #5CC27A;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
+  --score-bad: #F07167; --score-good: #5CC27A;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -103,7 +106,7 @@ main, .bar { max-width: 960px; }
 .control > summary .score { font-weight: 700; color: var(--ink); min-width: 3ch; text-align: right; }
 .control > summary .score.nodata { font-weight: 400; color: var(--muted); }
 .spark { width: 120px; height: 24px; overflow: visible; }
-.spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; }
+.spark polyline { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 .overall { display: flex; align-items: baseline; gap: 12px; margin: 16px 0 4px; }
 .overall .n { font-size: 48px; font-weight: 700; line-height: 1; }
 .overall .of { color: var(--muted); }
@@ -170,10 +173,14 @@ function inPeriod(f) {
 const statusText = (f) => f.commit ? `Fixed in ${f.commit}` : GROUP_NAME[f.group];
 const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 
-// The score over the last days, as a small line: 100 at the top, 0 at the bottom
+// A score's colour: red near 0 (bad), green near 100 (good), blended between
+const scoreColour = (score) => `color-mix(in oklch, var(--score-good) ${score}%, var(--score-bad))`;
+
+// The score over the last days, as a small line: 100 at the top, 0 at the bottom, in the colour of today's score
 function spark(trend) {
   const box = svgEl('svg', { class: 'spark', viewBox: `0 0 ${trend.length - 1} 100`, preserveAspectRatio: 'none', role: 'img',
     'aria-label': `Score over the last ${trend.length} days: from ${trend[0]} to ${trend[trend.length - 1]}` });
+  box.style.color = scoreColour(trend[trend.length - 1]);
   box.append(svgEl('polyline', { points: trend.map((v, i) => `${i},${100 - v}`).join(' '), 'vector-effect': 'non-scaling-stroke' }));
   const title = svgEl('title', {});
   title.textContent = box.getAttribute('aria-label');
@@ -191,7 +198,7 @@ function how() {
       el('li', { textContent: 'Enforced: deliberate mistakes made against this control in a throw-away copy of the code (careless-edit probes, on the Resilience page), and whether the tests caught them. A caught mistake is the strongest evidence: it shows a test would stop the weakness coming back.' }),
       el('li', { textContent: 'Scans: the latest Trivy scan of the service\'s images, and SonarCloud\'s security and reliability ratings.' }),
     ]),
-    el('p', { textContent: 'A control with no findings and none of this evidence shows No data. The overall score is the average of the controls that have data.' }));
+    el('p', { textContent: 'A control with no findings and none of this evidence shows No data. The overall score is the average of the controls that have data. Scores are coloured from red at 0, bad, to green at 100, good.' }));
 }
 
 const evidenceBlocks = (c) => {
@@ -223,7 +230,7 @@ function render() {
   const count = shown.reduce((n, c) => n + c.findings.length, 0);
   const withData = data.controls.filter((c) => c.score !== null).length;
   $('overall').replaceChildren(...(data.score === null ? [el('p', { textContent: 'No control has data yet, so there is no score.' })] : [
-    el('div', { className: 'overall' }, [el('span', { className: 'n', textContent: String(data.score) }), el('span', { className: 'of', textContent: `out of 100, the average of the ${withData} controls with data. The other ${data.controls.length - withData} have No data.` })])]));
+    el('div', { className: 'overall' }, [el('span', { className: 'n', textContent: String(data.score), style: `color: ${scoreColour(data.score)}` }), el('span', { className: 'of', textContent: `out of 100, the average of the ${withData} controls with data. The other ${data.controls.length - withData} have No data.` })])]));
   $('summary').replaceChildren(el('p', { textContent:
     `${plural(count, 'finding relates', 'findings relate')} to the controls about code in the period shown. ` +
     (data.no_control ? `${plural(data.no_control, 'finding relates', 'findings relate')} to none of them. ` : '') +
@@ -233,7 +240,8 @@ function render() {
     c.findings.forEach((f) => { by[f.group] += 1; });
     const counts = Object.entries(by).filter(([, n]) => n).map(([g, n]) => `${n} ${GROUP_NAME[g].toLowerCase()}`).join(' · ');
     const right = c.score === null ? [el('span', { className: 'score nodata', textContent: 'No data' })]
-      : [...(counts ? [el('span', { textContent: counts })] : []), spark(c.trend), el('span', { className: 'score', textContent: String(c.score), title: 'The score out of 100' })];
+      : [...(counts ? [el('span', { textContent: counts })] : []), spark(c.trend), el('span', { className: 'score', textContent: String(c.score), style: `color: ${scoreColour(c.score)}`,
+        title: 'The score out of 100: green near 100 (good), red near 0 (bad)' })];
     const summary = el('summary', { title: c.about }, [el('span', {}, [el('span', { className: 'num', textContent: c.number }), el('span', { className: 'name', textContent: c.name })]),
                                                       el('span', { className: 'counts' }, right)]);
     const box = el('details', { className: 'control' + (c.score === null ? ' empty' : ''), id: c.number }, [summary]);
