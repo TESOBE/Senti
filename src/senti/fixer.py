@@ -428,13 +428,13 @@ def prompt(finding: dict, worktree: str, toolchain: Toolchain, comments: list[st
         f"nothing and say so: if a commit since the finding was written fixed it (git -C {worktree} log -- <path>, then "
         "git show <commit>), it is Already fixed, else Not an issue.\n"
         "2. Make the smallest change that fixes it, in the style of the code around it, with Edit or Write, only in "
-        f"{', '.join(f'{worktree}/{d}' for d in fix_paths(worktree, toolchain))}. Give "
+        f"{', '.join(worktree if d == '.' else f'{worktree}/{d}' for d in fix_paths(worktree, toolchain))}. Give "
         "each block you add or change one short comment, in plain English, saying what it does and why: one line of "
         f"at most {COMMENT_MAX} characters, everyday words, no error names, no list of callers, no attack story "
         "(e.g. // only messages in this room). Do not comment a line the code already explains, and do not repeat a "
         "comment you wrote elsewhere. Use the comment style of the file. Say what the code does now, never that "
         "something was wrong before.\n"
-        + by_hand_note(worktree, ", ".join(f"{worktree}/{d}" for d in fix_paths(worktree, toolchain)))
+        + by_hand_note(worktree, ", ".join(worktree if d == "." else f"{worktree}/{d}" for d in fix_paths(worktree, toolchain)))
         + (f"3. In this code:\n{rules}\n" if rules else "3. Nothing more for this kind of code.\n")
         + f"   When the change touches cryptography: {CRYPTOGRAPHY}\n"
         + (NOSONAR_NOTE if str(finding.get("key") or "").startswith(sonar.KEY_PREFIX) else "")
@@ -481,7 +481,7 @@ def command(config: Config, text: str) -> list[str]:
     toolchain = toolchain_of(config)
     tools = [*read_rules(worktree), f"Bash({' '.join(toolchain.command(worktree))} *)"]
     tools += [f"Bash(python3 {worktree}/{script} *)" for script in toolchain.scripts]
-    tools += [f"{tool}(/{worktree}/{d}/**)" for tool in ("Edit", "Write") for d in toolchain.source_dirs]
+    tools += [f"{tool}(/{path}/**)" for tool in ("Edit", "Write") for path in toolchain.source_paths(worktree)]
     # Changes outside them, for the person to run (by_hand_note). Claude Code checks Write against Edit rules: a
     # Write(...) rule alone is refused in dontAsk mode
     tools += [f"Edit(/{worktree}/{BY_HAND})"]

@@ -257,10 +257,10 @@ def build_prompt(request: dict, comments: list[str], related: list[str], step: s
         + "Build it as one change.\n"
         "1. Read the code it touches (Read, Grep, Glob). If it is there already, change nothing and say so.\n"
         "2. Make the change, in the style of the code around it, with Edit or Write, only in "
-        f"{', '.join(f'{worktree}/{d}' for d in toolchain.source_dirs)}. Give each block you add one short comment in "
+        f"{', '.join(toolchain.source_paths(worktree))}. Give each block you add one short comment in "
         f"plain English saying what it does and why, at most {fixer.COMMENT_MAX} characters, in the comment style of "
         "the file. Do not comment a line the code already explains.\n"
-        + fixer.by_hand_note(worktree, ", ".join(f"{worktree}/{d}" for d in toolchain.source_dirs))
+        + fixer.by_hand_note(worktree, ", ".join(toolchain.source_paths(worktree)))
         + (f"3. In this code:\n{rules}\n" if rules else "3. Nothing more for this kind of code.\n")
         + f"4. Compile: {compile_command}\n"
         "5. Add tests for what it adds, next to the tests of that code, "

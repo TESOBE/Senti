@@ -457,7 +457,7 @@ def probe_prompt(config: Config, worktree: str, toolchain, known_classes: list[s
         + ("Mistakes tried already, so choose another, or the same convention somewhere else:\n"
            + "".join(f"- {t}\n" for t in tried_before) if tried_before else "")
         + "\n1. Read the conventions and the code (Read, Grep, Glob).\n"
-        f"2. Make the mistake with Edit, in one place, only in {', '.join(f'{worktree}/{d}' for d in toolchain.source_dirs)}. "
+        f"2. Make the mistake with Edit, in one place, only in {', '.join(toolchain.source_paths(worktree))}. "
         "Add no comment: it should look like ordinary code.\n"
         f"3. Compile: {compile_command}\n"
         "   If it does not compile, change it until it does: a mistake the compiler catches is not what is measured.\n"

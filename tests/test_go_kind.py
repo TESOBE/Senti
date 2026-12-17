@@ -54,3 +54,19 @@ def test_obp_stripe_is_an_app_found_in_the_app_directory():
     stripe = APPS["stripe"]
     assert (stripe.directory_name, stripe.monitoring_path, stripe.service, stripe.kind, stripe.folder) == (
         "public_obp_stripe_url", "/monitoring", "obp-stripe", "go", "server")
+
+
+def test_a_module_at_the_top_of_its_checkout_can_have_a_probes_mistake_thrown_away(tmp_path):
+    import subprocess
+    from senti import fixer
+    toolchain = GO.toolchain.at("")
+    assert toolchain.source_dirs == (".",) and toolchain.source_paths("/w") == ["/w"]  # git refuses an empty path
+    run = lambda *args: subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)  # noqa: E731
+    run("init", "-q")
+    (tmp_path / "main.go").write_text("package main\n")
+    run("add", "-A")
+    run("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "One")
+    (tmp_path / "main.go").write_text("package main // a mistake\n")
+    (tmp_path / "new.go").write_text("package main\n")
+    fixer.discard(str(tmp_path), toolchain)
+    assert (tmp_path / "main.go").read_text() == "package main\n" and not (tmp_path / "new.go").exists()

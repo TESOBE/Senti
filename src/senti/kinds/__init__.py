@@ -51,7 +51,8 @@ class Toolchain:
     def at(self, folder: str) -> "Toolchain":
         """This toolchain for a service whose code is in `folder` of its checkout ("" for the top)."""
         def inside(path: str) -> str:
-            return path.replace("{folder}", folder).strip("/")
+            # "." for the folder itself at the top of the checkout: git refuses an empty path
+            return path.replace("{folder}", folder).strip("/") or "."
 
         folder = folder.strip("/")
         # In the notes, {folder} may be followed by a / (a path in it) or not ({worktree}/{folder}, the folder itself)
@@ -59,6 +60,10 @@ class Toolchain:
         notes = notes.replace("/{folder}", f"/{folder}" if folder else "").replace("{folder}", folder)
         return replace(self, folder=folder, source_dirs=tuple(inside(d) for d in self.source_dirs),
                        copied=tuple(inside(c) for c in self.copied), fix_notes=notes)
+
+    def source_paths(self, worktree: str) -> list[str]:
+        """The folders a fix may change, as full paths in `worktree` (the worktree itself for ".")."""
+        return [worktree if d == "." else f"{worktree}/{d}" for d in self.source_dirs]
 
     def command(self, worktree: str) -> list[str]:
         """The build command for the service in `worktree`, without its goal."""
