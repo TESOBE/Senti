@@ -1,4 +1,5 @@
-"""Answer a comment: when a person saves a comment on a finding, the agent answers it, and may act on it.
+"""Answer a comment: when a person saves a comment on a finding, the agent answers it, and may act on it. A comment on
+a feature request is answered too, but never acted on.
 
 Claude, in the background, reads the finding, what was done about it (the fix and its report, Rescan's answer), the
 person's earlier comments and the code, and answers the latest comment in a few sentences. When the person asks for
@@ -81,6 +82,30 @@ def prompt(finding: dict, comments: list[str], rating: str | None, source: str, 
     )
 
 
+def feature_prompt(request: dict, comments: list[str], source: str, at: str, context: str) -> str:
+    """The prompt for a comment on a feature request: answered, never acted on (its buttons are the person's)."""
+    earlier = "".join(f"- {c}\n" for c in comments[:-1]) or "(none)\n"
+    built = (f"Fix this: {request['fix_status']}" + (f". It reported: {request['fix']}" if request.get("fix") else "")
+             if request.get("fix_status") else "Fix this: not built yet")
+    return (
+        f"A person asked Senti for a feature in the code at {source}, and has written you a comment about it. Fix this "
+        "builds the request as one change, and follows the person's comments when it does. The request was written by a "
+        "person or suggested by Senti; earlier comments are the person's.\n\n"
+        f"{context}\n\n"
+        f"The feature request:\n{request['text']}\n\n{built}\n\n"
+        f"The person's earlier comments, oldest first:\n{earlier}\n"
+        f"The comment to answer:\n{comments[-1]}\n\n"
+        f"Answer it. Read the code when the answer depends on it (git -C {source} show {at}:<path>, git -C {source} "
+        f"grep -n <text> {at} -- <path>, git -C {source} log). Only git -C {source} followed by "
+        f"{', '.join(GIT_READ_COMMANDS)} is allowed, one command at a time: a pipe, &&, ;, cd or a redirect is refused. "
+        "You cannot change any file, and you take no action: when the comment changes what is wanted, say how Fix this "
+        "will build it with the comment.\n\n"
+        "Write as a colleague would: plain UK English, short sentences, no headings, no lists unless they help, files "
+        "by path. Say what you do not know rather than guess. Reply with exactly:\n"
+        "Reply: <your answer, short: at most about 80 words>"
+    )
+
+
 def command(config: Config, text: str) -> list[str]:
     source = config.obp_api_source
     tools = read_rules(source) + [f"Bash(git -C {source} {c} *)" for c in GIT_READ_COMMANDS]
@@ -146,15 +171,8 @@ def act(config: Config, finding_id: int, action: str) -> str | None:
 
 
 def start(config: Config, finding_id: int) -> dict:
-    """Answer the latest comment on a finding (or an observation) in the background; if one is being answered, answer
-    again after. A feature request's comment is not answered: Claude plans the request again with it (web.py)."""
-    store = Store(config.db_path)
-    try:
-        row = store.db.execute("SELECT kind FROM findings WHERE id = ?", (finding_id,)).fetchone()
-    finally:
-        store.close()
-    if row and row["kind"] == "feature":
-        return {"reply_status": None}
+    """Answer the latest comment on a finding, an observation or a feature request in the background; if one is being
+    answered, answer again after. A feature request's comment is only answered; Fix this follows it when it builds."""
     if not work.begin(REPLY_WORK, config.name, finding_id, started=now(), steps=0,
                       step="Reading the finding and your comment", again=False):
         work.update(REPLY_WORK, config.name, finding_id, again=True)
@@ -187,6 +205,8 @@ def answer(config: Config, finding_id: int) -> str | None:
             "SELECT verdict FROM feedback WHERE finding_id = ? AND from_sentinel = 0 AND verdict IN "
             "('relevant', 'important', 'urgent') ORDER BY id DESC LIMIT 1", (finding_id,)).fetchone()
         at = recheck.running_now(store, config.obp_api_source)
+        request = (store.db.execute("SELECT * FROM wanted WHERE id = ?", (finding_id,)).fetchone()
+                   if finding["kind"] == "feature" else None)
         answering = fixer.latest_comment_id(store, finding_id)  # the comment the answer is kept with
         store.db.execute("UPDATE findings SET reply_status = 'running', reply_to = ? WHERE id = ?",
                          (comments[-1], finding_id))
@@ -199,10 +219,12 @@ def answer(config: Config, finding_id: int) -> str | None:
             work.update(REPLY_WORK, config.name, finding_id, add={"steps": 1},
                         step=step.replace(f"git -C {config.obp_api_source} ", "git ")[:200])
 
-    error, cost, result, _ = run_claude(
-        command(config, prompt(finding, comments, rating and rating[0], config.obp_api_source, at, service_context(config))), {},
-        TIMEOUT_MINUTES, on_step, threading.Event())
+    text = (feature_prompt(dict(request), comments, config.obp_api_source, at, service_context(config)) if request
+            else prompt(finding, comments, rating and rating[0], config.obp_api_source, at, service_context(config)))
+    error, cost, result, _ = run_claude(command(config, text), {}, TIMEOUT_MINUTES, on_step, threading.Event())
     reply, action = parse(None if error else result)
+    if request:
+        action = "none"  # a feature request's rating, deleting and building are the person's own buttons
     did = act(config, finding_id, action) if reply else None
     if error:
         logger.warning("Answering a comment on finding %s (%s) failed: %s", finding_id, config.name, error)

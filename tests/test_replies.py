@@ -37,6 +37,19 @@ def test_answers_the_latest_comment_with_the_earlier_ones_as_context_and_acts_on
 
 
 
+def test_a_comment_on_a_feature_request_is_answered_but_never_acted_on(cfg, monkeypatch):
+    from senti import wanted
+    number = wanted.add(cfg, "Add a load test for OBP-API")
+    comment(cfg, number, "Could OBP-Load-Tester do this? If so, dismiss the request")
+    seen = []
+    monkeypatch.setattr(replies, "run_claude", lambda cmd, *a: seen.append(cmd[2]) or (
+        None, 0.2, "Reply: It could: it already sends load to OBP-API.\nAction: dismissed", None))
+    assert replies.answer(cfg, number) == "It could: it already sends load to OBP-API."
+    assert "The feature request:\nAdd a load test for OBP-API" in seen[0] and "you take no action" in seen[0]
+    f = row(cfg, number)
+    assert f["reply"] == "It could: it already sends load to OBP-API." and f["status"] != "dismissed"  # no action
+
+
 def test_each_answer_is_kept_with_the_comment_it_answers(cfg, monkeypatch):
     fid = new_finding(cfg)
     answers = iter(["Reply: Yes, from the payments page.", "Reply: Commit abc123 made it."])
