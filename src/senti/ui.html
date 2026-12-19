@@ -2170,6 +2170,8 @@ function renderFix(f) {
   // Under the button that made the fix
   $(f.fix_tests === 0 ? 'fix-fast-row' : 'fix-row').after($('fix-outcome'));
   $('fix-outcome').hidden = !text && !staged && !(f.fix_status && f.fix_status !== 'queued');
+  // The Fix heading only once a fix was made or tried: not while there is none, nor while it only waits in the queue
+  $('d-fix-heading').hidden = !staged && !(f.fix_status && f.fix_status !== 'queued');
   $('d-fixing').hidden = !text;
   const now = fixNow(f);
   $('d-fix-now').hidden = !now;
