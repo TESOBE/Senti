@@ -93,7 +93,7 @@ def test_the_findings_api_says_how_each_priority_was_worked_out(config):
         assert one["priority_worked"]["priority"] == one["priority"] == priority_of(4, 0.8, 1, "rising")
         assert {p["key"] for p in one["priority_worked"]["parts"]} == {"impact", "confidence", "effort", "trend"}
         assert all(f["priority_worked"] is None for f in shown if f["kind"] != "finding")
-        page = request(port, "GET", "/")[1].decode()
+        page = request(port, "GET", "/grid")[1].decode()
         assert '<div id="prio-pop" role="dialog"' in page and 'id="d-priority" class="prio-why"' in page
         for listens in ("'mouseenter', () => showPrio(anchor)", "'focus', () => showPrio(anchor)",
                         "'mouseleave', hidePrioSoon", "anchor.addEventListener('click'"):

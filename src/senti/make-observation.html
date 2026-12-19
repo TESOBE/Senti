@@ -75,8 +75,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <body>
 <header>
   <div class="bar">
-    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
-    <a href="/">Back to the suggestions</a>
+    <a class="brand" href="/" title="Senti: the grid of services and their instances"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/" id="back-to-findings">Back to the suggestions</a>
   </div>
 </header>
 <main>
@@ -101,6 +101,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <div id="earlier"><p class="meta">Choose an instance.</p></div>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<script src="/addresses.js"></script>
 <script>
 // What is shown comes from Senti's databases and from people: set as text, never as HTML.
 const ATTACHMENT_MAX_CHARS = 1000000;
@@ -113,9 +114,9 @@ const FOLLOW_SECONDS = 5;  // how often the page looks again while the analyst i
 let followTimer = null, waitUntil = 0;  // after adding one, wait this long for its analysis to start
 const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? 'just now' : `${m} min ago`; };
 
-// An item's own address is its page with #<number>, such as /features?instance=local#12: opened at it, the page marks
+// An item's own address is its page with #<number>, such as /service/OBP-API/instance/local/features#12: opened at it, the page marks
 // that item and scrolls to it once. The number stays in the address only for the instance it was opened on.
-const openedOn = new URLSearchParams(location.search).get('instance');
+const openedOn = Addresses.here()?.instance;
 let scrolledToTarget = false;
 const targetId = () => (location.hash.match(/^#(\d+)$/) || [])[1];
 const keepHash = (name) => (name === openedOn ? location.hash : '');
@@ -135,7 +136,9 @@ window.addEventListener('hashchange', () => { scrolledToTarget = false; location
 
 // Delete, or Move to one of the other two kinds (observations, feature requests, goals). A moved item opens on its
 // new page; what was made of the old one (an answer, a measure) is said before and not kept.
-const ITEM_PAGES = { noticed: '/make-observation', wanted: '/features', goal: '/goals' };
+const ITEM_PAGES = { noticed: 'observations', wanted: 'features', goal: 'goals' };
+// The address of one of the chosen instance's pages, or of another instance of the chosen service
+const pageOf = (instanceName, page, rest = '') => Addresses.instancePage($('service').value, instanceName, page, rest);
 const ITEM_NAMES = { noticed: 'observation', wanted: 'feature request', goal: 'goal' };
 const ITEM_LISTS = { noticed: 'observations', wanted: 'feature requests', goal: 'goals' };
 const ITEM_LOST = { noticed: "The analyst's answer to it is not kept.", wanted: 'Commits made for it stay.',
@@ -162,7 +165,7 @@ function itemActions(kind, item, instanceName, afterDelete) {
     `Make it a ${ITEM_NAMES[to]} instead, with the same text`,
     `Make this ${ITEM_NAMES[kind]} a ${ITEM_NAMES[to]}? ${ITEM_LOST[kind]}`
       + (to === 'goal' && item.attachment_chars ? ' The attached file is not kept: a goal has none.' : ''),
-    'move', { to }, (v) => { location.href = ITEM_PAGES[to] + '?instance=' + encodeURIComponent(instanceName) + '#' + v.id; }));
+    'move', { to }, (v) => { location.href = pageOf(instanceName, ITEM_PAGES[to], '#' + v.id); }));
   return [...moves, act('Delete', `Delete this ${ITEM_NAMES[kind]}`, `Delete this ${ITEM_NAMES[kind]}? ${ITEM_LOST[kind]}`,
     'delete', {}, afterDelete), said];
 }
@@ -179,7 +182,8 @@ async function showEarlier() {
   const name = $('instance').value;
   $('earlier-head').textContent = name ? `Earlier observations on ${name}` : 'Earlier observations';
   if (!name) return $('earlier').replaceChildren(el('p', { className: 'meta', textContent: 'Choose an instance.' }));
-  history.replaceState(null, '', '/make-observation?instance=' + encodeURIComponent(name) + keepHash(name));
+  history.replaceState(null, '', pageOf(name, 'observations') + keepHash(name));
+  Addresses.followHere();
   try {
     const r = await fetch('/api/noticed?instance=' + encodeURIComponent(name));
     const answer = await r.json();
@@ -192,7 +196,7 @@ async function showEarlier() {
     if (waiting && running) $('working').textContent = `The analyst is at work, started ${ago(running.started_at)}.` + (running.step ? ` Now: ${running.step}` : '');
     clearTimeout(followTimer);
     if (waiting && (running || Date.now() < waitUntil)) followTimer = setTimeout(showEarlier, FOLLOW_SECONDS * 1000);
-    const findingLink = (n) => el('a', { href: '/#' + encodeURIComponent(name) + '/' + n.finding_id, textContent: `finding #${n.finding_id}: ${n.finding_title}` });
+    const findingLink = (n) => el('a', { href: Addresses.findingPage($('service').value, name, n.finding_id), textContent: `finding #${n.finding_id}: ${n.finding_title}` });
     $('earlier').replaceChildren(...(list.length ? list.map((n) => { const item = el('div', { className: 'item' }, [
       el('p', { className: 'meta', textContent: `Observation ${n.id} · ` + fmt(n.ts) + (n.attachment_chars ? ` · attached ${n.attachment_name || 'a file'} (${n.attachment_chars.toLocaleString()} characters)` : '') }),
       el('p', { textContent: n.text }),
@@ -237,7 +241,7 @@ $('form').addEventListener('submit', async (event) => {
     const answer = await r.json();
     if (!r.ok) throw new Error(answer.error || r.statusText);
     // To the place it was put: To review on the main page, where the analyst's answer shows when it is ready
-    location.href = '/#' + encodeURIComponent(name) + '/' + answer.id;
+    location.href = Addresses.findingPage($('service').value, name, answer.id);
     $('status').textContent = answer.not_started ? `Added. The analyst could not start now: ${answer.not_started}. It looks into it when it next runs.`
       : answer.run_id ? 'Added. The analyst is looking into it now; its answer shows below when it has finished.'
       : 'Added. An analysis is already running; the analyst looks into it straight after.';
@@ -255,7 +259,7 @@ $('form').addEventListener('submit', async (event) => {
 (async () => {
   try {
     instances = await fetch('/api/instances').then((r) => r.json());
-    const wanted = new URLSearchParams(location.search).get('instance');
+    const wanted = Addresses.here()?.instance;
     const first = instances.find((i) => i.name === wanted) || instances[0];
     const services = [...new Set(instances.map((i) => i.service))].sort();
     $('service').replaceChildren(...services.map((s) => el('option', { value: s, textContent: s, selected: first && s === first.service })));

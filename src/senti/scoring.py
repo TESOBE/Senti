@@ -90,7 +90,7 @@ def examples(configs: list[Config], limit: int = 12) -> list[dict]:
                 "ORDER BY priority DESC LIMIT ?", (limit,)).fetchall()
             found += [{**{k: r[k] for k in r.keys() if k != "signature_ids"},
                        "from_logs": bool(json.loads(r["signature_ids"] or "[]")), "obscurity_only": bool(r["obscurity_only"]),
-                       "in_focus": bool(r["in_focus"]), "instance": c.name}
+                       "in_focus": bool(r["in_focus"]), "instance": c.name, "service": c.service}
                       for r in rows]
         finally:
             store.close()

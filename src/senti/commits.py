@@ -1,4 +1,4 @@
-"""Commit changes: the Changes page (`/changes`) groups the uncommitted changes in a service's checkout into commits.
+"""Commit changes: the Changes page (`/service/<service>/changes`) groups the uncommitted changes in a service's checkout into commits.
 
 Claude reads the changes (their diff and the start of each new file) and suggests groups, each with a commit message and its files. Claude has no tools here: it only answers with the groups, and Senti itself runs git. The person edits each message, moves files between groups, then stages a group and commits it, in whatever order they like.
 

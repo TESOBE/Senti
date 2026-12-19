@@ -81,8 +81,8 @@ td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
 <body>
 <header>
   <div class="bar">
-    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
-    <a href="/">Back to the suggestions</a>
+    <a class="brand" href="/" title="Senti: the grid of services and their instances"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/">Back to the grid</a>
     <a href="/help">Help</a>
   </div>
 </header>
@@ -108,6 +108,7 @@ td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
 <p class="sub" id="examples-note">The open findings with the highest priority now, and the priority each would have with the weights above. Nothing changes until you save.</p>
 <div class="wide"><table id="examples"><thead><tr><th>Order</th><th>Finding</th><th>Now</th><th>With these weights</th></tr></thead><tbody></tbody></table></div>
 </main>
+<script src="/addresses.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -172,7 +173,7 @@ function showExamples() {
       textContent: moved > 0 ? `↑${moved}` : `↓${-moved}`, title: `Was number ${was + 1}` }));
     return el('tr', {}, [
       order,
-      el('td', {}, [el('a', { href: `/?instance=${encodeURIComponent(f.instance)}#finding-${f.id}`, textContent: `#${f.id} ${f.title}` }),
+      el('td', {}, [el('a', { href: Addresses.findingPage(f.service, f.instance, f.id), textContent: `#${f.id} ${f.title}` }),
         el('div', { className: 'sub', textContent: `${f.instance}: impact ${f.impact}, confidence ${f.confidence}, effort ${f.effort}${f.from_logs ? ', ' + f.trend : ''}${f.easy_to_attempt ? ', ' + EASE[f.easy_to_attempt] : ''}${f.obscurity_only ? ', protected only by obscurity' : ''}${f.in_focus ? ', in focus' : ''}` })]),
       el('td', { className: 'n', textContent: f.priority.toFixed(2) }),
       el('td', { className: 'n', textContent: f.next.toFixed(2) }),

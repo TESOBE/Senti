@@ -1,6 +1,6 @@
 """Feature requests: what a person wants a service to do that it does not do yet.
 
-A person describes the feature on the Feature requests page (/features), or with `senti wanted add`. It shows among
+A person describes the feature on the Feature requests page (/service/<service>/instance/<instance>/features), or with `senti wanted add`. It shows among
 the findings, and Fix this builds it as it fixes a finding: Claude makes the change in Senti's worktree, Senti compiles
 it again and stages it in the person's checkout, and the person reviews and commits it. Senti commits only when they
 press Commit. Something too big for one change is asked for as several feature requests; one can name another by its

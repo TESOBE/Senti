@@ -119,8 +119,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <body>
 <header>
   <div class="bar">
-    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
-    <a href="/" id="back">Back to the suggestions</a>
+    <a class="brand" href="/" title="Senti: the grid of services and their instances"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/" id="back">Back to the grid</a>
     <a href="/changes">Changes</a>
   </div>
 </header>
@@ -132,19 +132,20 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <script src="/peek.js"></script>
+<script src="/addresses.js"></script>
 <script>
 // Paths and messages come from the checkout and from Claude: set as text, never as HTML.
 const el = (tag, props = {}, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const $ = (id) => document.getElementById(id);
-const service = new URLSearchParams(location.search).get('service');
+const service = Addresses.here()?.service ?? null;  // /service/<service>/changes, or null on /changes (every checkout)
 const api = (action) => `/api/commits/${action}?service=${encodeURIComponent(service)}`;
-// Back to exactly where the suggestions page was (an open finding, #instance/number), when it linked here
+// Back to exactly where the suggestions page was (an open finding, by its address), when it linked here
 {
   const query = new URLSearchParams(location.search);
   const back = query.get('back') || '';
-  if (/^#[\w.%-]+(\/[\w.%-]+)*$/.test(back)) {  // only an address on Senti's own page
+  if (/^\/service\/[^/]/.test(back) && Addresses.here(back)?.instance) {  // only one of an instance's pages on Senti itself
     const title = query.get('back_title');
-    Object.assign($('back'), { href: '/' + back, textContent: title ? 'Back to the suggestion' : 'Back to where you were',
+    Object.assign($('back'), { href: back, textContent: title ? 'Back to the suggestion' : 'Back to where you were',
       title: title ? `Back to “${title}”` : 'Back to the suggestions page where you were' });
   }
 }
@@ -309,7 +310,7 @@ async function showServices() {
     ? 'Pick a service to group its uncommitted changes into commits. Services that share a checkout share one page.'
     : 'No service has a checkout set. Set its source in senti.toml.';
   $('content').replaceChildren(el('ul', { className: 'services' }, list.map((c) => el('li', {}, [
-    el('a', { href: '/changes?service=' + encodeURIComponent(c.services[0]), textContent: c.services.join(', ') }),
+    el('a', { href: Addresses.servicePage(c.services[0], 'changes'), textContent: c.services.join(', ') }),
     ` · ${c.source} · `,
     c.changed === null ? (c.problem || 'not a git checkout') : c.changed ? `${c.changed} changed file${c.changed === 1 ? '' : 's'}` : 'nothing to commit',
   ]))));

@@ -4,6 +4,7 @@ import pytest
 
 from senti import fixer, wanted
 from senti.store import Store
+from senti.web import instance_page
 from test_fixer import cfg, new_finding, trees  # noqa: F401 (fixtures)
 from test_history import git
 
@@ -203,7 +204,7 @@ def test_the_page_adds_a_request_and_fix_this_builds_it(cfg, trees, monkeypatch)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         json_headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"}
-        status, page = http(port, "GET", "/features", headers={"Host": f"127.0.0.1:{port}"})
+        status, page = http(port, "GET", instance_page(cfg, "features"), headers={"Host": f"127.0.0.1:{port}"})
         assert status == 200 and b"Feature requests" in page
         status, data = http(port, "POST", "/api/wanted", {"text": " "}, json_headers)
         assert status == 400

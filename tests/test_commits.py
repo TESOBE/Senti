@@ -273,14 +273,14 @@ def test_resting_on_a_file_name_shows_a_quick_look_at_its_changes(server):
 
 def test_a_findings_related_files_have_the_same_quick_look(server):
     port, _ = server
-    page = call(port, "GET", "/")[1].decode()
+    page = call(port, "GET", "/grid")[1].decode()  # the same file as an instance's findings page
     assert '<script src="/peek.js"></script>' in page
     assert "peekable(el('a', { href: changesHref(fileOf(named))" in page  # Related files
     assert "peekable(el('a', { href: changesHref(p.path)" in page  # the lines it names
     assert "'It has no uncommitted changes in the checkout.'" in page
-    assert "&back=${encodeURIComponent(findingHref(open.id))}" in page  # the Changes page links back to the finding
+    assert "`back=${encodeURIComponent(findingHref(open.id))}" in page  # the Changes page links back to the finding
     changes = call(port, "GET", "/changes")[1].decode()
-    assert '<a href="/" id="back">' in changes and "only an address on Senti's own page" in changes
+    assert '<a href="/" id="back">' in changes and "only one of an instance's pages on Senti itself" in changes
 
 
 

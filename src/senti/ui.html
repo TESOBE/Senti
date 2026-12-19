@@ -82,11 +82,11 @@ details.more > summary { cursor: pointer; color: var(--muted); font-size: 14px; 
 .fleet th[scope="row"] { font-size: 14px; font-weight: 600; color: var(--ink); text-transform: none; letter-spacing: 0; }
 .fleet th[scope="row"] .kind { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
 .fleet td { padding: 3px 16px 3px 0; white-space: nowrap; }
-.fleet td button { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin: 0 6px 0 0; padding: 0 10px;
+.fleet td a { text-decoration: none; }
+.fleet td button, .fleet td a { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin: 0 6px 0 0; padding: 0 10px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit;
   cursor: pointer; }
-.fleet td button:hover { border-color: var(--line-strong); }
-.fleet td button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.fleet td button:hover, .fleet td a:hover { border-color: var(--line-strong); }
 /* Focus: the last column, what the person wants Senti to look at first for that service */
 /* Each service has two rows: its instances, then its Focus box under them; a line separates the services */
 .fleet tr.service th, .fleet tr.service td { padding-top: 8px; }
@@ -384,6 +384,9 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 .panel-box { display: none; }
 body[data-page="watching"] #watching-box, body[data-page="analyst"] #analyst-box,
 body[data-page="source-review"] #source-box, body[data-page="sonarcloud"] #sonar-box:not([hidden]) { display: block; }
+/* The grid page shows only the grid of services and their instances; an instance's pages show only that instance */
+body[data-page="grid"] main, body[data-page="grid"] .host, body[data-page="grid"] .instance-link { display: none; }
+body:not([data-page="grid"]) #fleet { display: none; }
 body:not([data-page="main"]) #suggestions, body:not([data-page="main"]) #setup, body:not([data-page="main"]) #scan-banner { display: none; }
 #sonar-box.none .run-now, #sonar-box.none #sonar-more { display: none; }
 .pulse-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
@@ -560,17 +563,17 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <body>
 <header>
   <div class="bar">
-    <a class="brand" href="/" title="Senti: the suggestions">
+    <a class="brand" href="/" title="Senti: the grid of services and their instances">
       <svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg>
       <strong>Senti</strong>
     </a>
-    <a class="help-link add-observation" id="observe-link" href="/make-observation" title="Tell Senti something you noticed on a service, such as a log file">Add observation</a>
-    <a class="help-link add-observation" id="features-link" href="/features" title="Ask Senti to build something a service does not do yet, one commit at a time">Feature requests</a>
-    <a class="help-link" id="goals-link" href="/goals" title="Medium to long term aims for a service, which Senti works towards a step at a time">Goals</a>
+    <a class="help-link add-observation instance-link" id="observe-link" href="/" title="Tell Senti something you noticed on a service, such as a log file">Add observation</a>
+    <a class="help-link add-observation instance-link" id="features-link" href="/" title="Ask Senti to build something a service does not do yet, one commit at a time">Feature requests</a>
+    <a class="help-link instance-link" id="goals-link" href="/" title="Medium to long term aims for a service, which Senti works towards a step at a time">Goals</a>
     <a class="help-link" href="/fixed">Fixed</a>
-    <a class="help-link" id="resilience-link" href="/resilience" title="How well the code resists careless changes: its score, parts and trend">Resilience</a>
+    <a class="help-link instance-link" id="resilience-link" href="/" title="How well the code resists careless changes: its score, parts and trend">Resilience</a>
     <a class="help-link" href="/changes">Changes</a>
-    <a class="help-link" id="iso-link" href="/iso27001" title="The findings by the ISO 27001 control each relates to, as evidence for an audit">ISO 27001</a>
+    <a class="help-link instance-link" id="iso-link" href="/" title="The findings by the ISO 27001 control each relates to, as evidence for an audit">ISO 27001</a>
     <a class="help-link" href="/setup">Setup</a>
     <a class="help-link" href="/settings" title="How much each part of a finding counts towards its priority">Settings</a>
     <a class="help-link" href="/help">Help</a>
@@ -598,10 +601,10 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
   </section>
   <nav class="panels" id="panels" aria-label="Senti's pages for this instance">
     <a id="p-main" href="/">Suggested improvements</a>
-    <a id="p-watching" href="/watching" title="The log messages and metrics Senti collects"><span class="dot" id="p-watching-dot"></span><span id="p-watching-text">Watching</span></a>
-    <a id="p-analyst" href="/analyst" title="The analyst, which reads what was collected and records findings"><span class="dot" id="p-analyst-dot"></span><span id="p-analyst-text">Analyst</span></a>
-    <a id="p-source-review" href="/source-review" title="Claude's review of the code behind each endpoint"><span class="dot" id="p-source-review-dot"></span><span id="p-source-review-text">Source review</span></a>
-    <a id="p-sonarcloud" href="/sonarcloud" title="SonarCloud's issues and the suggested SonarCloud settings" hidden><span id="p-sonarcloud-text">SonarCloud</span></a>
+    <a id="p-watching" href="/" title="The log messages and metrics Senti collects"><span class="dot" id="p-watching-dot"></span><span id="p-watching-text">Watching</span></a>
+    <a id="p-analyst" href="/" title="The analyst, which reads what was collected and records findings"><span class="dot" id="p-analyst-dot"></span><span id="p-analyst-text">Analyst</span></a>
+    <a id="p-source-review" href="/" title="Claude's review of the code behind each endpoint"><span class="dot" id="p-source-review-dot"></span><span id="p-source-review-text">Source review</span></a>
+    <a id="p-sonarcloud" href="/" title="SonarCloud's issues and the suggested SonarCloud settings" hidden><span id="p-sonarcloud-text">SonarCloud</span></a>
   </nav>
   <div id="suggestions">
   <div class="title">
@@ -855,6 +858,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
 <div id="prio-pop" role="dialog" aria-label="How this priority was worked out" hidden></div>
 <script src="/peek.js"></script>
+<script src="/addresses.js"></script>
 <script>
 // Everything shown comes from sentinel.db, partly derived from OBP-API logs: set as text, never as HTML.
 // In the order a finding moves through them, as on a kanban board
@@ -920,13 +924,17 @@ const CAT_COLOR = { bug: 'var(--danger)', reliability: 'var(--danger)', security
 const CATEGORIES = [['security', 'Security'], ['bug', 'Bug'], ['reliability', 'Reliability'], ['performance', 'Performance'],
                     ['api-contract', 'API contract'], ['readability', 'Readability']];
 // Show finished and the rating are not remembered: every page load starts with both off
-// The page this is: the service page (main), or one of its panel pages, which web.py serves from this same file
-const PANEL_PAGES = { '/watching': ['watching', 'Watching'], '/analyst': ['analyst', 'Analyst'],
-                      '/source-review': ['source-review', 'Source review'], '/sonarcloud': ['sonarcloud', 'SonarCloud'] };
-const [PAGE, PAGE_TITLE] = PANEL_PAGES[location.pathname] || ['main', null];
+// The page this is, which web.py serves from this same file: the grid (/grid), the services and their instances; an
+// instance's findings (main, /service/<service>/instance/<instance>/findings); or one of its panel pages, such as
+// .../watching (addresses.js)
+const HERE = Addresses.here();
+const PANEL_PAGES = { watching: 'Watching', analyst: 'Analyst', 'source-review': 'Source review', sonarcloud: 'SonarCloud' };
+const PAGE = !HERE ? 'grid' : HERE.page === 'findings' ? 'main' : HERE.page;
 document.body.dataset.page = PAGE;
-if (PAGE_TITLE) document.title = `Senti · ${PAGE_TITLE}`;
-document.getElementById(`p-${PAGE}`).setAttribute('aria-current', 'page');
+document.title = HERE ? `Senti · ${HERE.instance}` + (PANEL_PAGES[PAGE] ? ` · ${PANEL_PAGES[PAGE]}` : '') : 'Senti · Grid';
+if (HERE) document.getElementById(`p-${PAGE}`).setAttribute('aria-current', 'page');
+// The address of one of this instance's pages
+const herePage = (page, rest = '') => Addresses.instancePage(HERE.service, HERE.instance, page, rest);
 const state = { from: savedFrom(), rating: null, finished: false, instance: null, instances: [], checkouts: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
 
 const $ = (id) => document.getElementById(id);
@@ -1019,14 +1027,10 @@ function securedChip(s) {
   ])];
 }
 
-// A finding's own address: /#<instance>/<number>, such as /#local/57. The address bar follows the finding shown, so
-// it can be copied; opening it (or Go to finding) opens the finding, whichever tab it is in.
-const findingHref = (id, instanceName = state.instance) => '#' + encodeURIComponent(instanceName) + '/' + id;
-function parseHash() {
-  const hash = decodeURIComponent(location.hash.slice(1));
-  const m = hash.match(/^(.*)\/(\d+)$/);
-  return m ? { instance: m[1], finding: Number(m[2]) } : { instance: hash, finding: null };
-}
+// A finding's own address: /service/<service>/instance/<instance>/findings/<number>, such as
+// /service/OBP-API/instance/local/findings/57. The address bar follows the finding shown, so it can be copied; opening
+// it (or Go to finding) opens the finding, whichever tab it is in. Another instance is always of the same service.
+const findingHref = (id, instanceName = state.instance) => Addresses.findingPage(HERE.service, instanceName, id);
 
 // Open finding `id` of this instance in its tab; one of the service's code findings kept on another instance opens there
 function goToFinding(id) {
@@ -1039,8 +1043,7 @@ function goToFinding(id) {
     return;
   }
   if (state.code && !state.code.here && state.code.home !== state.instance && (state.code.findings || []).some((x) => x.id === id)) {
-    state.pendingFinding = id;
-    openInstance(state.code.home);
+    location.href = findingHref(id, state.code.home);
     return;
   }
   setStatus(`There is no finding #${id} on ${state.instance}.`, true);
@@ -1049,11 +1052,11 @@ function goToFinding(id) {
 // Text with each "#123" that names a known finding turned into a link that opens it, and each "feature request 12",
 // "goal 3" or "observation 5" into a link to it on its page
 const ITEM_MENTION = /^(feature request|goal|observation) (\d+)$/i;
-const MENTION_PAGES = { 'feature request': '/features', goal: '/goals', observation: '/make-observation' };
+const MENTION_PAGES = { 'feature request': 'features', goal: 'goals', observation: 'observations' };
 function withFindingLinks(text) {
   return String(text ?? '').split(/(#\d+|\b(?:feature request|goal|observation) \d+\b)/i).map((part) => {
     const mention = part.match(ITEM_MENTION);
-    if (mention) return el('a', { href: MENTION_PAGES[mention[1].toLowerCase()] + '?instance=' + encodeURIComponent(state.instance) + '#' + mention[2], textContent: part });
+    if (mention) return el('a', { href: herePage(MENTION_PAGES[mention[1].toLowerCase()], '#' + mention[2]), textContent: part });
     const f = /^#\d+$/.test(part) && state.findings.find((x) => x.id === Number(part.slice(1)));
     if (!f) return part;
     const a = el('a', { href: findingHref(f.id), textContent: part });
@@ -1535,8 +1538,9 @@ function render() {
   const items = visible();
   const current = items.find((f) => f.id === state.selected) || items[0];
   state.selected = current ? current.id : null;
-  const address = state.selected ? findingHref(state.selected) : '#' + encodeURIComponent(state.instance);
-  if (state.instance && location.hash !== address) history.replaceState(null, '', address);
+  // Only the findings page follows the finding shown; a panel page keeps its own address
+  const address = state.selected ? findingHref(state.selected) : herePage('findings');
+  if (PAGE === 'main' && location.pathname !== address) history.replaceState(null, '', address);
   renderMoved();
 
   // A path in a title may wrap after any /, rather than overflowing the card
@@ -1661,8 +1665,9 @@ function render() {
 // exactly where this page is (the open finding, by its address), named by the finding's title
 function changesHref(path) {
   const open = state.findings.find((f) => f.id === state.selected);
-  return `/changes?service=${encodeURIComponent(openService())}` + (path ? `&path=${encodeURIComponent(path)}` : '')
-    + (open ? `&back=${encodeURIComponent(findingHref(open.id))}&back_title=${encodeURIComponent(open.title)}` : '');
+  const query = [...(path ? [`path=${encodeURIComponent(path)}`] : []),
+                 ...(open ? [`back=${encodeURIComponent(findingHref(open.id))}&back_title=${encodeURIComponent(open.title)}`] : [])];
+  return Addresses.servicePage(openService(), 'changes', query.length ? '?' + query.join('&') : '');
 }
 
 // Endpoints: the OBP-API endpoints the finding is about, by verb and full path (/obp/v5.1.0/...), those its title names
@@ -1686,7 +1691,7 @@ function renderEndpoints(f) {
 function renderIso(f) {
   $('d-iso').hidden = !f.iso_control_name;
   if (f.iso_control_name) $('d-iso').replaceChildren('Relates to ISO 27001 control ', el('a', {
-    href: `/iso27001?instance=${encodeURIComponent(state.instance)}#${f.iso_control}`, textContent: `${f.iso_control} ${f.iso_control_name}`,
+    href: herePage('iso27001', `#${f.iso_control}`), textContent: `${f.iso_control} ${f.iso_control_name}`,
     title: 'See every finding about this control on the ISO 27001 page' }), '.');
 }
 
@@ -1780,7 +1785,7 @@ function renderFeatureSide(f) {
 
 function renderItem(f) {
   const box = $('d-item');
-  const page = (path) => `${path}?instance=${encodeURIComponent(state.instance)}#${f.id}`;
+  const page = (pageName) => herePage(pageName, `#${f.id}`);
   if (f.kind === 'observation') {
     const n = f.observation || {};
     box.replaceChildren(
@@ -1789,7 +1794,7 @@ function renderItem(f) {
       el('p', { textContent: n.answer || 'Not yet: the analyst looks into it on its next run.' }),
       ...(n.finding_id ? [el('p', {}, ['It led to ', el('a', { href: findingHref(n.finding_id), textContent: `#${n.finding_id}` }),
                                        n.finding_title ? `: ${n.finding_title}` : ''])] : []),
-      el('p', { className: 'desc' }, [el('a', { href: page('/make-observation'), textContent: 'On the observations page' }),
+      el('p', { className: 'desc' }, [el('a', { href: page('observations'), textContent: 'On the observations page' }),
                                       ': move it to a feature request or a goal.']));
     return;
   }
@@ -1797,10 +1802,10 @@ function renderItem(f) {
   if (!r) { box.replaceChildren(el('p', { textContent: f.summary || '' })); return; }
   box.replaceChildren(
     ...(r.asked_by === 'claude' ? [el('p', { className: 'meta', textContent: "Suggested by Claude, through Senti's API. Nothing is built until you press Fix this." })] : []),
-    ...(r.goal_id ? [el('p', { className: 'meta' }, ['A step towards ', el('a', { href: `/goals?instance=${encodeURIComponent(state.instance)}#${r.goal_id}`, textContent: `goal ${r.goal_id}` })])] : []),
+    ...(r.goal_id ? [el('p', { className: 'meta' }, ['A step towards ', el('a', { href: herePage('goals', `#${r.goal_id}`), textContent: `goal ${r.goal_id}` })])] : []),
     ...requestText(f, r),
     ...(r.attachment_chars ? [el('p', { className: 'meta', textContent: `Attached: ${r.attachment_name || 'a file'}` })] : []),
-    el('p', { className: 'desc' }, [el('a', { href: page('/features'), textContent: 'On the Feature requests page' }),
+    el('p', { className: 'desc' }, [el('a', { href: page('features'), textContent: 'On the Feature requests page' }),
                                     ': move it to an observation or a goal.']));
 }
 
@@ -1932,7 +1937,6 @@ function renderCodeElsewhere() {
     el('p', { textContent: codeElsewhereText(open.length, code) }),
     ...open.sort((a, b) => b.priority - a.priority).map((f) => {
       const a = el('a', { href: findingHref(f.id, code.home), textContent: `#${f.id} ${f.title}` });
-      a.addEventListener('click', (e) => { e.preventDefault(); state.pendingFinding = f.id; openInstance(code.home); });
       return el('p', {}, [a, el('span', { className: 'sub', textContent: ` · ${f.category}` })]);
     }));
 }
@@ -2107,7 +2111,7 @@ function renderNoticed(f) {
   const noticed = f.noticed || [];
   $('d-noticed').hidden = !noticed.length;
   $('d-noticed-list').replaceChildren(...noticed.map((n) => el('p', {}, [
-    el('a', { href: '/make-observation?instance=' + encodeURIComponent(state.instance) + '#' + n.id, textContent: `Observation ${n.id} of ${fmtDate(n.ts)}` }),
+    el('a', { href: herePage('observations', '#' + n.id), textContent: `Observation ${n.id} of ${fmtDate(n.ts)}` }),
     n.attachment_name ? ` (attached ${n.attachment_name})` : '', ': ', n.text,
   ])));
 }
@@ -2861,7 +2865,7 @@ function setStatus(text, error = false) {
 
 // Takes back the feedback just given (within 10 minutes): the finding's status goes back as it was
 function undoLink(id) {
-  const a = el('a', { href: location.hash || '#', textContent: 'Undo' });
+  const a = el('a', { href: location.pathname, textContent: 'Undo' });
   a.onclick = async (e) => {
     e.preventDefault();
     try {
@@ -2998,7 +3002,7 @@ async function load() {
   try {
     [state.overview, state.findings, state.code] = await Promise.all([api('/api/overview'), api('/api/findings'),
                                                                      api('/api/code-findings').catch(() => null)]);
-    if (state.pendingFinding) {  // opened from another instance's list of the service's code findings
+    if (state.pendingFinding) {  // the finding the address names, such as .../findings/57
       const f = state.findings.find((x) => x.id === state.pendingFinding);
       if (f) Object.assign(state, showFor(f), { selected: f.id });
       else setStatus(`There is no finding #${state.pendingFinding} on ${state.instance}.`, true);
@@ -3023,7 +3027,7 @@ async function load() {
 // in the URL's #.
 function instanceButton(i, label) {
   const age = i.commit?.running ? commitAge(i.commit) : '';
-  const b = el('button', { type: 'button', title: `${i.service} in ${i.environment}: ${i.obp_base_url}`
+  const b = el('a', { href: Addresses.instancePage(i.service, i.name), title: `${i.service} in ${i.environment}: ${i.obp_base_url}`
     + (!i.commit ? '' : i.commit.running ? ` · commit ${i.commit.git_commit.slice(0, 12)}`
        : ` · not answering since ${dayClock(i.commit.last_seen)}`)
     + (i.connected ? ' · connected' : ' · not connected')
@@ -3035,8 +3039,6 @@ function instanceButton(i, label) {
                         ariaLabel: !i.connected ? 'not connected' : i.problems ? 'connected, something to fix' : 'connected' }));
   if (i.to_review) b.append(el('span', { className: 'count', textContent: String(i.to_review),
                                           ariaLabel: `${i.to_review} to review` }));
-  b.setAttribute('aria-pressed', String(state.instance === i.name));
-  b.onclick = () => openInstance(i.name);
   return b;
 }
 
@@ -3128,7 +3130,7 @@ async function loadFocus() {
 // A link to the Changes page for the service's checkout, with how many files are changed there
 function changesCell(service) {
   const checkout = state.checkouts.find((c) => c.services.includes(service));
-  const href = '/changes?service=' + encodeURIComponent(service);
+  const href = Addresses.servicePage(service, 'changes');
   if (!checkout) return el('td', { className: 'changes' }, [el('span', { className: 'none', textContent: '—', title: 'No checkout set in senti.toml' })]);
   const text = checkout.problem ? 'Cannot read git' : checkout.changed ? `${checkout.changed} to commit` : 'Nothing to commit';
   return el('td', { className: 'changes' }, [el('a', { href, textContent: text,
@@ -3186,30 +3188,22 @@ function renderInstances() {
   grid.replaceChildren(el('table', {}, [el('thead', {}, [head]), el('tbody', {}, rows)]));
 }
 
-function openInstance(name) {
-  if (name === state.instance) return;
+// The instance this page's address names: its links in the bar and the line of page links point at its pages
+function showInstance(name) {
   state.instance = name;
-  document.getElementById('observe-link').href = '/make-observation?instance=' + encodeURIComponent(name);
-  document.getElementById('features-link').href = '/features?instance=' + encodeURIComponent(name);
-  document.getElementById('resilience-link').href = '/resilience?instance=' + encodeURIComponent(name);
-  document.getElementById('iso-link').href = '/iso27001?instance=' + encodeURIComponent(name);
-  document.getElementById('goals-link').href = '/goals?instance=' + encodeURIComponent(name);
-  // The brand and the line of page links keep the instance
-  document.querySelector('.brand').href = '/#' + encodeURIComponent(name);
-  for (const [path, [page]] of Object.entries({ '/': ['main'], ...PANEL_PAGES })) $(`p-${page}`).href = path + '#' + encodeURIComponent(name);
-  Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null, code: null, kept: null });
-  closeSearch();  // what was found belongs to the instance before
-  activityData = null;
-  history.replaceState(null, '', '#' + encodeURIComponent(name));
-  renderInstances();
+  $('observe-link').href = herePage('observations');
+  $('features-link').href = herePage('features');
+  $('resilience-link').href = herePage('resilience');
+  $('iso-link').href = herePage('iso27001');
+  $('goals-link').href = herePage('goals');
+  $('p-main').href = herePage('findings');
+  for (const page of Object.keys(PANEL_PAGES)) $(`p-${page}`).href = herePage(page);
   setStatus('');
   load();
   loadActivity();
   loadAnalysis();
-  $('sonar-box').hidden = true;
   $('p-sonarcloud').hidden = PAGE !== 'sonarcloud';
   $('sonar-more').open = PAGE === 'sonarcloud';
-  $('sonar-scan-state').textContent = '';  // the scan said belongs to the instance before
   loadSonar();  // shows the panel only when the instance names a SonarCloud project
 }
 
@@ -3421,6 +3415,7 @@ async function loadActivity() {
 async function refresh() {
   loadInstances().catch(() => {});
   loadPeers();
+  if (PAGE === 'grid') return;  // the grid page shows only the services and their instances
   await loadActivity();
   try {
     [state.overview, state.findings] = await Promise.all([api('/api/overview'), api('/api/findings')]);
@@ -3626,7 +3621,7 @@ async function loadSonar() {
 }
 function showSonarFindings() {
   pickFrom('sonarcloud');  // also kept for the service page, which a panel page goes to
-  if (PAGE !== 'main') { location.href = '/#' + encodeURIComponent(state.instance); return; }
+  if (PAGE !== 'main') { location.href = herePage('findings'); return; }
   $('froms').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 $('sonar-show').addEventListener('click', showSonarFindings);
@@ -3733,7 +3728,7 @@ async function turnScanner(on) {
 }
 $('scan-go').addEventListener('click', () => turnScanner(true));
 $('scan-stop').addEventListener('click', () => turnScanner(false));
-loadSource();
+if (PAGE !== 'grid') loadSource();
 
 (async () => {
   try {
@@ -3745,23 +3740,17 @@ loadSource();
     $('watching').textContent = `Could not load: ${e.message}`;
     return;
   }
-  const wanted = parseHash();
-  const found = state.instances.find((i) => i.name === wanted.instance);
-  if (found && wanted.finding) state.pendingFinding = wanted.finding;
-  openInstance((found || state.instances[0]).name);
-})();
-
-// A link to a finding followed on this page (/#local/57), or the address edited by hand
-window.addEventListener('hashchange', () => {
-  const wanted = parseHash();
-  if (!state.instances.some((i) => i.name === wanted.instance)) return;
-  if (wanted.instance !== state.instance) {
-    state.pendingFinding = wanted.finding;
-    openInstance(wanted.instance);
-  } else if (wanted.finding && wanted.finding !== state.selected) {
-    goToFinding(wanted.finding);
+  if (PAGE === 'grid') {
+    renderInstances();
+    // A link from before instances had their own pages, /#<instance> or /#<instance>/<number>, opens its new address
+    const old = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(?:\/(\d+))?$/);
+    const named = old && state.instances.find((i) => i.name === old[1]);
+    if (named) location.replace(old[2] ? Addresses.findingPage(named.service, named.name, old[2]) : Addresses.instancePage(named.service, named.name));
+    return;
   }
-});
+  if (HERE.finding) state.pendingFinding = HERE.finding;
+  showInstance(HERE.instance);
+})();
 
 // Go to finding: its number, with or without the #, or words from its title. Words list every item (finding, feature
 // request, observation) whose title has all of them, in any tab, and pressing one opens it.

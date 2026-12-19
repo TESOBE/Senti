@@ -10,7 +10,7 @@ from senti.packs.obp.toolchain import TOOLCHAIN
 from senti.analyst import decide
 from senti.store import Store
 from senti.summary import build_summary, to_markdown
-from senti.web import findings, make_handler, noticed_now
+from senti.web import findings, instance_page, make_handler, noticed_now
 
 from test_web import finding, request
 
@@ -64,7 +64,7 @@ def test_the_analyst_is_shown_what_people_noticed_and_how_to_answer(config):
 
 
 def test_add_observation_on_the_page(server, config):
-    status, page = request(server, "GET", "/make-observation")
+    status, page = request(server, "GET", instance_page(config, "observations"))
     assert status == 200 and b"Add observation" in page
     status, data = request(server, "POST", "/api/noticed", {"text": "Errors after the deploy", "attachment_name": "a.log",
                                                             "attachment": "boom"}, JSON)

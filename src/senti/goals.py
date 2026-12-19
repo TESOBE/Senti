@@ -1,5 +1,5 @@
 """Goals: a medium to long term aim for a service, such as "test coverage of 80 % or more" or "no more Scala ABAC
-rules", that one feature request would not reach. They are kept on the Goals page (/goals), per instance as feature
+rules", that one feature request would not reach. They are kept on the Goals page (/service/<service>/instance/<instance>/goals), per instance as feature
 requests are.
 
 Senti works towards the open goals in three ways:

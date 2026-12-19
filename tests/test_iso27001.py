@@ -4,6 +4,7 @@ from dataclasses import replace
 from senti import analyst, iso27001, scanner
 from senti.iso_controls import NAMES, NONE, PROMPT, control_of
 from senti.store import Store
+from senti.web import instance_page
 
 from test_web import request, server  # noqa: F401 (the page's server, as a fixture)
 
@@ -81,7 +82,7 @@ def test_the_page_lists_every_control_with_its_findings_by_status(config, server
     assert [(f["id"], f["group"]) for f in by["A.8.24"]] == [(dismissed, "dismissed")]
     assert by["A.8.5"] == [] and view["no_control"] == 1 and view["unlabelled"] == 1  # the server's own finding "one"
     assert view["tools"][0]["name"] == "Senti"
-    status, page = request(server, "GET", "/iso27001")
+    status, page = request(server, "GET", instance_page(config, "iso27001"))
     assert status == 200 and b"<title>Senti ISO 27001</title>" in page and b"does not make a service comply" in page
     items = json.loads(request(server, "GET", "/api/findings")[1])
     shown = next(f for f in items if f["id"] == open_one)

@@ -13,7 +13,7 @@ import pytest
 
 from senti.store import Store
 from senti import web
-from senti.web import findings, make_handler
+from senti.web import findings, instance_page, make_handler
 
 
 def finding(key, priority_inputs=(4, 0.8, 1, "rising")):
@@ -51,8 +51,8 @@ def request(port, method, path, body=None, headers=None):
     return response.status, data
 
 
-def test_page_and_findings(server):
-    status, page = request(server, "GET", "/")
+def test_page_and_findings(server, config):
+    status, page = request(server, "GET", instance_page(config))
     assert status == 200 and b"<title>Senti</title>" in page
     status, data = request(server, "GET", "/api/findings")
     items = json.loads(data)
@@ -65,19 +65,74 @@ def test_page_and_findings(server):
     assert source["scanner"]["on"] is True and source["scanner"]["scans"] == []  # on from the start
 
 
-def test_the_panels_have_their_own_pages(server):
-    # The watching, analyst, source review and SonarCloud panels each have a page: the service page itself, which shows
-    # only the panel its path names, and links to each of them
-    main = request(server, "GET", "/")[1]
-    for path in ("/watching", "/analyst", "/source-review", "/sonarcloud"):
-        status, data = request(server, "GET", path)
+def response(port, path):
+    conn = HTTPConnection("127.0.0.1", port)
+    conn.request("GET", path)
+    answer = conn.getresponse()
+    answer.read()
+    conn.close()
+    return answer.status, answer.getheader("Location")
+
+
+def test_each_instance_has_its_own_pages(server, config):
+    # The findings page and each panel page are ui.html, which shows only the part the address names; the other
+    # instance pages are their own files
+    base = f"/service/{config.service}/instance/{config.name}"
+    assert instance_page(config) == f"{base}/findings"
+    main = request(server, "GET", f"{base}/findings")[1]
+    for page_name in ("watching", "analyst", "source-review", "sonarcloud"):
+        status, data = request(server, "GET", f"{base}/{page_name}")
         assert status == 200 and data == main
-        assert f'href="{path}"'.encode() in main
-        assert f"'{path}': [".encode() in main  # in PANEL_PAGES
+        assert f"'{page_name}': '".encode() in main or f"{page_name}: '".encode() in main  # in PANEL_PAGES
+    assert request(server, "GET", f"{base}/findings/57")[1] == main  # one finding
+    for page_name, title in (("goals", b"Goals"), ("features", b"Feature requests"), ("observations", b"Add observation"),
+                             ("resilience", b"Resilience"), ("iso27001", b"ISO 27001")):
+        status, data = request(server, "GET", f"{base}/{page_name}")
+        assert status == 200 and title in data and b'<script src="/addresses.js"></script>' in data
+    status, data = request(server, "GET", "/addresses.js")
+    assert status == 200 and b"const Addresses" in data
+    # The old addresses are gone
+    for old in ("/watching", "/goals", "/features", "/make-observation", "/resilience", "/iso27001"):
+        assert request(server, "GET", old)[0] == 404
+
+
+def test_addresses_go_to_the_right_page(server, config):
+    base = f"/service/{config.service}/instance/{config.name}"
+    # With one instance, Senti's address opens its findings; the grid is still there
+    assert response(server, "/") == (302, f"{base}/findings")
+    assert request(server, "GET", "/grid")[0] == 200
+    # The wrong service for the instance goes to the right one, keeping the page and the finding
+    assert response(server, f"/service/Other/instance/{config.name}/findings/57") == (302, f"{base}/findings/57")
+    assert response(server, f"/service/Other/instance/{config.name}/goals") == (302, f"{base}/goals")
+    # An instance or a service alone opens the findings
+    assert response(server, base) == (302, f"{base}/findings")
+    assert response(server, f"/service/{config.service}") == (302, f"{base}/findings")
+    # What Senti does not have is not found, and says so as a page
+    status, data = request(server, "GET", f"/service/{config.service}/instance/nowhere/findings")
+    assert status == 404 and b"Senti watches no instance called nowhere." in data
+    assert request(server, "GET", f"{base}/nothing")[0] == 404
+    assert request(server, "GET", f"{base}/goals/3")[0] == 404  # only a finding has a number in the path
+    assert request(server, "GET", "/service/Nobody/changes")[0] == 404
+    status, data = request(server, "GET", f"/service/{config.service}/changes")
+    assert status == 200 and b"<title>Senti Changes</title>" in data
+
+
+def test_with_several_instances_senti_opens_the_grid(config):
+    other = replace(config, name="other", db_path=str(Path(config.db_path).with_name("other.db")))
+    allowed = set()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler([config, other], allowed))
+    port = httpd.server_address[1]
+    allowed.add(f"127.0.0.1:{port}")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        assert response(port, "/") == (302, "/grid")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_scan_for_focus_is_on_the_page_and_refused_without_a_sonarcloud_project(server, config):
-    assert b'id="sonar-scan"' in request(server, "GET", "/sonarcloud")[1]
+    assert b'id="sonar-scan"' in request(server, "GET", instance_page(config, "sonarcloud"))[1]
     status, data = request(server, "GET", "/api/sonar-scan")
     assert status == 200 and json.loads(data) == {}  # no scan yet
     status, data = request(server, "POST", "/api/sonar-scan", {}, {"Content-Type": "application/json"})
@@ -125,7 +180,7 @@ console.log(JSON.stringify({ off: tabs({}), on: tabs({ finished: true }), code: 
 
 
 def test_the_page_offers_show_finished_and_no_fix_committed_source(server):
-    page = request(server, "GET", "/")[1].decode()
+    page = request(server, "GET", "/grid")[1].decode()
     assert "'Show finished'" in page and 'id="ratings"' in page
     assert "'Fix committed', '" not in page and "Snoozed by you" not in page
 
@@ -539,7 +594,7 @@ def test_the_page_answers_while_senti_is_still_starting_the_rest(config, monkeyp
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         connection = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
-        connection.request("GET", "/")
+        connection.request("GET", "/grid")
         assert connection.getresponse().status == 200
         # The schedule is started on the analyst the page holds, so the page's runs and the scheduled ones are one
         assert scheduled == [analysts[config.name]]

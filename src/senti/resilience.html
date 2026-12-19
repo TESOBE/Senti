@@ -100,8 +100,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <body>
 <header>
   <div class="bar">
-    <a class="brand" href="/" title="Senti: the suggestions"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
-    <a href="/">Back to the suggestions</a>
+    <a class="brand" href="/" title="Senti: the grid of services and their instances"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
+    <a href="/" id="back-to-findings">Back to the suggestions</a>
   </div>
 </header>
 <main>
@@ -125,13 +125,13 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <ul id="how"></ul>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
+<script src="/addresses.js"></script>
 <script>
 // Everything shown is set as text, never as HTML: probes' answers come from Claude, paths from the code.
 const el = (tag, props, children = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const svg = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-const params = new URLSearchParams(location.search);
-let instance = params.get('instance');
+let instance = Addresses.here()?.instance;  // the page's address: /service/<service>/instance/<instance>/resilience
 const HOW = {
   probes: 'Careless-edit probes: of the latest 20 deliberate mistakes, the share that a test or check caught. It is scored once 3 probes have finished.',
   coverage: "Test coverage: the share of the code's lines that its tests run, not counting the tests themselves. Senti uses SonarCloud's figure when it has one, and otherwise measures it itself.",
@@ -141,10 +141,12 @@ const HOW = {
 };
 
 const KINDS = { goal: 'Goal', wanted: 'Feature request', noticed: 'Observation' };
-const PAGES = { goal: '/goals', wanted: '/features', noticed: '/make-observation' };
+const PAGES = { goal: 'goals', wanted: 'features', noticed: 'observations' };
+// The address of one of the pages of the instance that keeps the score: the same service as this page's
+const keptPage = (page, rest) => Addresses.instancePage(Addresses.here().service, kept || instance, page, rest);
 let kept = null;  // the instance that keeps the score, and what is made from its issues
 const addressedLink = (a) => el('a', {
-  href: PAGES[a.kind] + '?instance=' + encodeURIComponent(kept || instance) + '#' + a.id,
+  href: keptPage(PAGES[a.kind], '#' + a.id),
   textContent: `${KINDS[a.kind]} ${a.id}` });
 
 // Address this: the issue's suggested request, to edit, sent as a goal (Senti works towards it a step a day), a feature
@@ -327,7 +329,7 @@ function probeCard(p) {
     ...(p.files?.length ? [el('p', { className: 'places', textContent: p.files.join(', ') })] : []),
     ...(p.caught_by ? [el('p', { textContent: (p.status === 'caught' ? 'Caught by: ' : 'What ran, and still passed: ') + p.caught_by })] : []),
     ...(p.status === 'missed' ? [el('p', { textContent: 'What it means: no test or check makes sure of this rule. If someone made this mistake for real, the build would stay green and the mistake would reach a release. A test that fails on this mistake closes the gap: Address this asks for one.' })] : []),
-    ...(p.wanted_id ? [el('p', {}, [el('a', { href: `/features?instance=${encodeURIComponent(kept || instance)}#${p.wanted_id}`, textContent: `Feature request ${p.wanted_id}: a test that would catch this mistake` })])] : []),
+    ...(p.wanted_id ? [el('p', {}, [el('a', { href: keptPage('features', `#${p.wanted_id}`), textContent: `Feature request ${p.wanted_id}: a test that would catch this mistake` })])] : []),
     ...(p.issue ? [addressBox(p.issue)] : []),
     ...(p.status === 'failed' && p.answer ? [el('p', { className: 'meta', textContent: p.answer })] : []),
   ]);
@@ -380,12 +382,19 @@ document.getElementById('probe').addEventListener('click', async () => {
 });
 
 (async () => {
+  Addresses.followHere();
   try {
     const instances = await fetch('/api/instances').then((r) => r.json());
     if (instances.length > 1) {
       const select = document.getElementById('instance');
       select.replaceChildren(...instances.map((i) => el('option', { value: i.name, textContent: i.name, selected: i.name === instance })));
-      select.addEventListener('change', () => { instance = select.value; history.replaceState(null, '', '?instance=' + encodeURIComponent(instance)); load(); });
+      select.addEventListener('change', () => {
+        instance = select.value;
+        const chosen = instances.find((i) => i.name === instance);
+        history.replaceState(null, '', Addresses.instancePage(chosen.service, chosen.name, 'resilience'));
+        Addresses.followHere();
+        load();
+      });
       document.getElementById('pick').hidden = false;
     }
     await load();

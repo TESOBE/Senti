@@ -7,6 +7,7 @@ to OBP-API. A running commit missing from the checkout is looked up on GitHub (O
 open in the same browser cannot use it (DNS rebinding, cross-site POSTs).
 """
 
+import html
 import ipaddress
 import json
 from datetime import datetime
@@ -18,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from http import HTTPStatus
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
@@ -72,6 +73,14 @@ ISO27001_PATH = "/api/iso27001"  # the findings by ISO 27001 control, and the to
 RESILIENCE_PATH = "/api/resilience"  # the Resilience score, its parts, trend and probes
 PROBE_PATH = "/api/resilience/probe"  # queue a careless-edit probe now
 COVERAGE_PATH = "/api/resilience/coverage"  # queue a measure of test coverage now
+# An instance's own pages: /service/<service>/instance/<instance>/<page>, and /findings/<number> for one finding. The
+# same list is in addresses.js. Each maps to the file that serves it: ui.html shows only the part its path names.
+INSTANCE_PAGES = {"findings": "ui.html", "watching": "ui.html", "analyst": "ui.html", "source-review": "ui.html",
+                  "sonarcloud": "ui.html", "goals": "goals.html", "features": "features.html",
+                  "observations": "make-observation.html", "resilience": "resilience.html", "iso27001": "iso27001.html"}
+SERVICE_PAGES = {"changes": "changes.html"}  # a service's own pages: /service/<service>/<page>
+INSTANCE_PAGE_PATH = re.compile(r"^/service/([^/]+)/instance/([^/]+)(?:/([a-z0-9-]+)(?:/(\d+))?)?/?$")
+SERVICE_PAGE_PATH = re.compile(r"^/service/([^/]+)(?:/([a-z0-9-]+))?/?$")
 GOALS_PATH = "/api/goals"  # the instance's goals, each with its steps; POST: add one
 GOAL_ACTION_PATH = re.compile(r"^/api/goals/(\d+)/(step|close|reopen)$")
 WANTED_TEXT_PATH = re.compile(r"^/api/wanted/(\d+)/text$")  # Edit a feature request: body {"text"}
@@ -480,6 +489,11 @@ def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]
     return result
 
 
+def instance_page(config: Config, page_name: str = "findings", rest: str = "") -> str:
+    """The address of one of an instance's pages (INSTANCE_PAGES), as addresses.js makes it."""
+    return f"/service/{quote(config.service, safe='')}/instance/{quote(config.name, safe='')}/{page_name}{rest}"
+
+
 def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[str, Analyst] | None = None,
                  scanner: Scanner | None = None):
     """One page for all instances; each API call names its instance with `?instance=` (default: the first).
@@ -566,6 +580,44 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 self._json(HTTPStatus.NOT_FOUND, {"error": "No such instance"})
             return config
 
+        def _redirect(self, location: str) -> None:
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+        def _not_found_page(self, text: str) -> None:
+            body = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Senti</title></head><body>'
+                    f'<p>{html.escape(text)}</p><p><a href="/">See the services Senti watches</a></p></body></html>')
+            self._send(HTTPStatus.NOT_FOUND, body.encode(), "text/html; charset=utf-8")
+
+        def _instance_page(self, service_part: str, instance_part: str, page_name: str | None,
+                           finding_part: str | None) -> None:
+            """One of an instance's pages (INSTANCE_PAGES). An address naming the wrong service for the instance, or
+            no page, goes to the right address; an unknown instance or page is not found."""
+            config = by_name.get(unquote(instance_part))
+            if config is None:
+                return self._not_found_page(f"Senti watches no instance called {unquote(instance_part)}.")
+            if page_name is not None and (page_name not in INSTANCE_PAGES or (finding_part and page_name != "findings")):
+                return self._not_found_page(f"An instance has no page called {page_name}.")
+            rest = f"/{finding_part}" if finding_part else ""
+            if page_name is None or unquote(service_part) != config.service:
+                return self._redirect(instance_page(config, page_name or "findings", rest))
+            self._send(HTTPStatus.OK, page(INSTANCE_PAGES[page_name]), "text/html; charset=utf-8")
+
+        def _service_page(self, service_part: str, page_name: str | None) -> None:
+            """One of a service's pages (SERVICE_PAGES); the service's address alone goes to its first instance."""
+            service_name = unquote(service_part)
+            mine = [c for c in configs if c.service == service_name]
+            if not mine:
+                return self._not_found_page(f"Senti watches no service called {service_name}.")
+            if page_name is None:
+                return self._redirect(instance_page(mine[0]))
+            if page_name not in SERVICE_PAGES:
+                return self._not_found_page(f"A service has no page called {page_name}.")
+            self._send(HTTPStatus.OK, page(SERVICE_PAGES[page_name]), "text/html; charset=utf-8")
+
         def _with_store(self, config: Config, fn):
             store = Store(config.db_path)
             try:
@@ -581,42 +633,41 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if not self._trusted():
                 return self._json(HTTPStatus.FORBIDDEN, {"error": "Unexpected Host or Origin"})
             path = urlsplit(self.path).path
-            # The service page, and the pages for its watching, analyst, source review and SonarCloud panels: the same
-            # page, which shows only the part the path names (PANEL_PAGES in ui.html)
-            if path in ("/", "/watching", "/analyst", "/source-review", "/sonarcloud"):
+            # Senti's address alone opens the grid of services and their instances; with only one instance there is
+            # nothing to choose, so it opens that instance's findings. A browser keeps an old link's #local/57 across
+            # the redirect, and the grid opens its new address.
+            if path == "/":
+                return self._redirect(instance_page(configs[0]) if len(configs) == 1 else "/grid")
+            if path == "/grid":  # the grid: a row per service, a column per environment, its instances in each cell
                 return self._send(HTTPStatus.OK, page("ui.html"), "text/html; charset=utf-8")
+            if path == "/addresses.js":  # every page's addresses (INSTANCE_PAGES), shared by all the pages
+                return self._send(HTTPStatus.OK, page("addresses.js"), "text/javascript; charset=utf-8")
+            if path == "/changes":  # every checkout's changes; one service's are at /service/<service>/changes
+                return self._send(HTTPStatus.OK, page("changes.html"), "text/html; charset=utf-8")
+            if found := INSTANCE_PAGE_PATH.match(path):
+                return self._instance_page(*found.groups())
+            if found := SERVICE_PAGE_PATH.match(path):
+                return self._service_page(*found.groups())
             if path == "/help":
                 return self._send(HTTPStatus.OK, page("help.html"), "text/html; charset=utf-8")
             if path == "/fixed":
                 return self._send(HTTPStatus.OK, page("fixed.html"), "text/html; charset=utf-8")
             if path == "/setup":
                 return self._send(HTTPStatus.OK, page("setup.html"), "text/html; charset=utf-8")
-            if path == "/changes":
-                return self._send(HTTPStatus.OK, page("changes.html"), "text/html; charset=utf-8")
             if path == "/peek.js":  # the quick look at a file's changes, shared by the Changes page and a finding's Related files
                 return self._send(HTTPStatus.OK, page("peek.js"), "text/javascript; charset=utf-8")
-            if path == "/make-observation":
-                return self._send(HTTPStatus.OK, page("make-observation.html"), "text/html; charset=utf-8")
-            if path == "/features":
-                return self._send(HTTPStatus.OK, page("features.html"), "text/html; charset=utf-8")
             if path == "/settings":
                 return self._send(HTTPStatus.OK, page("settings.html"), "text/html; charset=utf-8")
-            if path == "/goals":
-                return self._send(HTTPStatus.OK, page("goals.html"), "text/html; charset=utf-8")
             if path == GOALS_PATH:
                 if config := self._instance():
                     self._json(HTTPStatus.OK, {"goals": goals.view(config),
                                                "unavailable": unavailable_reason(config, scheduled=False),
                                                "step_hours": goals.STEP_SECONDS // 3600})
                 return
-            if path == "/resilience":
-                return self._send(HTTPStatus.OK, page("resilience.html"), "text/html; charset=utf-8")
             if path == RESILIENCE_PATH:
                 if config := self._instance():
                     self._json(HTTPStatus.OK, resilience.view(configs, config))
                 return
-            if path == "/iso27001":  # the findings by ISO 27001 control, as evidence (iso27001.py)
-                return self._send(HTTPStatus.OK, page("iso27001.html"), "text/html; charset=utf-8")
             if path == ISO27001_PATH:
                 if config := self._instance():
                     self._json(HTTPStatus.OK, iso27001.view(configs, config))
