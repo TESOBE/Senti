@@ -269,7 +269,7 @@ uv run senti ui                      # only the web page
 ```
 
 `run`, `collect` and `ui` also schedule the analyst (`--no-analyst` to leave it out). It runs headless
-(`claude -p --agent senti-analyst`) once soon after startup, then every `SENTINEL_ANALYSE_MINUTES` (60). The first runs of the instances whose analyst can run are spread evenly over that interval (with 4 of them: at startup, then 15, 30 and 45 minutes later), and they share the one interval, so they stay that far apart. At most `SENTINEL_ANALYSE_AT_ONCE` (1) scheduled analyses run at once over all instances: one that is due while they are all taken waits its turn, the longest waiting first, and the page says so. An analysis you start yourself, with **Run analysis now** under Analyst or **Analyse now** beside a service's Focus box, never waits, but counts while it runs. It runs only when it is worth the tokens:
+(`claude -p --agent senti-analyst`) once soon after startup, then every `SENTINEL_ANALYSE_MINUTES` (60). The first runs of the instances whose analyst can run are spread evenly over that interval (with 4 of them: at startup, then 15, 30 and 45 minutes later), and they share the one interval, so they stay that far apart. At most `SENTINEL_ANALYSE_AT_ONCE` (1) scheduled analyses run at once over all instances: one that is due while they are all taken waits its turn, the longest waiting first, and the page says so. An analysis you start yourself, with **Run analysis now** on the Analyst page (/analyst) or **Analyse now** beside a service's Focus box, never waits, but counts while it runs. It runs only when it is worth the tokens:
 
 - at least `SENTINEL_ANALYSE_MIN_WATCH_HOURS` (2) watched in the last 6h; until then it checks every minute;
 - something new since the last run: a new problem, one at least twice as frequent as before, or a
@@ -288,7 +288,7 @@ A finding about a service's code, rather than about what one instance did, belon
 If OBP-API is not up yet, the collector keeps trying and records the failed polls, so start OBP-API
 and OBP-OIDC first if you want clean coverage figures.
 
-To run it now: the page's "Run analysis now" button, `uv run senti analyse` (`--force` even if nothing
+To run it now: the Analyst page's "Run analysis now" button, `uv run senti analyse` (`--force` even if nothing
 is new), or open Claude Code in
 this directory and ask:
 
@@ -364,7 +364,7 @@ When you notice something Senti has not, such as an error on a page or a log fil
 
 ### Feature requests
 
-To have Senti build something a service does not do yet, press **Feature requests** on the main page (`/features`). Choose the service and its instance, say what the feature should do and, if you like, attach a file such as a spec. A feature request is just what someone wants: it goes to To review on the main page, and **Fix this** builds it the way it makes a fix. Claude works in Senti's worktree, with tests unless you chose to build without them, Senti compiles the change again and stages it in your checkout, and you review it, then press Commit (with Claude's message, or your edit of it) or commit it with git yourself. Edit, under its text, changes what it asks for (not while it is being built or waits in To commit). A comment you save on it goes to Claude with it. When you press Discard, or it could not be built, Fix this tries again. Something too big for one change is best asked for as several feature requests: name one in another by its number (#12), and Claude is told what that one is and whether it is built yet.
+To have Senti build something a service does not do yet, press **Feature requests** on the main page (`/features`). Choose the service and its instance, say what the feature should do and, if you like, attach a file such as a spec. A feature request is just what someone wants: it goes to To review on the main page, and **Fix this** builds it the way it makes a fix. Claude works in Senti's worktree, with tests unless you chose to build without them, Senti compiles the change again and stages it in your checkout, and you review it, then press Commit (with Claude's message, or your edit of it) or commit it with git yourself. Edit, under its text, changes what it asks for (not while it is being built or waits in To commit). A comment you save on it goes to Claude with it, and Senti answers it, as it answers a comment on a finding, but takes no action on a feature request. When you press Discard, or it could not be built, Fix this tries again. Something too big for one change is best asked for as several feature requests: name one in another by its number (#12), and Claude is told what that one is and whether it is built yet.
 
 Feature requests share Fix this's queue and come after the findings queued there, and only one change is staged at a time. Pause queue (on the main page, and on the Feature requests page) lets what is being fixed or built finish, then starts nothing more, in any instance, until you press Resume queue, so you can commit your own work without the next fix running. While it is paused there is a file `work/fix-queue-paused` in Senti's folder. Feature requests are kept apart from findings: they are not scored, not put in the digest, and nothing is learnt from them. From the command line: `senti wanted add "what it should do" --file spec.md`, `senti wanted list` and `senti wanted show <id>`.
 

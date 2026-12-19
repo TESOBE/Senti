@@ -65,8 +65,19 @@ def test_page_and_findings(server):
     assert source["scanner"]["on"] is True and source["scanner"]["scans"] == []  # on from the start
 
 
+def test_the_panels_have_their_own_pages(server):
+    # The watching, analyst, source review and SonarCloud panels each have a page: the service page itself, which shows
+    # only the panel its path names, and links to each of them
+    main = request(server, "GET", "/")[1]
+    for path in ("/watching", "/analyst", "/source-review", "/sonarcloud"):
+        status, data = request(server, "GET", path)
+        assert status == 200 and data == main
+        assert f'href="{path}"'.encode() in main
+        assert f"'{path}': [".encode() in main  # in PANEL_PAGES
+
+
 def test_scan_for_focus_is_on_the_page_and_refused_without_a_sonarcloud_project(server, config):
-    assert b'id="sonar-scan"' in request(server, "GET", "/")[1]
+    assert b'id="sonar-scan"' in request(server, "GET", "/sonarcloud")[1]
     status, data = request(server, "GET", "/api/sonar-scan")
     assert status == 200 and json.loads(data) == {}  # no scan yet
     status, data = request(server, "POST", "/api/sonar-scan", {}, {"Content-Type": "application/json"})

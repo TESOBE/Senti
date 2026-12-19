@@ -213,8 +213,11 @@ def test_the_page_adds_a_request_and_fix_this_builds_it(cfg, trees, monkeypatch)
         status, data = http(port, "GET", "/api/wanted", headers={"Host": f"127.0.0.1:{port}"})
         [shown] = json.loads(data)["requests"]
         assert shown["state"] == "new" and shown["tests"] == 0 and "attachment" not in shown and "fix_patch" not in shown
+        answering = []
+        monkeypatch.setattr("senti.replies.start", lambda config, number: answering.append(number) or {"reply_status": "running"})
+        monkeypatch.setattr("senti.web.unavailable_reason", lambda config, scheduled=True: None)
         status, data = http(port, "POST", f"/api/findings/{wanted_id}/feedback", {"verdict": "comment", "comment": "Keep it short"}, json_headers)
-        assert status == 200 and json.loads(data) == {"ok": True}  # kept for the build; nobody answers it
+        assert status == 200 and json.loads(data)["reply_status"] == "running" and answering == [wanted_id]  # answered, and kept for the build
         status, data = http(port, "POST", f"/api/wanted/{wanted_id}/text", {"text": "Export the findings as CSV, sorted"}, json_headers)
         assert status == 200 and request(cfg, wanted_id)["text"] == "Export the findings as CSV, sorted"  # Edit
         status, data = http(port, "POST", f"/api/wanted/{wanted_id}/text", {"text": ""}, json_headers)

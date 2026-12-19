@@ -265,18 +265,19 @@ ul.endpoints li { margin: 3px 0; overflow-wrap: anywhere; }
 ul.endpoints li.also { margin-top: 8px; font-size: 12px; color: var(--muted); }
 .item .meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .empty { padding: 24px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--muted); text-align: center; }
-/* The finding on the left; its status, ratings and actions on the right, kept in view while you read */
-.d-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 32px; align-items: start; }
-.d-side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; padding: 0 4px 0 24px;
-  border-left: 1px solid var(--line); overflow-wrap: anywhere; }
-.d-side .grades { margin-top: 0; }
-.d-side .grades button { padding: 0 14px; }
-.d-side .actions button { min-width: 0; align-self: stretch; }
+/* The finding's ratings and actions, its Fix, between its Suggested change and its Related files, as wide as the finding,
+   so a fix's file changes and the quick look at a file's changes (peek.js) right of the mouse have room */
+.d-cols { display: flex; flex-direction: column; }
+.d-side { overflow-wrap: anywhere; }
+#detail.item:not(.feature) #d-fix-heading { display: none; }  /* an observation has nothing to fix */
+#d-grades { margin: 0 0 24px; }  /* under the scores, which leave room above them */
+#d-grades button { padding: 0 14px; }
+.d-side .actions button { min-width: 0; }
+/* With the width of the finding, the buttons sit in rows; what a button came to (a fix's file changes) has a row of its own */
+.d-side .respond > .side { max-width: none; }
+.d-side .actions { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.d-side .actions > .outcome, .d-side .actions .desc.full { flex-basis: 100%; }
 .d-side .respond { border-top: 0; padding-top: 0; }
-@media (max-width: 1000px) {
-  .d-cols { grid-template-columns: minmax(0, 1fr); }
-  .d-side { position: static; max-height: none; overflow: visible; padding: 20px 0 0; border-left: 0; border-top: 1px solid var(--line); }
-}
 article { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 28px; }
 article .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; font-size: 13px; color: var(--muted); }
 /* Ask Linked Sentis: left of the number, which it pushes right */
@@ -372,6 +373,19 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong)
 /* Activity */
 :root { --bad: var(--danger); }
 .activity { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; margin-bottom: 28px; }
+/* The service page and its panel pages (PANEL_PAGES): a line of links between them, each with how its panel is doing;
+   the service page shows the suggestions, and each panel page only its panel */
+.panels { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 24px; }
+.panels a { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--surface); color: inherit; text-decoration: none; font-size: 14px; }
+.panels a:hover, .panels a:focus-visible { border-color: var(--accent); }
+.panels a[aria-current="page"] { border-color: var(--accent); font-weight: 600; }
+.panels a[hidden] { display: none; }
+.panel-box { display: none; }
+body[data-page="watching"] #watching-box, body[data-page="analyst"] #analyst-box,
+body[data-page="source-review"] #source-box, body[data-page="sonarcloud"] #sonar-box:not([hidden]) { display: block; }
+body:not([data-page="main"]) #suggestions, body:not([data-page="main"]) #setup, body:not([data-page="main"]) #scan-banner { display: none; }
+#sonar-box.none .run-now, #sonar-box.none #sonar-more { display: none; }
 .pulse-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
 .pulse { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); position: relative; flex: none; }
@@ -582,6 +596,13 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     <p class="intro" id="setup-intro"></p>
     <ol class="problems" id="setup-problems"></ol>
   </section>
+  <nav class="panels" id="panels" aria-label="Senti's pages for this instance">
+    <a id="p-main" href="/">Suggested improvements</a>
+    <a id="p-watching" href="/watching" title="The log messages and metrics Senti collects"><span class="dot" id="p-watching-dot"></span><span id="p-watching-text">Watching</span></a>
+    <a id="p-analyst" href="/analyst" title="The analyst, which reads what was collected and records findings"><span class="dot" id="p-analyst-dot"></span><span id="p-analyst-text">Analyst</span></a>
+    <a id="p-source-review" href="/source-review" title="Claude's review of the code behind each endpoint"><span class="dot" id="p-source-review-dot"></span><span id="p-source-review-text">Source review</span></a>
+    <a id="p-sonarcloud" href="/sonarcloud" title="SonarCloud's issues and the suggested SonarCloud settings" hidden><span id="p-sonarcloud-text">SonarCloud</span></a>
+  </nav>
   <div id="suggestions">
   <div class="title">
     <h1 id="suggestions-title">Suggested improvements</h1>
@@ -645,6 +666,15 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
         <div><small>Effort</small><b id="d-effort"></b></div>
         <div><small>Trend</small><b id="d-trend"></b></div>
       </div>
+      </div>
+      <div class="grades" id="d-grades" role="group" aria-label="How much this matters to you">
+        <button type="button" autocomplete="off" data-verdict="relevant" data-testid="grade-relevant" title="Worth fixing">Relevant</button>
+        <button type="button" autocomplete="off" data-verdict="important" data-testid="grade-important" title="Worth fixing soon; counts twice in what Senti learns">Important</button>
+        <button type="button" autocomplete="off" data-verdict="urgent" data-testid="grade-urgent" title="Fix first: also puts it at the head of the Fix this queue">Urgent</button>
+        <button type="button" autocomplete="off" data-verdict="later" data-testid="grade-later" title="Puts it away for a while; it comes back by itself">Snooze</button>
+        <button type="button" autocomplete="off" data-verdict="dismissed" data-testid="grade-dismissed" title="Hides it and its log messages for good">Dismiss</button>
+      </div>
+      <div class="d-main finding-only">
       <div id="d-noticed" hidden><h3>What a person noticed</h3><div id="d-noticed-list"></div></div>
       <p class="peer-claim" id="d-code" data-testid="code-finding" hidden></p>
       <p class="peer-claim" id="d-peer" data-testid="peer-claim" hidden></p>
@@ -654,23 +684,9 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <h3>Evidence</h3><p id="d-evidence"></p>
       <h3>Why it happens</h3><p id="d-hypothesis"></p>
       <h3>Suggested change</h3><p id="d-fix"></p>
-      <h3 id="d-where">Related files</h3><ul class="files" id="d-files"></ul>
-      <div id="d-lines" data-testid="code-lines"></div>
-      <h3>History</h3>
-      <div class="history">
-        <div class="introduced" id="d-introduced" hidden></div>
-        <div id="d-history"></div>
-        <button type="button" id="trace-btn" title="Which commit introduced the problem">Trace history</button>
       </div>
-      </div>
-      <aside class="d-side" aria-label="Status and actions">
-      <div class="grades side" role="group" aria-label="How much this matters to you">
-        <button type="button" autocomplete="off" data-verdict="relevant" data-testid="grade-relevant" title="Worth fixing">Relevant</button>
-        <button type="button" autocomplete="off" data-verdict="important" data-testid="grade-important" title="Worth fixing soon; counts twice in what Senti learns">Important</button>
-        <button type="button" autocomplete="off" data-verdict="urgent" data-testid="grade-urgent" title="Fix first: also puts it at the head of the Fix this queue">Urgent</button>
-        <button type="button" autocomplete="off" data-verdict="later" data-testid="grade-later" title="Puts it away for a while; it comes back by itself">Snooze</button>
-        <button type="button" autocomplete="off" data-verdict="dismissed" data-testid="grade-dismissed" title="Hides it and its log messages for good">Dismiss</button>
-      </div>
+      <aside class="d-side" aria-labelledby="d-fix-heading">
+      <h3 id="d-fix-heading">Fix</h3>
       <div class="respond">
         <div class="side">
         <p class="previous" id="d-previous" hidden></p>
@@ -728,11 +744,21 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
         <p class="status" role="status" id="status"></p>
       </div>
       </aside>
+      <div class="d-main finding-only">
+      <h3 id="d-where">Related files</h3><ul class="files" id="d-files"></ul>
+      <div id="d-lines" data-testid="code-lines"></div>
+      <h3>History</h3>
+      <div class="history">
+        <div class="introduced" id="d-introduced" hidden></div>
+        <div id="d-history"></div>
+        <button type="button" id="trace-btn" title="Which commit introduced the problem">Trace history</button>
+      </div>
+      </div>
       </div>
     </article>
   </div>
   </div>
-  <section class="activity" aria-labelledby="activity-title">
+  <section class="activity panel-box" id="watching-box" aria-labelledby="activity-title">
     <h2 id="activity-title" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Monitoring activity</h2>
     <div class="pulse-row">
       <span class="pulse"><span class="dot" id="a-dot"></span><span id="a-state">Loading…</span></span>
@@ -751,7 +777,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <div class="chart" id="chart-calls"></div>
     </div>
   </section>
-  <section class="activity analysis" aria-labelledby="analysis-title">
+  <section class="activity analysis panel-box" id="analyst-box" aria-labelledby="analysis-title">
     <div class="pulse-row">
       <span class="pulse"><span class="dot" id="n-dot"></span><span id="analysis-title">Analyst</span></span>
       <span class="sub" id="n-when"></span>
@@ -779,7 +805,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     </div>
     </details>
   </section>
-  <section class="activity analysis" aria-labelledby="source-title">
+  <section class="activity analysis panel-box" id="source-box" aria-labelledby="source-title">
     <div class="pulse-row">
       <span class="pulse"><span class="dot" id="scan-dot"></span><span id="source-title">Source review</span></span>
       <span class="sub" id="source-when"></span>
@@ -805,7 +831,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     <ul class="waiting" id="source-instances"></ul>
     </details>
   </section>
-  <section class="activity analysis" aria-labelledby="sonar-title" id="sonar-box" hidden>
+  <section class="activity analysis panel-box" aria-labelledby="sonar-title" id="sonar-box" hidden>
     <div class="pulse-row">
       <span class="pulse"><span id="sonar-title">SonarCloud settings</span></span>
       <span class="sub" id="sonar-when"></span>
@@ -894,6 +920,13 @@ const CAT_COLOR = { bug: 'var(--danger)', reliability: 'var(--danger)', security
 const CATEGORIES = [['security', 'Security'], ['bug', 'Bug'], ['reliability', 'Reliability'], ['performance', 'Performance'],
                     ['api-contract', 'API contract'], ['readability', 'Readability']];
 // Show finished and the rating are not remembered: every page load starts with both off
+// The page this is: the service page (main), or one of its panel pages, which web.py serves from this same file
+const PANEL_PAGES = { '/watching': ['watching', 'Watching'], '/analyst': ['analyst', 'Analyst'],
+                      '/source-review': ['source-review', 'Source review'], '/sonarcloud': ['sonarcloud', 'SonarCloud'] };
+const [PAGE, PAGE_TITLE] = PANEL_PAGES[location.pathname] || ['main', null];
+document.body.dataset.page = PAGE;
+if (PAGE_TITLE) document.title = `Senti · ${PAGE_TITLE}`;
+document.getElementById(`p-${PAGE}`).setAttribute('aria-current', 'page');
 const state = { from: savedFrom(), rating: null, finished: false, instance: null, instances: [], checkouts: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
 
 const $ = (id) => document.getElementById(id);
@@ -1735,10 +1768,9 @@ function renderFeatureSide(f) {
   dismissLabel(true);
   document.querySelectorAll('.grades button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.verdict === f.rating)));
   const fb = f.feedback;
-  $('d-previous').hidden = !fb;
-  if (fb) $('d-previous').textContent = fb.verdict === 'comment' ? `Last comment ${fmtDate(fb.ts)}: “${fb.comment}”`
-    : `Marked ${fb.verdict} on ${fmtDate(fb.ts)}`;
-  $('d-exchange').hidden = true;
+  $('d-previous').hidden = !fb || fb.verdict === 'comment';  // a comment shows with Senti's answer, below
+  if (fb) $('d-previous').textContent = `Marked ${fb.verdict} on ${fmtDate(fb.ts)}`;
+  renderReply(f);  // Senti answers a comment on it too
   renderFix(f);  // a finding's Fix this and To commit panel, on its build (web.placed_items)
   if (f.request && f.request.state === 'done') {  // built: anything more is a new feature request
     $('fix-btn').disabled = $('fix-fast-btn').disabled = true;
@@ -2108,10 +2140,15 @@ function renderFix(f) {
   $('d-staged').hidden = !staged;
   if (staged) {
     renderFileChanges();
-    // Each file opens the Changes page of the service's checkout with that file's changes shown
-    const service = state.instances.find((i) => i.name === state.instance)?.service || '';
-    $('d-staged-files').replaceChildren(...(f.fix_files || []).map((name) => el('li', {}, [el('a', { textContent: name,
-      href: `/changes?service=${encodeURIComponent(service)}&path=${encodeURIComponent(name)}`, title: `See the changes of ${name}` })])));
+    // Each file opens the Changes page of the service's checkout with that file's changes shown, and resting the mouse on
+    // it shows them right of the mouse; drawn again only when they change, as a new link under the mouse loses its quick look
+    const drawn = JSON.stringify([openService(), f.id, f.fix_files || [], state.checkouts.some((c) => c.services.includes(openService()))]);
+    if ($('d-staged-files').dataset.drawn !== drawn) {
+      $('d-staged-files').dataset.drawn = drawn;
+      $('d-staged-files').replaceChildren(...(f.fix_files || []).map((name) => el('li', {}, [peekable(el('a', { textContent: name,
+        href: changesHref(name), title: `See the changes of ${name} on the Changes page` }), name)])));
+      Peek.hideIfGone();
+    }
     // Your edit is kept per finding until you commit, also when the page refreshes itself
     if (document.activeElement !== $('d-commit-msg') || $('d-commit-msg').dataset.for !== String(f.id)) {
       $('d-commit-msg').value = commitMessage(f);
@@ -2846,7 +2883,7 @@ async function respond(verdict) {
   const id = state.selected;
   if (id == null) return;
   if (verdict === 'fixed' && !confirm(`Mark #${id} as fixed? It moves to Done.`)) return;
-  const deleting = state.findings.find((x) => x.id === id)?.kind === 'feature';  // Dismiss on a feature request deletes it, and nobody answers a comment on one
+  const deleting = state.findings.find((x) => x.id === id)?.kind === 'feature';  // Dismiss on a feature request deletes it
   if (verdict === 'dismissed' && !confirm(deleting
     ? `Delete #${id}? Commits made for it stay in git. This cannot be undone.`
     : `Dismiss #${id}? It and its log messages are hidden for good; this cannot be undone.`)) return;
@@ -2877,11 +2914,11 @@ async function respond(verdict) {
       : ' It is at the head of the Fix this queue; Undo leaves it there.';
     setStatus(deleting && verdict === 'dismissed' ? `Deleted #${id}.`
       : verdict !== 'comment' ? `Recorded “${said}” for #${id}.${queue}`
-      : deleting ? `Comment saved for #${id}. Fix this follows it when it builds the feature.`
       : done.not_answered ? `Comment saved for #${id}. Senti cannot answer it here: ${done.not_answered}`
+      : deleting ? `Comment saved for #${id}. Senti is answering it, and Fix this follows it when it builds the feature.`
       : `Comment saved for #${id}. Senti is answering it.`);
     if (verdict !== 'dismissed') $('status').append(' ', undoLink(id));
-    if (verdict === 'comment' && !done.not_answered && !deleting) pollWhileRunning(id, 'reply_status');
+    if (verdict === 'comment' && !done.not_answered) pollWhileRunning(id, 'reply_status');
     if (verdict === 'urgent' && !done.not_queued) pollWhileRunning(id, 'fix_status');
     loadLearned();
     // The list again, for where the finding is now (a rating can move it): a failure here leaves what was recorded
@@ -3157,6 +3194,9 @@ function openInstance(name) {
   document.getElementById('resilience-link').href = '/resilience?instance=' + encodeURIComponent(name);
   document.getElementById('iso-link').href = '/iso27001?instance=' + encodeURIComponent(name);
   document.getElementById('goals-link').href = '/goals?instance=' + encodeURIComponent(name);
+  // The brand and the line of page links keep the instance
+  document.querySelector('.brand').href = '/#' + encodeURIComponent(name);
+  for (const [path, [page]] of Object.entries({ '/': ['main'], ...PANEL_PAGES })) $(`p-${page}`).href = path + '#' + encodeURIComponent(name);
   Object.assign(state, { tab: 'review', selected: null, findings: [], overview: null, code: null, kept: null });
   closeSearch();  // what was found belongs to the instance before
   activityData = null;
@@ -3167,7 +3207,8 @@ function openInstance(name) {
   loadActivity();
   loadAnalysis();
   $('sonar-box').hidden = true;
-  $('sonar-more').open = false;
+  $('p-sonarcloud').hidden = PAGE !== 'sonarcloud';
+  $('sonar-more').open = PAGE === 'sonarcloud';
   $('sonar-scan-state').textContent = '';  // the scan said belongs to the instance before
   loadSonar();  // shows the panel only when the instance names a SonarCloud project
 }
@@ -3396,7 +3437,23 @@ async function refresh() {
   }
 }
 
-setInterval(renderActivity, 1000);
+setInterval(() => { renderActivity(); renderPanels(); }, 1000);
+
+// The line of page links: each panel's dot and state, as its panel shows them, with when as the link's title
+let sourceSummary = 'Source review';
+function renderPanels() {
+  const show = (page, dot, text, when) => {
+    if (dot) $(`p-${page}-dot`).className = $(dot).className;
+    $(`p-${page}-text`).textContent = text;
+    $(`p-${page}`).title = when;
+  };
+  const watching = $('a-state').textContent;  // "Watching", or what stops it, such as "No polls yet"
+  show('watching', 'a-dot', watching.startsWith('Watching') ? watching : `Watching: ${watching.charAt(0).toLowerCase()}${watching.slice(1)}`,
+       $('a-when').textContent);
+  show('analyst', 'n-dot', $('analysis-title').textContent, $('n-when').textContent);
+  show('source-review', 'scan-dot', sourceSummary, $('scan-state').textContent);
+  show('sonarcloud', null, $('sonar-scan').disabled ? 'SonarCloud: reading it now' : 'SonarCloud', $('sonar-when').textContent);
+}
 setInterval(refresh, 30000);
 loadPeers();
 
@@ -3467,6 +3524,7 @@ const o6 = () => (state.overview ? state.overview.window_hours : 6);
 // A Details section opens by itself when something needs attention, and closes again after; in between, it stays
 // as the person left it
 function autoOpen(details, attention) {
+  if (PAGE !== 'main') { details.open = true; return; }  // on its own page, a panel shows everything
   if (details.dataset.attention !== String(attention)) details.open = attention;
   details.dataset.attention = String(attention);
 }
@@ -3539,8 +3597,15 @@ async function loadSonar() {
   try {
     const s = await api('/api/sonar-settings');
     if (shown !== state.instance) return;
-    $('sonar-box').hidden = !s.project;
-    if (!s.project) return;
+    // The service page links to the SonarCloud page only when the instance names a project; the page itself says it names none
+    $('p-sonarcloud').hidden = !s.project && PAGE !== 'sonarcloud';
+    $('sonar-box').hidden = !s.project && PAGE !== 'sonarcloud';
+    $('sonar-box').classList.toggle('none', !s.project);
+    if (!s.project) {
+      $('sonar-when').textContent = "This instance's service names no SonarCloud project, so Senti reads nothing from SonarCloud for it. "
+        + 'Name one with sonarcloud = "the project key" in its [[service]] table in senti.toml.';
+      return;
+    }
     pollSonarScan(false);  // a scan another tab started shows as running here too
     const issues = (c) => [c.vulnerabilities && `${c.vulnerabilities} vulnerabilities`, c.bugs && `${c.bugs} bugs`,
       c.security_hotspots && `${c.security_hotspots} security hotspots`, c.code_smells && `${c.code_smells} code smells`]
@@ -3560,7 +3625,8 @@ async function loadSonar() {
   }
 }
 function showSonarFindings() {
-  pickFrom('sonarcloud');
+  pickFrom('sonarcloud');  // also kept for the service page, which a panel page goes to
+  if (PAGE !== 'main') { location.href = '/#' + encodeURIComponent(state.instance); return; }
   $('froms').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 $('sonar-show').addEventListener('click', showSonarFindings);
@@ -3572,7 +3638,8 @@ function renderSonarScan(s) {
   $('sonar-scan').textContent = running ? 'Reading SonarCloud…' : 'Scan for Focus';
   $('sonar-scan-state').textContent = running
     ? `Senti is reading SonarCloud${s.project ? `'s project ${s.project}` : ''} now. `
-      + 'Its findings show at the top of the page when it has finished.'
+      + (PAGE === 'main' ? ' Its findings show at the top of the page when it has finished.'
+        : ' When it has finished, Senti shows its findings on the suggestions page.')
     : (s && s.said) || '';
 }
 // Until the scan has finished, ask how it is going; then, if asked, show its findings
@@ -3619,6 +3686,8 @@ $('sonar-copy').addEventListener('click', async () => {
 function renderScanner(sc) {
   const current = sc.scans[0];
   sourceScanning = sc.running;
+  sourceSummary = sc.unavailable ? 'Source review cannot run' : sc.running ? 'Source review scanning'
+    : sc.on ? 'Source review on' : 'Source review stopped';
   $('scan-dot').className = 'dot ' + (sc.running ? 'live' : sc.on && !sc.unavailable ? 'good' : 'bad');
   $('scan-go').disabled = sc.on || Boolean(sc.unavailable);
   $('scan-stop').disabled = !sc.on && !sc.running;

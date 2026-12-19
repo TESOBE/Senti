@@ -581,7 +581,9 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if not self._trusted():
                 return self._json(HTTPStatus.FORBIDDEN, {"error": "Unexpected Host or Origin"})
             path = urlsplit(self.path).path
-            if path == "/":
+            # The service page, and the pages for its watching, analyst, source review and SonarCloud panels: the same
+            # page, which shows only the part the path names (PANEL_PAGES in ui.html)
+            if path in ("/", "/watching", "/analyst", "/source-review", "/sonarcloud"):
                 return self._send(HTTPStatus.OK, page("ui.html"), "text/html; charset=utf-8")
             if path == "/help":
                 return self._send(HTTPStatus.OK, page("help.html"), "text/html; charset=utf-8")
@@ -997,9 +999,9 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     return self._json(HTTPStatus.OK, {"ok": True, **wanted.build_it(config, int(match.group(1)), first=True)})
                 except ValueError as e:
                     return self._json(HTTPStatus.OK, {"ok": True, "not_queued": str(e)})
-            if kind == "feature":  # a feature request's other ratings, and comments (Fix this follows them): recorded
+            if kind == "feature" and verdict != COMMENT:  # a feature request's other ratings: recorded
                 return self._json(HTTPStatus.OK, {"ok": True})
-            if verdict == COMMENT:  # the agent answers it, and may act on it
+            if verdict == COMMENT:  # the agent answers it, and may act on it (never on a feature request; Fix this follows it)
                 if reason := unavailable_reason(config, scheduled=False):
                     return self._json(HTTPStatus.OK, {"ok": True, "not_answered": reason})
                 return self._json(HTTPStatus.OK, {"ok": True, **replies.start(config, int(match.group(1)))})

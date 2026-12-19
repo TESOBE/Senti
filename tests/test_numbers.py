@@ -156,11 +156,12 @@ def test_a_feature_requests_buttons_are_a_findings(config, monkeypatch):
     monkeypatch.setattr(fixer, "start", lambda config: None)
     monkeypatch.setattr(fixer, "unavailable_reason", lambda config: None)
     monkeypatch.setattr("senti.web.unavailable_reason", lambda config, scheduled=True: None)
+    monkeypatch.setattr("senti.replies.start", lambda config, number: {"reply_status": "running"})  # no real answer
     requested = wanted.add(config, "Export the findings as CSV")
     port, headers, httpd = serving(config)
     try:
         status, data = http(port, "POST", f"/api/findings/{requested}/feedback", {"verdict": "comment", "comment": "Add a header line"}, headers)
-        assert status == 200 and json_module.loads(data) == {"ok": True}  # kept: the build follows it
+        assert status == 200 and json_module.loads(data) == {"ok": True, "reply_status": "running"}  # answered; the build follows it
         status, data = http(port, "POST", f"/api/findings/{requested}/fix", {"tests": False}, headers)  # Fix this without tests
         assert status == 200 and json_module.loads(data)["fix_status"] == "queued"
         shown = next(r for r in wanted.requests(config) if r["id"] == requested)
