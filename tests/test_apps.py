@@ -66,6 +66,15 @@ def test_each_instance_has_the_apps_its_app_directory_lists_using_its_settings(c
     assert oauth.db_path != consent.db_path
 
 
+def test_an_obp_api_elsewhere_listing_an_app_at_localhost_does_not_get_this_machines_app(config, monkeypatch,
+                                                                                         app_directories):
+    monkeypatch.setenv("SENTINEL_INSTANCES", "k8s")
+    monkeypatch.setenv("K8S_OBP_BASE_URL", "https://k8s.example")
+    app_directories["https://k8s.example"] = {"public_obp_portal_url": "https://portal.k8s.example",
+                                              "public_obp_cohort_url": "http://localhost:5183"}
+    assert [c.name for c in Config.all_from_env()] == ["k8s", "k8s-portal"]
+
+
 def test_apps_found_before_are_kept_when_obp_api_cannot_be_reached(config, monkeypatch, app_directories):
     monkeypatch.setenv("SENTINEL_INSTANCES", "local")
     monkeypatch.setenv("LOCAL_OBP_BASE_URL", "http://localhost:8080")

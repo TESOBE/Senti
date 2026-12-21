@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import httpx
 
+from ...sources.monitoring import on_this_machine
+
 if TYPE_CHECKING:
     from ...config import Config
 
@@ -86,6 +88,13 @@ def kept_directory(config: "Config", urls: dict[str, str] | None = None) -> dict
         store.close()
 
 
+def _reachable(config: "Config", url: str | None) -> bool:
+    """Whether an app the directory lists is one Senti can read as this instance's: an app at localhost on an OBP-API
+    elsewhere is on that OBP-API's own machine, or not set up there, and reading it here would read this machine's
+    app instead."""
+    return bool(url) and (on_this_machine(config.obp_base_url) or not on_this_machine(url))
+
+
 def read_app_directory(config: "Config") -> dict[str, str]:
     """The URLs of an OBP-API instance's apps, by app, from its public app directory, and kept; the ones kept before
     if it cannot be read."""
@@ -94,7 +103,7 @@ def read_app_directory(config: "Config") -> dict[str, str]:
         response.raise_for_status()
         listed = {entry["name"]: entry["value"] for entry in response.json().get("app_directory", [])}
         return kept_directory(config, {app: listed[a.directory_name].rstrip("/")
-                                       for app, a in apps().items() if listed.get(a.directory_name)})
+                                       for app, a in apps().items() if _reachable(config, listed.get(a.directory_name))})
     except Exception as e:
         urls = kept_directory(config)
         logger.warning("Could not read the app directory of %s (%s); using the apps found before: %s",
