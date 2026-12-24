@@ -12,18 +12,18 @@ try { document.documentElement.dataset.theme = localStorage.getItem('senti-theme
 </script>
 <style>
 :root {
-  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B;
+  --bg: #ECEFEF; --surface: #FFFFFF; --ink: #1B2032; --muted: #5A5F66; --line: #D5DADC; --accent: #15759B; --changes: #A35F00;
   --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
+    --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2; --changes: #F0B429;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2;
+  --bg: #161B2B; --surface: #1F2638; --ink: #E6EAF0; --muted: #8F9AB0; --line: #2C3550; --accent: #49B5D2; --changes: #F0B429;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -70,6 +70,10 @@ label.field { display: block; font-size: 13px; color: var(--muted); margin: 8px 
 .said.error { color: #B3261E; }
 .item.staged { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .services a { font-weight: 600; }
+/* A checkout with uncommitted changes stands out from those with nothing to commit */
+.services li.has-changes { border-left: 3px solid var(--changes); padding-left: 8px; margin-left: -11px; }
+.services li.has-changes .count { color: var(--changes); font-weight: 600; }
+.services li.no-changes { color: var(--muted); }
 /* A file's changes, in a panel beside the groups: the page widens while it is open */
 body.with-diff main, body.with-diff .bar { max-width: 1680px; }
 #layout { display: block; }
@@ -309,10 +313,11 @@ async function showServices() {
   $('lead').textContent = list.length
     ? 'Pick a service to group its uncommitted changes into commits. Services that share a checkout share one page.'
     : 'No service has a checkout set. Set its source in senti.toml.';
-  $('content').replaceChildren(el('ul', { className: 'services' }, list.map((c) => el('li', {}, [
+  $('content').replaceChildren(el('ul', { className: 'services' }, list.map((c) => el('li', { className: c.changed ? 'has-changes' : c.changed === 0 ? 'no-changes' : '' }, [
     el('a', { href: Addresses.servicePage(c.services[0], 'changes'), textContent: c.services.join(', ') }),
     ` · ${c.source} · `,
-    c.changed === null ? (c.problem || 'not a git checkout') : c.changed ? `${c.changed} changed file${c.changed === 1 ? '' : 's'}` : 'nothing to commit',
+    c.changed === null ? (c.problem || 'not a git checkout')
+      : el('span', { className: 'count', textContent: c.changed ? `${c.changed} changed file${c.changed === 1 ? '' : 's'}` : 'nothing to commit' }),
   ]))));
 }
 
