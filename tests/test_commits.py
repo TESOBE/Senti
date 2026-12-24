@@ -280,7 +280,7 @@ def test_a_findings_related_files_have_the_same_quick_look(server):
     assert "'It has no uncommitted changes in the checkout.'" in page
     assert "`back=${encodeURIComponent(findingHref(open.id))}" in page  # the Changes page links back to the finding
     changes = call(port, "GET", "/changes")[1].decode()
-    assert '<a href="/" id="back">' in changes and "only one of an instance's pages on Senti itself" in changes
+    assert '<a href="/" id="back" hidden>' in changes and "only one of an instance's pages on Senti itself" in changes
 
 
 

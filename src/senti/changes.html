@@ -124,8 +124,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 <header>
   <div class="bar">
     <a class="brand" href="/" title="Senti: the grid of services and their instances"><svg width="24" height="26" role="img" aria-label="Senti" viewBox="-16 0 110 118" xmlns="http://www.w3.org/2000/svg"><g fill="#49B5D2"><g transform="rotate(25 48 21)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(145 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><g transform="rotate(265 48 64)"><rect x="46" y="9" width="4" height="12"/><circle cx="48" cy="7" r="6"/></g><path fill-rule="evenodd" d="M48 19.5a44.5 44.5 0 1 0 0.01 0Zm0 5a39.5 39.5 0 1 1 -0.01 0Z"/><path fill-rule="evenodd" d="M27 62a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM43.5 58a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z"/><circle cx="49.5" cy="54.5" r="3"/></g></svg><strong>Senti</strong></a>
-    <a href="/" id="back">Back to the grid</a>
-    <a href="/changes">Changes</a>
+    <a href="/" id="back" hidden>Back to where you were</a>
+    <nav class="menu" id="menu" aria-label="Senti's pages"></nav>
   </div>
 </header>
 <main>
@@ -143,13 +143,13 @@ const el = (tag, props = {}, children = []) => { const e = Object.assign(documen
 const $ = (id) => document.getElementById(id);
 const service = Addresses.here()?.service ?? null;  // /service/<service>/changes, or null on /changes (every checkout)
 const api = (action) => `/api/commits/${action}?service=${encodeURIComponent(service)}`;
-// Back to exactly where the suggestions page was (an open finding, by its address), when it linked here
+// Back to exactly where the suggestions page was (an open finding, by its address), when it linked here; otherwise the menu's Grid is the way back
 {
   const query = new URLSearchParams(location.search);
   const back = query.get('back') || '';
   if (/^\/service\/[^/]/.test(back) && Addresses.here(back)?.instance) {  // only one of an instance's pages on Senti itself
     const title = query.get('back_title');
-    Object.assign($('back'), { href: back, textContent: title ? 'Back to the suggestion' : 'Back to where you were',
+    Object.assign($('back'), { hidden: false, href: back, textContent: title ? 'Back to the suggestion' : 'Back to where you were',
       title: title ? `Back to “${title}”` : 'Back to the suggestions page where you were' });
   }
 }
