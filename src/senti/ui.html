@@ -2385,7 +2385,7 @@ function renderFixQueue() {
   $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length;
   $('fix-queue').classList.toggle('held', held);
   $('fix-queue').replaceChildren(
-    ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused: no fix or feature request starts until you press Resume queue'])] : []),
+    ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused for all of Senti: no fix or feature request starts, in any service or instance, until you press Resume queue'])] : []),
     el('p', {}, [el('b', { textContent: 'Fix this: ' }), ...(now || ['nothing being fixed']), pauseQueueButton(held), queueOrderButton()]),
     ...(moving && running ? [el('p', {}, moving)] : []),
     ...(otherWork() ? [el('p', { className: 'sub' }, [otherWork()])] : []),
@@ -2495,7 +2495,7 @@ function queueIcon(kind) {
 const QUEUE_TOGGLE_SETTLE_MS = 1500;  // after Pause or Resume queue, how long the other button waits before it can be pressed
 function pauseQueueButton(held) {
   const btn = el('button', { type: 'button', className: 'pause-queue',
-                             title: held ? 'Let the next fix start' : 'Let the fix being worked on finish, then start no other until you resume' },
+                             title: held ? 'Let the next fix start, in any service' : 'One queue for all of Senti: let the fix being worked on finish, then start no other, in any service or instance, until you resume' },
                  [queueIcon(held ? 'play' : 'pause'), held ? 'Resume queue' : 'Pause queue']);
   btn.setAttribute('aria-pressed', String(held));
   // The other button appears where this one was: a double click, or a second click soon after, must not undo the first
@@ -2514,7 +2514,7 @@ function pauseQueueButton(held) {
       renderFixQueue();
       [state.overview, state.findings] = await Promise.all([api('/api/overview'), api('/api/findings')]);
       render();
-      setStatus(held ? 'The queue goes on.' : 'The queue is paused: anything being fixed finishes, then nothing more starts until you press Resume queue.');
+      setStatus(held ? 'The queue goes on.' : 'The queue is paused for all of Senti: anything being fixed finishes, then nothing more starts, in any service, until you press Resume queue.');
     } catch (e) {
       setStatus(`Could not ${held ? 'resume' : 'pause'} the queue: ${e.message}`, true);
       btn.disabled = false;
