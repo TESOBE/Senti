@@ -408,6 +408,31 @@ def test_a_fix_committed_or_taken_out_outside_sentinel_lets_the_queue_go_on(cfg,
     assert fixer.waiting(cfg) is None and row(cfg, taken_out)["fix_status"] == "discarded"
 
 
+def test_a_fix_made_only_by_a_by_hand_script_waits_for_the_script_and_is_never_taken_as_reverted(tmp_path):
+    source = tmp_path / "checkout"
+    source.mkdir()
+
+    def commit(message, when):
+        dated = {**os.environ, "GIT_AUTHOR_DATE": f"{when} +0000", "GIT_COMMITTER_DATE": f"{when} +0000"}
+        subprocess.run(["git", "-C", str(source), "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-qam", message],
+                       check=True, capture_output=True, env=dated)
+
+    git(source, "init", "-q")
+    (source / "log.ts").write_text("as it was\n")
+    git(source, "add", ".")
+    commit("start", 1_700_000_000)
+    staged_at = 1_800_000_000  # when the fix was staged, its script saved for the person to run
+    # Nothing staged and the script not run yet: it waits, it was not reverted
+    assert fixer.settled(str(source), "", ["log.ts"], staged_at) is None
+    # The script ran: its change is in the working tree, not committed yet
+    (source / "log.ts").write_text("one line\n")
+    assert fixer.settled(str(source), "", ["log.ts"], staged_at) is None
+    # Committed after the fix was staged
+    commit("One line per log message", staged_at + 5)
+    became = fixer.settled(str(source), "", ["log.ts"], staged_at)
+    assert became[0] == "committed" and became[3] == "One line per log message"
+
+
 def test_a_fix_committed_while_the_queue_is_paused_is_recorded_as_committed(cfg, trees, monkeypatch):
     source, worktree = trees
     monkeypatch.setattr(fixer, "run_claude", claude_that(worktree, FIXED))

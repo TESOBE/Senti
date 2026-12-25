@@ -879,13 +879,20 @@ def unprepare(config: Config, finding_id: int) -> None:
         store.close()
 
 
-def settled(source: str, patch: str, files: list[str]) -> tuple | None:
-    """What became of a change Senti staged in the person's checkout, once nothing is staged there: ("committed", sha, branch, subject, with their changes), ("discarded",), or None while it is unstaged but still in the working tree (theirs or as Claude left it), where Stage brings it back."""
-    if patch and run_git(source, "apply", "--cached", "-R", "--check", "-", data=patch).returncode == 0:
+def settled(source: str, patch: str, files: list[str], staged_at: int | None = None) -> tuple | None:
+    """What became of a change Senti staged in the person's checkout, once nothing is staged there: ("committed", sha, branch, subject, with their changes), ("discarded",), or None while it is unstaged but still in the working tree (theirs or as Claude left it), where Stage brings it back. A change made only by a by-hand script (no patch) waits for the person to run it: it is committed once a commit since `staged_at` changed its files, and never discarded here, as Senti staged nothing of it that could be taken out (Revert on the page does that)."""
+    if not patch:
+        if files and git(source, "status", "--porcelain", "--", *files):
+            return None  # the script ran, or the person is making the change, and it is not committed yet
+        last = git(source, "log", "-1", "--format=%ct", "--", *files) if files else ""
+        if not (last and staged_at and int(last) >= staged_at):
+            return None  # the script has not been run yet
+        theirs = False
+    elif run_git(source, "apply", "--cached", "-R", "--check", "-", data=patch).returncode == 0:
         theirs = False
     elif files and git(source, "status", "--porcelain", "--", *files):
         return None
-    elif not patch or run_git(source, "apply", "--cached", "--check", "-", data=patch).returncode == 0:
+    elif run_git(source, "apply", "--cached", "--check", "-", data=patch).returncode == 0:
         return ("discarded",)
     else:  # neither in nor out as staged: the person changed it, then committed it
         theirs = True
@@ -910,7 +917,7 @@ def settle(config: Config) -> None:
     for row in rows:
         if in_index & set(json.loads(row["fix_files"] or "[]")):
             continue  # its files are still staged (several fixes are, with the efficient order): the person decides
-        became = settled(source, row["fix_patch"] or "", json.loads(row["fix_files"] or "[]"))
+        became = settled(source, row["fix_patch"] or "", json.loads(row["fix_files"] or "[]"), row["fix_at"])
         if became is None:
             continue
         if became[0] == "discarded":

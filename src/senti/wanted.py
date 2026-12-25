@@ -207,7 +207,7 @@ def settle(config: Config) -> None:
     finally:
         store.close()
     for row in rows:
-        became = fixer.settled(source, row["fix_patch"] or "", json.loads(row["fix_files"] or "[]"))
+        became = fixer.settled(source, row["fix_patch"] or "", json.loads(row["fix_files"] or "[]"), row["fix_at"])
         if became is None:
             continue
         if became[0] == "discarded":
