@@ -260,10 +260,10 @@ def test_resting_on_a_file_name_shows_a_quick_look_at_its_changes(server):
     script = script.decode()
     assert status == 200
     for listens in ("'mouseenter', (e) => soon(target, e.clientX)", "'focus', () => soon(target, null)",
-                    "'mouseleave', hideSoon", "'blur', hideSoon",
-                    "peek.addEventListener('mouseenter', () => clearTimeout(hideTimer))",  # the mouse in it keeps it
-                    "peek.addEventListener('mouseleave', hideSoon)"):
+                    "'mouseleave', (e) => left(target, e)",  # leaving the name does not close it
+                    "if (e.clientX < leftAt - BACK_PX) hide();"):  # going back left does
         assert listens in script
+    assert "hide(); }, { passive: true, capture: true }" not in script  # scrolling the page does not close it
     assert "const LINES_MOST = 2000;" in script and "more line" in script  # all of a diff, to scroll
     assert "peek.style.width = `${innerWidth - left - 8}px`" in script and "height: calc(100vh - 16px)" in script
     assert "fetched[key] ||= fetch(`/api/commits/diff?service=" in script  # kept once fetched, with 3 lines of context
