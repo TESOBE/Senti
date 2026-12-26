@@ -562,7 +562,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 "https://fonts.googleapis.com; font-src https://fonts.gstatic.com; frame-ancestors 'none'",
             )
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(body)  # NOSONAR — Senti's own pages by fixed name, or text already escaped
 
         def _json(self, status: int, value) -> None:
             self._send(status, json.dumps(value).encode(), "application/json")
