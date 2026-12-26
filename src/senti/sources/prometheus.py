@@ -101,7 +101,7 @@ class PrometheusSource(Source):
             value = float(result[0]["value"][1])
         except (IndexError, KeyError, TypeError, ValueError):
             return None
-        return None if value != value else value  # NaN: no calls, so no mean
+        return None if value != value else value  # NOSONAR — only NaN differs from itself: no calls, so no mean
 
     def telemetry(self) -> dict:
         if not self.selector:
