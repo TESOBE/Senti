@@ -55,8 +55,8 @@ def signature_rows(store: Store, start: int, end: int, prev_start: int, limit: i
     ).fetchall()
     linked = defaultdict(list)
     for f in store.findings():
-        for sid in json.loads(f["signature_ids"]):
-            linked[sid].append(f"{f['key']} ({f['status']})")
+        for sid in json.loads(f["signature_ids"]):  # NOSONAR — a database row is read by its column's name
+            linked[sid].append(f"{f['key']} ({f['status']})")  # NOSONAR — a database row is read by its column's name
     result = []
     for r in rows:
         sample = store.db.execute(
