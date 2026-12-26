@@ -102,6 +102,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     there. <strong>Show its findings</strong> on the SonarCloud page goes back to the suggestions with SonarCloud picked. <strong>Scan for Focus</strong>
     beside it reads SonarCloud now rather than at the next hourly check, says how many findings it added, updated and
     marked fixed, and then shows SonarCloud's findings in the same way.</li>
+  <li><strong>Recheck states</strong>, below the tabs, checks the instance's fixes and findings against its checkout and SonarCloud, without Claude, and puts right what was done outside Senti's page: a staged fix committed or taken out with git, and a fix made by a by-hand script that Senti took as reverted but whose files were all changed in commits after it, which it records as committed. It then reads SonarCloud, which moves the findings SonarCloud no longer reports to Fixed, and lists in sentences what it changed.</li>
   <li>Finished findings are hidden until you press <strong>Show finished</strong>, at the end of the tabs. It adds three tabs: <strong>Committed</strong> (Senti's fix was committed in git), <strong>Done</strong> (accepted, acted on or fixed another way) and <strong>Dismissed</strong>. From and Your ratings apply to them too. Pressing it again hides them, and every page load starts with it off. Go to finding still opens a finished finding, and turns Show finished on to do so.</li>
 </ul>
 <h3>History</h3>

@@ -407,6 +407,8 @@ body:not([data-page="main"]) #suggestions, body:not([data-page="main"]) #setup, 
 .run-now:disabled { cursor: default; opacity: 0.55; }
 .sweep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: -8px 0 12px; }
 .sweep[hidden], .sweep button[hidden] { display: none; }
+.states-changed { margin: -4px 0 12px; padding-left: 20px; font-size: 14px; }
+.states-changed[hidden] { display: none; }
 .sweep button { min-height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 6px;
   background: var(--surface); font-size: 14px; cursor: pointer; }
 .sweep button:disabled { cursor: default; opacity: 0.55; }
@@ -454,6 +456,24 @@ body:not([data-page="main"]) #suggestions, body:not([data-page="main"]) #setup, 
 .problem pre { margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border-radius: 6px; font: 12px/1.45 var(--mono);
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .fleet td.changes a { font-size: 13px; }
+.fleet th[scope="row"] .sonar { display: block; margin-top: 4px; }
+.fleet th[scope="row"] .sonar a { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 400;
+  color: var(--muted); text-decoration: none; }
+.fleet th[scope="row"] .sonar a:hover { color: var(--ink); }
+.fleet th[scope="row"] .remote { display: block; font-size: 12px; font-weight: 400; font-family: var(--mono); color: var(--muted); }
+.fleet th[scope="row"] .remote a { color: inherit; }
+.fleet th[scope="row"] .remote a:hover { color: var(--ink); }
+.scores.sonar-figures { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); margin: 12px 0; }
+.scores.sonar-figures b.failed { color: var(--bad); }
+.scores.sonar-figures b.passed { color: var(--good); }
+.rating { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 3px; border-radius: 4px; font-size: 11px;
+  font-weight: 700; font-family: var(--mono); color: #fff; }
+.rating.A { background: #00875A; } .rating.B { background: #4C9A2A; } .rating.C { background: #B38600; }
+.rating.D { background: #C65D00; } .rating.E { background: #C62828; }
+.fleet th[scope="row"] .sonar .ratings { display: flex; gap: 10px; }
+.fleet th[scope="row"] .sonar .counts { display: flex; align-items: center; }
+body[data-page="grid"] .fleet { max-width: 1600px; }
+.scores.sonar-figures b .rating { min-width: 28px; height: 28px; margin: 0; font-size: 18px; }
 .fleet td.changes .none { font-size: 13px; color: var(--muted); }
 .fleet .age { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 6px; }
 .fleet .flag { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); margin-left: 6px;
@@ -613,6 +633,12 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     <span class="sub" id="fix-from-state"></span>
   </div>
   <nav aria-label="Filter suggestions" id="tabs"></nav>
+  <div class="sweep" id="states" data-testid="states">
+    <button type="button" id="states-btn" data-testid="states-btn"
+      title="Checks each fix and finding against the checkout and SonarCloud, without Claude, and puts right what was done outside Senti's page">Recheck states</button>
+    <span class="sub" id="states-state" role="status"></span>
+  </div>
+  <ul class="states-changed" id="states-changed" data-testid="states-changed" hidden></ul>
   <div class="cats" id="cats" data-testid="cats" role="group" aria-label="Put one kind of finding first" hidden></div>
   <details class="bug-classes" id="bug-classes" data-testid="bug-classes" hidden><summary id="bug-classes-summary"></summary><ol id="bug-classes-list"></ol></details>
   <div class="sweep" id="sweep" hidden>
@@ -830,6 +856,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
       <button type="button" class="run-now" id="sonar-scan" data-testid="sonar-scan" title="Read SonarCloud's issues now, as Senti does every hour, then show the findings Senti made from them">Scan for Focus</button>
     </div>
     <p class="sub" id="sonar-scan-state" data-testid="sonar-scan-state"></p>
+    <div class="scores sonar-figures" id="sonar-figures" data-testid="sonar-figures" hidden></div>
+    <p class="sub" id="sonar-figures-said"></p>
     <details class="more" id="sonar-more">
     <summary>Suggested settings file</summary>
     <ul class="waiting" id="sonar-notes"></ul>
@@ -900,6 +928,8 @@ const EASE = { very_easy: 'Very easy to attempt: no login', easy: 'Easy to attem
                harder: 'Harder to attempt: needs a Role', hard: 'Hard to attempt: needs administrator or inside access' };
 const STATUS = { suggested: 'Suggested to you', open: 'Not suggested yet', later: 'Snoozed', accepted: 'Accepted', acted: 'Some action taken',
                  fixed: 'Fixed', dismissed: 'Dismissed' };
+// Whether a finding's fix is worth naming: a fix that was reverted says nothing once the finding is fixed some other way
+const fixShown = (f) => Boolean(f.fix_status) && !(f.fix_status === 'discarded' && f.status === 'fixed');
 const FIX_STATUS = { queued: 'Queued for fixing', running: 'Being fixed', ready: 'Fix prepared, waiting its turn', staging: 'Moving to To commit', staged: 'Fix staged', committed: 'Fix committed',
                      skipped: 'Not fixed: no change needed', failed: 'Fix failed', discarded: 'Fix reverted',
                      elsewhere: 'Already being fixed in a pull request' };
@@ -923,7 +953,7 @@ document.title = HERE ? `Senti · ${HERE.instance}` + (PANEL_PAGES[PAGE] ? ` · 
 if (HERE) document.getElementById(`p-${PAGE}`).setAttribute('aria-current', 'page');
 // The address of one of this instance's pages
 const herePage = (page, rest = '') => Addresses.instancePage(HERE.service, HERE.instance, page, rest);
-const state = { from: savedFrom(), rating: null, finished: false, instance: null, instances: [], checkouts: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
+const state = { from: savedFrom(), rating: null, finished: false, instance: null, instances: [], checkouts: [], sonar: {}, tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
@@ -1560,7 +1590,7 @@ function render() {
                                          ...(f.in_focus ? ['·', 'In your focus'] : []),
                                          ...(f.iso_control_name ? ['·', `ISO 27001 ${f.iso_control}`] : []),
                                          ...(f.fix_tests === 0 && f.fix_status ? ['·', 'Tests not run'] : []),
-                                         ...(f.fix_status ? ['·', FIX_STATUS[f.fix_status] || f.fix_status] : [])]
+                                         ...(fixShown(f) ? ['·', FIX_STATUS[f.fix_status] || f.fix_status] : [])]
         .map((s) => el('span', { textContent: s }))),
     ]);
     b.querySelector('.cat').style.color = CAT_COLOR[f.category] || 'var(--muted)';
@@ -1843,7 +1873,7 @@ function fixNow(f) {
     const runs = n.running === true ? `; ${state.instance} runs it` : n.running === false ? `; ${state.instance} does not run it yet` : '';
     return `committed as ${n.sha}, ${pushed}${runs}.`;
   }
-  if (f.fix_status === 'discarded') return 'reverted: not in your working tree. The finding is still open: Fix this can try again, or Ask Linked Sentis about it.';
+  if (f.fix_status === 'discarded' && fixShown(f)) return 'reverted: not in your working tree. The finding is still open: Fix this can try again, or Ask Linked Sentis about it.';
   return null;
 }
 
@@ -2368,7 +2398,7 @@ function renderFixQueue() {
     of('committed').length ? `${of('committed').length} committed` : null,
     of('skipped').length ? `${of('skipped').length} needed no change` : null,
     of('failed').length ? `${of('failed').length} failed` : null,
-    of('discarded').length ? `${of('discarded').length} reverted` : null,
+    of('discarded').filter(fixShown).length ? `${of('discarded').filter(fixShown).length} reverted` : null,
   ].filter(Boolean);
   $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length;
   $('fix-queue').classList.toggle('held', held);
@@ -2699,6 +2729,24 @@ function pollSweep() {
     renderUnlessTyping();
   }, 5000);
 }
+
+// Recheck states: the findings and fixes against the checkout and SonarCloud; it says what it put right
+$('states-btn').addEventListener('click', async () => {
+  $('states-btn').disabled = true;
+  $('states-state').textContent = 'Checking the fixes against the checkout…';
+  try {
+    const done = await api('/api/recheck-states', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    $('states-state').textContent = [done.summary, done.sonarcloud].filter(Boolean).join(' ');
+    $('states-changed').replaceChildren(...done.changed.map((line) => el('li', { textContent: line })));
+    $('states-changed').hidden = !done.changed.length;
+    await refresh();
+    if (done.sonarcloud) setTimeout(refresh, 90000);  // what the SonarCloud read marks fixed
+  } catch (e) {
+    $('states-state').textContent = `Could not recheck: ${e.message}`;
+  } finally {
+    $('states-btn').disabled = false;
+  }
+});
 
 $('sweep-btn').addEventListener('click', async () => {
   $('sweep-btn').disabled = true;
@@ -3127,6 +3175,58 @@ function changesCell(service) {
     title: checkout.problem || `See, group and commit the changes in ${checkout.source}` })]);
 }
 
+// Under the service's name: SonarCloud's Security, Reliability and Maintainability ratings (A to E), linked to the
+// SonarCloud page of the service's first instance, which shows all its figures; the rest are in the title
+const plural = (n, one, many = `${one}s`) => `${fmtNum(n)} ${n === 1 ? one : many}`;
+const RATING_NAMES = [['security_rating', 'Security'], ['reliability_rating', 'Reliability'], ['sqale_rating', 'Maintainability']];
+const RATING_SHORT = { security_rating: 'Sec', reliability_rating: 'Rel', sqale_rating: 'Maint' };  // the grid's narrow column
+const ratingBadge = (letter) => el('span', { className: `rating ${letter}`, textContent: letter });
+function sonarSaid(f) {
+  if (f.error) return f.error;
+  const where = f.folder ? `in ${f.folder}/ of ${f.project}` : `in ${f.project}`;
+  const gate = f.gate ? `The quality gate ${f.gate}. ` : 'SonarCloud has no quality gate result yet. ';
+  const issues = `SonarCloud counts ${plural(f.vulnerabilities, 'vulnerability', 'vulnerabilities')}, ${plural(f.bugs, 'bug')}, `
+    + `${plural(f.security_hotspots, 'security hotspot')} and ${plural(f.code_smells, 'code smell')} ${where}. `;
+  const rated = RATING_NAMES.filter(([m]) => f[m]).map(([m, name]) => `${name} ${f[m]}`);
+  const ratings = rated.length ? `SonarCloud rates it ${rated.join(', ')} (A is best, E worst). ` : '';
+  const coverage = f.coverage == null ? 'It has no test coverage figure. ' : `Tests cover ${f.coverage}% of the code. `;
+  const duplicated = f.duplicated_lines_density == null ? '' : `${f.duplicated_lines_density}% of the lines are duplicated. `;
+  const when = f.analysed_at ? `It last analysed the code ${hoursAgo(f.analysed_at)}, on ${fmtDate(f.analysed_at)}.`
+    : 'It has not analysed the code yet.';
+  return gate + ratings + issues + coverage + duplicated + when;
+}
+function sonarSummary(service) {
+  const f = state.sonar[service];
+  if (!f) return [];  // the service names no SonarCloud project, or Senti has not read it yet
+  const first = state.instances.find((i) => i.service === service);
+  const text = f.error ? 'SonarCloud: cannot read it' : 'SonarCloud has no ratings yet';
+  const counts = el('span', { className: 'counts', textContent: text });
+  const rated = RATING_NAMES.filter(([m]) => f[m]);
+  const ratings = el('span', { className: 'ratings' }, rated.map(([m, name]) => el('span', { ariaLabel: `${name} ${f[m]}` }, [RATING_SHORT[m], ratingBadge(f[m])])));
+  const link = el('a', { href: Addresses.instancePage(service, first.name, 'sonarcloud'), title: sonarSaid(f) },
+                  f.error || !rated.length ? [counts] : [ratings]);
+  return [el('span', { className: 'sonar' }, [link])];
+}
+
+// The service's git remotes under its name, each linked to its page where it has one
+function remotesOf(service) {
+  const checkout = state.checkouts.find((c) => c.services.includes(service));
+  return (checkout?.remotes || []).map((r) => el('span', { className: 'remote', title: `${r.name}: ${r.url}` }, [
+    `${r.name} `, r.web ? el('a', { href: r.web, target: '_blank', rel: 'noopener', textContent: r.web.replace(/^https?:\/\/(github\.com\/)?/, '') })
+                       : r.url]));
+}
+
+// SonarCloud's figures by service, for the grid's column and the SonarCloud page; Senti asks SonarCloud at most every
+// 15 minutes, so reading them again costs little. Not through api(): they belong to no instance.
+async function loadSonarFigures() {
+  try {
+    const response = await fetch('/api/sonar-figures');
+    if (!response.ok) return;
+    state.sonar = await response.json();
+    if (PAGE === 'grid') renderInstances(); else renderSonarFigures();
+  } catch { /* the column and the figures stay as they were */ }
+}
+
 // The checkouts and how many files each has changed, for the Changes column: read with git, so not on every refresh. Not through api(): they belong to no instance, and api() drops a reply that comes after another instance is opened, as the first one is while they load.
 async function loadCheckouts() {
   try {
@@ -3167,7 +3267,8 @@ function renderInstances() {
     focus.colSpan = environments.length + 1;
     return [
       el('tr', { className: 'service' }, [
-        el('th', { scope: 'row' }, [service, el('span', { className: 'kind', textContent: of[0].kind })]),
+        el('th', { scope: 'row' }, [service, ...remotesOf(service),
+                                    ...sonarSummary(service)]),
         ...environments.map((e) => el('td', {}, of.filter((i) => i.environment === e)
           .map((i) => instanceButton(i, placeOf(i))))),
         changesCell(service),
@@ -3190,6 +3291,7 @@ function showInstance(name) {
   $('p-sonarcloud').hidden = PAGE !== 'sonarcloud';
   $('sonar-more').open = PAGE === 'sonarcloud';
   loadSonar();  // shows the panel only when the instance names a SonarCloud project
+  loadSonarFigures();
 }
 
 // --- Activity --------------------------------------------------------------------------------
@@ -3604,6 +3706,26 @@ async function loadSonar() {
     $('sonar-when').textContent = `Could not read SonarCloud: ${e.message}`;
   }
 }
+// The figures at a glance at the top of the SonarCloud panel, as SonarCloud's project page shows them
+function renderSonarFigures() {
+  const service = state.instances.find((i) => i.name === state.instance)?.service;
+  const f = state.sonar[service];
+  $('sonar-figures').hidden = !f || Boolean(f.error);
+  $('sonar-figures-said').replaceChildren(...(f ? [sonarSaid(f), ' ',
+    el('a', { href: f.url, target: '_blank', rel: 'noopener', textContent: 'Open the project in SonarCloud' })] : []));
+  if (!f || f.error) return;
+  const figure = (label, value, className = '') => el('div', {}, [el('small', { textContent: label }), el('b', { className, textContent: value })]);
+  const rating = (label, letter) => el('div', {}, [el('small', { textContent: label }), el('b', {}, [letter ? ratingBadge(letter) : '—'])]);
+  $('sonar-figures').replaceChildren(
+    ...RATING_NAMES.map(([m, name]) => rating(name, f[m])),
+    figure('Quality gate', f.gate === 'passed' ? 'Passed' : f.gate === 'failed' ? 'Failed' : 'None yet', f.gate || ''),
+    figure('Vulnerabilities', fmtNum(f.vulnerabilities)), figure('Bugs', fmtNum(f.bugs)),
+    figure('Security hotspots', fmtNum(f.security_hotspots)), figure('Code smells', fmtNum(f.code_smells)),
+    figure('Coverage', f.coverage == null ? 'None' : `${f.coverage}%`),
+    figure('Duplicated lines', f.duplicated_lines_density == null ? '—' : `${f.duplicated_lines_density}%`),
+    figure('Lines of code', fmtNum(f.ncloc)));
+}
+
 function showSonarFindings() {
   pickFrom('sonarcloud');  // also kept for the service page, which a panel page goes to
   if (PAGE !== 'main') { location.href = herePage('findings'); return; }
@@ -3727,6 +3849,8 @@ if (PAGE !== 'grid') loadSource();
   }
   if (PAGE === 'grid') {
     renderInstances();
+    loadSonarFigures();
+    setInterval(() => { if (!document.hidden) loadSonarFigures(); }, 15 * 60 * 1000);
     // A link from before instances had their own pages, /#<instance> or /#<instance>/<number>, opens its new address
     const old = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(?:\/(\d+))?$/);
     const named = old && state.instances.find((i) => i.name === old[1]);

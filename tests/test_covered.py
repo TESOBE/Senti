@@ -135,3 +135,4 @@ def test_the_score_and_its_inputs_are_kept_at_every_measure_for_the_page(cfg):
     store.commit()
     store.close()
     assert len(resilience.view([cfg], cfg)["history"]) == 1  # the page shows 30 days at most
+

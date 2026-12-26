@@ -139,6 +139,12 @@ def test_scan_for_focus_is_on_the_page_and_refused_without_a_sonarcloud_project(
     assert status == 404 and "has no SonarCloud project" in json.loads(data)["error"]
 
 
+def test_recheck_states_is_on_the_findings_page_and_says_when_there_is_no_checkout(server, config):
+    assert b'id="states-btn"' in request(server, "GET", instance_page(config))[1]
+    status, data = request(server, "POST", "/api/recheck-states", {}, {"Content-Type": "application/json"})
+    assert status == 200 and json.loads(data)["changed"] == []
+
+
 # The main page's tab and filter code, run in Node against a few findings: from const TABS up to savedFrom
 FILTER_FINDINGS = [
     {"id": 1, "source": "code", "status": "suggested", "rating": "urgent"},

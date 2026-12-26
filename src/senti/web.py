@@ -26,7 +26,7 @@ from importlib.resources import files
 import httpx
 
 from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, iso27001, preferences, probes, recheck, replies, resilience, scoring,
-               setup_page, sonar, wanted)
+               setup_page, sonar, states, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
 from .config import Config, current_setup, env_setup_notice
@@ -56,6 +56,7 @@ FIX_LOG_PATH = re.compile(r"^/api/findings/(\d+)/fix-log$")
 LINES_PATH = re.compile(r"^/api/findings/(\d+)/lines$")  # the lines of code the finding names
 SWEEP_PATH = "/api/findings/recheck-security"
 SONAR_SCAN_PATH = "/api/sonar-scan"  # Scan for Focus: GET its progress, POST to read SonarCloud now
+RECHECK_STATES_PATH = "/api/recheck-states"  # Recheck states: POST to check the findings and fixes against git and SonarCloud
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
 QUEUE_ORDER_PATH = "/api/fix-queue/order"  # {"efficient": true}: Apply efficient queue order; false: Undo queue order
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
@@ -685,6 +686,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 if config := self._instance():
                     self._json(HTTPStatus.OK, self._with_store(config, noticed_now))
                 return
+            if path == "/api/sonar-figures":  # SonarCloud's figures for each service's code, by service
+                return self._json(HTTPStatus.OK, sonar.all_figures(configs))
             if path == "/api/commits":  # the checkouts to commit in, and how many files each has changed
                 return self._json(HTTPStatus.OK, commit_checkouts(configs))
             if path == "/api/commits/diff":  # one changed file's changes, for the panel beside the groups
@@ -927,6 +930,10 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     if reason := unavailable_reason(config, scheduled=False):
                         return self._json(HTTPStatus.CONFLICT, {"error": reason})
                     return self._json(HTTPStatus.OK, recheck.sweep(config))
+                return
+            if path == RECHECK_STATES_PATH:  # Recheck states: the findings and fixes against git and SonarCloud
+                if config := self._instance():
+                    return self._json(HTTPStatus.OK, states.recheck(configs, config))
                 return
             if path == SONAR_SCAN_PATH:  # Scan for Focus: read SonarCloud now, in the background
                 if config := self._instance():
@@ -1350,8 +1357,8 @@ def make_server(configs: list[Config], host: str, port: int, extra_hosts: tuple[
 
 
 def commit_checkouts(configs: list[Config]) -> list[dict]:
-    """The checkouts the Changes page can commit in: their services, how many files are changed in each, and when each
-    service was last worked on."""
+    """The checkouts the Changes page can commit in: their services, how many files are changed in each, when each
+    service was last worked on, and the checkout's git remotes."""
     out = []
     for checkout in commits.checkouts(configs):
         problem = commits.git_problem(checkout.source)
@@ -1369,7 +1376,7 @@ def commit_checkouts(configs: list[Config]) -> list[dict]:
             changed, problem = None, str(e)
         # worked_on: by service, when it was last worked on (uncommitted changes count as now), for the index page's order
         out.append({"source": checkout.source, "services": checkout.services, "changed": changed, "problem": problem,
-                    "worked_on": worked_on})
+                    "worked_on": worked_on, "remotes": [] if problem else commits.remotes(checkout.source)})
     return out
 
 
