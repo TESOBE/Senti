@@ -1030,6 +1030,19 @@ def test_the_page_is_told_what_the_queue_is_busy_with(cfg):
     work.end(fixer.QUEUE_WORK, cfg.name)
 
 
+def test_the_page_is_told_when_another_instances_queue_holds_the_lock_and_not_when_it_waits_too(cfg):
+    assert fixer.elsewhere(cfg) == []
+    work.begin(fixer.QUEUE_WORK, "bank-node-a-local", what="finding", id=1380, started=1000, waiting_for=None)
+    work.begin(fixer.QUEUE_WORK, "other-waiting", what="feature", id=3, started=1000, waiting_for="the work of bank-node-a-local")
+    work.begin(fixer.QUEUE_WORK, cfg.name, what="finding", id=7, started=1000, waiting_for="the work of bank-node-a-local")
+    try:
+        assert fixer.elsewhere(cfg) == [{"instance": "bank-node-a-local", "what": "finding", "said": "fixing a finding",
+                                         "id": 1380, "started": 1000}]
+    finally:
+        for name in ("bank-node-a-local", "other-waiting", cfg.name):
+            work.end(fixer.QUEUE_WORK, name)
+
+
 def test_a_sonarcloud_false_positive_may_be_marked_nosonar_without_running_tests(tmp_path):
     finding = {"title": "t", "evidence": "e", "hypothesis": "h", "files": "[]", "suggested_fix": "f"}
     toolchain = TOOLCHAIN
@@ -1202,3 +1215,23 @@ def test_dismiss_takes_a_finding_out_of_the_queue(cfg, monkeypatch):
     finally:
         store.close()
     assert fixer.queue_order(cfg) == [snoozed]
+
+
+def test_a_probe_waits_while_another_instances_queue_has_a_fix_waiting(cfg):
+    store = Store(cfg.db_path)
+    probe_id = store.db.execute("INSERT INTO probes (queued_at, status) VALUES (1, 'queued')").lastrowid
+    store.commit()
+    store.close()
+    work.begin(fixer.QUEUE_WORK, cfg.name)
+    work.begin(fixer.QUEUE_WORK, "obp-local", what="finding", id=5, started=1000, waiting_for=None, queued=True)
+    try:
+        assert fixer._next_item(cfg) != ("probe", probe_id)
+        assert work.get(fixer.QUEUE_WORK, cfg.name)["queued"] is False  # this queue has no fix waiting: told to the others
+        work.update(fixer.QUEUE_WORK, "obp-local", queued=False)
+        assert fixer._next_item(cfg) == ("probe", probe_id)
+        # Waiting for the fix lock to fix a finding counts as having one waiting
+        work.update(fixer.QUEUE_WORK, "obp-local", waiting_for="the work of another Senti process")
+        assert fixer.queued_elsewhere(cfg)
+    finally:
+        work.end(fixer.QUEUE_WORK, "obp-local")
+        work.end(fixer.QUEUE_WORK, cfg.name)

@@ -817,10 +817,12 @@ def room_for(config: Config, finding_id: int) -> bool:
 
 def _next_item(config: Config) -> tuple[str, int] | None:
     """The next thing to work on: ("finding", id); when no finding is queued, ("feature", id), a feature request; when
-    neither is, ("probe", id), a careless-edit probe for the Resilience score; then ("coverage", id), a measure of
-    test coverage."""
+    neither is, ("probe", id), a careless-edit probe for the Resilience score, but only when no other instance's queue
+    has a finding or feature request waiting either; then ("coverage", id), a measure of test coverage."""
     from . import covered, resilience, wanted  # all use this module
     finding_id, wanted_id = _next(config), wanted.next_request(config)
+    # Told to every Senti process (work.py), so that another instance's probe waits for it
+    work.update(QUEUE_WORK, config.name, queued=finding_id is not None or bool(wanted_id))
     # A feature request moved to the front goes before the findings, unless one of them was moved there later or
     # fixes a failing build
     if wanted_id and finding_id is not None and _moved_later(config, wanted_id, finding_id):
@@ -829,10 +831,21 @@ def _next_item(config: Config) -> tuple[str, int] | None:
         return "finding", finding_id
     if wanted_id:
         return "feature", wanted_id
-    if probe_id := resilience.next_probe(config):
+    if not queued_elsewhere(config) and (probe_id := resilience.next_probe(config)):
         return "probe", probe_id
     run_id = covered.next_run(config)
     return ("coverage", run_id) if run_id else None
+
+
+def queued_elsewhere(config: Config) -> bool:
+    """Whether another instance's queue has a finding or feature request waiting, or is waiting for the fix lock to
+    work on one. A careless-edit probe runs only when none has: probes are worth less than fixes."""
+    for (name, _), job in work.running(QUEUE_WORK).items():
+        if name == config.name:
+            continue
+        if job.get("queued") or (job.get("waiting_for") and job.get("what") in ("finding", "prepare", "stage", "feature")):
+            return True
+    return False
 
 
 def _moved_later(config: Config, wanted_id: int, finding_id: int) -> bool:
@@ -1025,6 +1038,8 @@ def _work(config: Config) -> None:
                 work.update(QUEUE_WORK, config.name, started=now(), waiting_for=None)
                 if paused():  # paused while this waited for the other fix: it does not start
                     continue
+                if what == "probe" and queued_elsewhere(config):  # a fix was queued elsewhere while this waited
+                    continue
                 try:
                     status = (fix(config, item_id) if what == "finding" else fix(config, item_id, stage=False)
                               if what == "prepare" else stage_ready(config, item_id) if what == "stage"
@@ -1053,6 +1068,21 @@ def _holder(config: Config) -> str:
     others = [name for (name, _), job in work.running(QUEUE_WORK).items()
               if name != config.name and job.get("what") and job.get("waiting_for") is None]
     return f"the work of {others[0]}" if others else "the work of another Senti process"
+
+
+def active() -> list[dict]:
+    """The instances' workers using the fix lock now, each {instance, what, said, id, started}: only one at a time
+    works in all of Senti, the others wait for it."""
+    return [{"instance": name, "what": job["what"], "said": BUSY_NAMES.get(job["what"], job["what"]),
+             "id": job.get("id"), "started": job.get("started")}
+            for (name, _), job in work.running(QUEUE_WORK).items()
+            if job.get("what") and job.get("waiting_for") is None]
+
+
+def elsewhere(config: Config) -> list[dict]:
+    """active(), but only other instances' workers: while one works, no fix, feature request, probe or coverage measure
+    starts here, so the page says so."""
+    return [job for job in active() if job["instance"] != config.name]
 
 
 BUSY_NAMES = {"finding": "fixing a finding", "prepare": "preparing a fix in the background", "stage": "moving a fix to To commit",
