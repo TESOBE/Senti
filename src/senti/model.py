@@ -51,6 +51,9 @@ class Service:
     # finds it in each OBP-API instance's app directory and reads it like the OBP apps.
     app_directory: str = ""
     monitoring_path: str = ""
+    # What Fix this may change besides its kind's folders: folders and files, from the root of its checkout, such as
+    # "crates" or "release_notes.md". The "Always allow" button beside a by-hand fix adds to it (add_may_change).
+    may_change: tuple[str, ...] = ()
 
     @property
     def github_repo(self) -> str:
@@ -124,6 +127,23 @@ def needs_no_url(service: Service) -> bool:
     return bool(service.sources) and all(s in NO_URL_SOURCES for s in service.sources)
 
 
+# What a fix is never allowed to change, whatever may_change says: CI workflows (they run with the repository's secrets),
+# git's own folder, and anything that holds a key, password or secret. Changes to them stay by-hand scripts to read.
+NEVER_MAY_CHANGE = re.compile(r"(^|/)(\.git|\.github/workflows|\.env[^/]*|secrets?)(/|$)"
+                              r"|\.(pem|key|p12|pfx|jks|keystore)$|(^|/)[^/]*(secret|credential|password)[^/]*$",
+                              re.IGNORECASE)
+
+
+def may_change_refusal(path: str) -> str | None:
+    """Why `path` cannot go in a service's may_change, in a sentence, or None if it can."""
+    if not path or path in (".", "/") or path.startswith(("/", "~")) or ".." in path.split("/") or "\\" in path:
+        return f"{path or 'An empty path'} is not a folder or file inside the checkout: give it from the checkout's root, such as release_notes.md."
+    if path == ".github" or NEVER_MAY_CHANGE.search(path):
+        return (f"Senti never lets a fix change {path}: CI workflows, git's own files and anything holding a key, "
+                "password or secret stay by-hand changes for you to read first.")
+    return None
+
+
 def setup_path() -> Path:
     return Path(in_home(os.environ.get("SENTI_SETUP") or SETUP_FILE))
 
@@ -185,10 +205,17 @@ def parse(data: dict, path: str = "") -> Setup:
             raise SetupError(f'{where}: monitoring_path must be a path, e.g. "/monitoring"')
         if monitoring_path and not app_directory:
             raise SetupError(f"{where}: monitoring_path needs app_directory")
+        may_change = t.get("may_change", [])
+        if not isinstance(may_change, list) or not all(isinstance(x, str) for x in may_change):
+            raise SetupError(f'{where}: may_change must be a list of folders and files, e.g. ["crates", "release_notes.md"]')
+        may_change = [x.strip().rstrip("/") for x in may_change]
+        for x in may_change:
+            if refusal := may_change_refusal(x):
+                raise SetupError(f"{where}: may_change: {refusal}")
         services.append(Service(name, kind, *(_text(t, k, where) for k in
                                               ("repository", "source", "sonarcloud", "image", "notes")),
                                 tuple(sources), tuple(x.strip() for x in workflows), folder, app_directory,
-                                monitoring_path))
+                                monitoring_path, tuple(dict.fromkeys(may_change))))
 
     environments = [Environment(_name(t, "name", f"environment {n}"))
                     for n, t in enumerate(_tables(data, "environment"), 1)]
@@ -308,7 +335,7 @@ def to_toml(setup: Setup) -> str:
         out += [f"{k} = {_quoted(getattr(s, k))}" for k in ("repository", "source", "folder", "sonarcloud", "image", "notes",
                                                                  "app_directory", "monitoring_path")
                 if getattr(s, k)]
-        out += [f"{k} = [{', '.join(_quoted(x) for x in getattr(s, k))}]" for k in ("sources", "workflows")
+        out += [f"{k} = [{', '.join(_quoted(x) for x in getattr(s, k))}]" for k in ("sources", "workflows", "may_change")
                 if getattr(s, k)]
         out.append("")
     for section in ("prometheus", "loki"):
@@ -333,3 +360,53 @@ def to_toml(setup: Setup) -> str:
         out += [f"{k} = {_quoted(getattr(i, k))}" for k in ("prometheus", "loki") if getattr(i, k)]
         out += [f"discover = {'true' if i.discover else 'false'}", ""]
     return "\n".join(out)
+
+
+MAY_CHANGE_LINE = re.compile(r"^\s*may_change\s*=")
+TABLE_LINE = re.compile(r"^\s*\[")
+NAME_LINE = re.compile(r'^\s*name\s*=\s*"([^"]*)"')
+ANCHOR_LINE = re.compile(r"^\s*(source|folder|repository|kind|name)\s*=")
+
+
+def add_may_change(path: Path, service: str, item: str) -> tuple[str, ...]:
+    """Add `item` to the service's may_change in senti.toml, leaving the rest of the file as it was, comments and all.
+    Returns the service's may_change as it is now. Raises SetupError when it cannot, saying why; the file is then
+    unchanged."""
+    item = item.strip().rstrip("/")
+    if refusal := may_change_refusal(item):
+        raise SetupError(refusal)
+    text = path.read_text()
+    lines = text.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if line.strip() == "[[service]]"]
+    block = None
+    for start in starts:
+        end = next((j for j in range(start + 1, len(lines)) if TABLE_LINE.match(lines[j])), len(lines))
+        if any((m := NAME_LINE.match(lines[j])) and m.group(1) == service for j in range(start + 1, end)):
+            block = (start, end)
+    if block is None:
+        raise SetupError(f"senti.toml has no [[service]] table for {service}: add one with its name and kind, then try again.")
+    start, end = block
+    current = next(s for s in parse(tomllib.loads(text), str(path)).services if s.name == service).may_change
+    if item in current:
+        return current
+    wanted = (*current, item)
+    line = f"may_change = [{', '.join(_quoted(x) for x in wanted)}]\n"
+    found = next((j for j in range(start + 1, end) if MAY_CHANGE_LINE.match(lines[j])), None)
+    if found is not None:
+        # The old value, which may run over several lines, gives way to the one line
+        last = found
+        while "]" not in lines[last].split("#", 1)[0] and last + 1 < end:
+            last += 1
+        lines[found:last + 1] = [line]
+    else:
+        anchor = max(j for j in range(start + 1, end) if ANCHOR_LINE.match(lines[j]))
+        lines.insert(anchor + 1, "# What Fix this may change besides its kind's folders (Always allow, beside a by-hand fix, adds to it)\n" + line)
+    changed = "".join(lines)
+    after = next(s for s in parse(tomllib.loads(changed), str(path)).services if s.name == service).may_change
+    if after != wanted:
+        raise SetupError(f"Senti could not add {item} to may_change for {service} in senti.toml without changing more; add it by hand.")
+    temporary = path.with_name(path.name + ".saving")
+    temporary.write_text(changed)
+    os.chmod(temporary, path.stat().st_mode & 0o777)
+    os.replace(temporary, path)
+    return after

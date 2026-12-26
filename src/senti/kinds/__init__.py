@@ -39,6 +39,7 @@ class Toolchain:
     compile_goal: tuple[str, ...]  # added to the build command: compiles (or checks) the main and the test code
     test_goal: str  # added to the build command in the prompt: runs only the named tests
     source_dirs: tuple[str, ...]  # what a fix may change
+    files: tuple[str, ...] = ()  # single files outside them a fix may change too, such as the release notes
     scripts: tuple[str, ...] = ()  # scripts in the worktree a fix may run with python3
     copied: tuple[str, ...] = ()  # git-ignored files the build needs, copied from the checkout (glob patterns)
     fix_notes: str = ""  # rules for a fix in this kind of code, for the prompt; {worktree} is filled in
@@ -59,6 +60,7 @@ class Toolchain:
         notes = self.fix_notes.replace("{folder}/", f"{folder}/" if folder else "")
         notes = notes.replace("/{folder}", f"/{folder}" if folder else "").replace("{folder}", folder)
         return replace(self, folder=folder, source_dirs=tuple(inside(d) for d in self.source_dirs),
+                       files=tuple(inside(f) for f in self.files),
                        copied=tuple(inside(c) for c in self.copied), fix_notes=notes)
 
     def source_paths(self, worktree: str) -> list[str]:

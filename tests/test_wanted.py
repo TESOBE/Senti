@@ -240,36 +240,55 @@ def test_the_page_adds_a_request_and_fix_this_builds_it(cfg, trees, monkeypatch)
         httpd.server_close()
 
 
-def test_a_request_that_needs_a_file_senti_may_not_change_comes_with_a_script_for_the_person(cfg, trees, monkeypatch):
+def test_a_request_that_needs_a_file_senti_never_changes_comes_with_a_script_for_the_person(cfg, trees, monkeypatch):
     source, worktree = trees
 
     def run(cmd, *args, **kwargs):  # Claude changes nothing it may change, and writes the script for the rest
         assert "by-hand.sh" in cmd[2] and f"Edit(/{worktree.resolve()}/{fixer.BY_HAND})" in cmd
-        (worktree / fixer.BY_HAND).write_text("# Add SonarCloud's settings\nprintf 'sonar.sources=.\\n' > .sonarcloud.properties\n"
-                                              "# Remove the file SonarCloud does not read\ngit rm -q sonar-project.properties\n")
-        return None, 0.5, ("Built: SonarCloud reads its settings.\nBy hand: .sonarcloud.properties sonar-project.properties\n"
+        (worktree / fixer.BY_HAND).write_text("# Add the new workflow\nprintf 'name: build\\n' > .github/workflows/build.yml\n"
+                                              "# Remove the old one\ngit rm -q .github/workflows/old.yml\n")
+        return None, 0.5, ("Built: the build runs in CI.\nBy hand: .github/workflows/build.yml .github/workflows/old.yml\n"
                            "Tests: passed: nothing to test.\nCommit: Give SonarCloud the settings file it reads"), None
     monkeypatch.setattr(wanted, "run_claude", run)
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
     monkeypatch.setattr(fixer, "start", lambda config: None)
-    (source / "sonar-project.properties").write_text("old\n")
-    git(source, "add", "sonar-project.properties")
-    git(source, "commit", "-qm", "SonarCloud settings")
+    (source / ".github/workflows").mkdir(parents=True)
+    (source / ".github/workflows/old.yml").write_text("old\n")
+    git(source, "add", ".github/workflows/old.yml")
+    git(source, "commit", "-qm", "The old workflow")
     wanted_id = wanted.add(cfg, "Give SonarCloud the settings file it reads")
     wanted.build_it(cfg, wanted_id)
     assert wanted.build(cfg, wanted_id) == "staged"
     assert not (worktree / fixer.BY_HAND).exists()  # taken out of the worktree
     shown = request(cfg, wanted_id)
-    assert shown["fix_files"] == [".sonarcloud.properties", "sonar-project.properties"]
+    assert shown["fix_files"] == [".github/workflows/build.yml", ".github/workflows/old.yml"]
     script = shown["fix_by_hand"]
     assert script.startswith(f"#!/usr/bin/env bash\n# Written by Claude for Senti: feature request #{wanted_id}")
-    assert f"cd '{source}'" in script and "for path in '.sonarcloud.properties' 'sonar-project.properties'; do" in script
+    assert f"cd '{source}'" in script and "for path in '.github/workflows/build.yml' '.github/workflows/old.yml'; do" in script
     assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""  # Senti ran nothing
     import subprocess
     subprocess.run(["bash", shown["by_hand_path"]], check=True)  # the person runs it
     assert wanted.commit(cfg, wanted_id)["fix_status"] == "committed"
     assert fixer.git(str(source), "show", "--name-only", "--format=", "HEAD").splitlines() == [
-        ".sonarcloud.properties", "sonar-project.properties"]
+        ".github/workflows/build.yml", ".github/workflows/old.yml"]
+
+
+def test_a_request_that_needs_a_file_senti_may_be_allowed_to_change_stops_and_says_which(cfg, trees, monkeypatch):
+    source, worktree = trees
+
+    def run(cmd, *args, **kwargs):
+        (worktree / fixer.BY_HAND).write_text("# Add the release note\nprintf 'note\\n' >> release_notes.md\n")
+        return None, 0.5, ("Built: the endpoint and its release note.\nBy hand: release_notes.md\n"
+                           "Tests: passed: nothing to test.\nCommit: Add the endpoint"), None
+    monkeypatch.setattr(wanted, "run_claude", run)
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    monkeypatch.setattr(fixer, "start", lambda config: None)
+    wanted_id = wanted.add(cfg, "Add the endpoint, with a release note")
+    wanted.build_it(cfg, wanted_id)
+    assert wanted.build(cfg, wanted_id) == "failed"
+    shown = request(cfg, wanted_id)
+    assert shown["fix"].startswith("Needs access: release_notes.md\n") and not shown["fix_by_hand"]
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""
 
 
 def test_the_person_can_edit_a_request_until_it_is_being_built(cfg, trees, monkeypatch):

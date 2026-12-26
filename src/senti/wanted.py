@@ -240,6 +240,8 @@ def build_prompt(request: dict, comments: list[str], related: list[str], step: s
     build_command = " ".join(toolchain.command(worktree))
     compile_command = " ".join([build_command, *toolchain.compile_goal])
     rules = toolchain.fix_notes.replace("{worktree}", worktree)
+    # What it may change: the same as a fix (the source folders, single files such as the release notes, Dockerfiles)
+    allowed = ", ".join(worktree if d == "." else f"{worktree}/{d}" for d in fixer.fix_paths(worktree, toolchain))
     attachment = request["attachment"] or ""
     # Its fix, when it is queued again: what the last build came to (not a pause at the usage limit)
     before = request["fix"] if request["fix"] and not request["fix"].startswith("Paused at") else None
@@ -257,10 +259,10 @@ def build_prompt(request: dict, comments: list[str], related: list[str], step: s
         + "Build it as one change.\n"
         "1. Read the code it touches (Read, Grep, Glob). If it is there already, change nothing and say so.\n"
         "2. Make the change, in the style of the code around it, with Edit or Write, only in "
-        f"{', '.join(toolchain.source_paths(worktree))}. Give each block you add one short comment in "
+        f"{allowed}. Give each block you add one short comment in "
         f"plain English saying what it does and why, at most {fixer.COMMENT_MAX} characters, in the comment style of "
         "the file. Do not comment a line the code already explains.\n"
-        + fixer.by_hand_note(worktree, ", ".join(toolchain.source_paths(worktree)))
+        + fixer.by_hand_note(worktree, allowed)
         + (f"3. In this code:\n{rules}\n" if rules else "3. Nothing more for this kind of code.\n")
         + f"4. Compile: {compile_command}\n"
         "5. Add tests for what it adds, next to the tests of that code, "
@@ -346,9 +348,14 @@ def build(config: Config, wanted_id: int) -> str:
             return "paused"
         answer = outcome(result)
         by_hand, by_hand_files = fixer.take_by_hand(worktree, config.obp_api_source, answer, name)
+        if by_hand and (needed := fixer.needs_access(by_hand_files)):
+            fixer.discard(worktree, toolchain)  # half a change is never staged: Allow and fix again makes all of it
+            log("sentinel", f"Not staged: it also needs {', '.join(needed)}, which Senti may not change yet")
+            record(config, wanted_id, "failed", fixer.needs_access_said(needed, answer))
+            return "failed"
         if by_hand:
             log("sentinel", f"Claude wrote a script for you to run, for what Senti may not change: {', '.join(by_hand_files) or 'its files'}")
-        changed = fixer.git(worktree, "status", "--porcelain", "--", *toolchain.source_dirs)
+        changed = fixer.git(worktree, "status", "--porcelain", "--", *fixer.fix_paths(worktree, toolchain))
         said = next((l for l in (answer or "").splitlines() if l.startswith("Tests:")), "")
         if tests and answer and answer.startswith("Built:") and changed and not said.startswith("Tests: passed"):
             fixer.discard(worktree, toolchain)

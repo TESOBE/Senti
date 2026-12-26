@@ -5,6 +5,8 @@ from ...kinds import Toolchain, jvm_coverage
 from . import LIFT_REFERENCE
 
 PARITY_SCRIPTS = ("scripts/check_lift_http4s_resource_doc_parity.py", "scripts/resource_doc_baseline/allowlist_helper.py")
+# OBP-API's CLAUDE.md asks for it before finishing: it lists the long sentences in changed docs, and changes nothing
+PLAIN_ENGLISH_SCRIPT = "scripts/plain_english_check.py"
 
 
 def maven(worktree: str, folder: str = "") -> list[str]:
@@ -26,6 +28,9 @@ FIX_NOTES = (
     "field-mismatch <version> <endpoint> <field> \"<reason: what was added and why>\", add it to "
     "{worktree}/scripts/resource_doc_baseline/parity_allowlist.json next to the entries of that version, in the "
     "file's own JSON layout, and run the check again until it reports nothing new.\n"
+    "- If you changed a Glossary item, a ResourceDoc or an error message, run python3 "
+    f"{{worktree}}/{PLAIN_ENGLISH_SCRIPT} --changed before you finish, and split any sentence it lists.\n"
+    "- A new endpoint, Role or prop gets a line at the top of {worktree}/release_notes.md, in the file's own layout.\n"
     "- A test is a scenario in the suite of that endpoint. Name suites by fully qualified class name (grep the test "
     "sources for the endpoint or class)."
 )
@@ -37,7 +42,8 @@ TOOLCHAIN = Toolchain(
     test_goal="test -DwildcardSuites=<Suite1,Suite2> -DfailIfNoTests=false",
     # the code, and the reviewed Lift/http4s ResourceDoc differences (parity_allowlist.json) a new error needs
     source_dirs=("obp-api/src", "obp-commons/src", "scripts/resource_doc_baseline"),
-    scripts=PARITY_SCRIPTS,
+    files=("release_notes.md",),  # a new endpoint, Role or prop gets a line there
+    scripts=(*PARITY_SCRIPTS, PLAIN_ENGLISH_SCRIPT),
     copied=("obp-api/src/main/resources/props/*.props",),
     fix_notes=FIX_NOTES,
 )

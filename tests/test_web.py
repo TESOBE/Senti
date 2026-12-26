@@ -145,10 +145,27 @@ def test_recheck_states_is_on_the_findings_page_and_says_when_there_is_no_checko
     assert status == 200 and json.loads(data)["changed"] == []
 
 
+def test_allow_and_fix_again_adds_to_may_change_and_puts_the_fix_first(server, config, tmp_path, monkeypatch):
+    from senti import fixer
+    setup = tmp_path / "allow" / "senti.toml"
+    setup.parent.mkdir()
+    setup.write_text(f'[[service]]\nname = "{config.service}"\nkind = "obp-api"\n')
+    monkeypatch.setenv("SENTI_SETUP", str(setup))
+    queued = []
+    monkeypatch.setattr(fixer, "queue", lambda c, item_id, tests, first=False: queued.append((item_id, tests, first)) or {"fix_status": "queued", "already": False})
+    status, data = request(server, "POST", "/api/findings/1/allow-and-fix", {"paths": ["release_notes.md", "crates/"], "tests": True},
+                           {"Content-Type": "application/json"})
+    assert status == 200 and json.loads(data)["may_change"] == ["release_notes.md", "crates"]
+    assert queued == [(1, True, True)] and 'may_change = ["release_notes.md", "crates"]' in setup.read_text()
+    status, data = request(server, "POST", "/api/findings/1/allow-and-fix", {"paths": [".github/workflows/ci.yml"]},
+                           {"Content-Type": "application/json"})
+    assert status == 400 and "never lets a fix change" in json.loads(data)["error"] and len(queued) == 1
+
+
 def test_the_grid_is_told_which_queue_is_active(server):
     from senti import fixer, work
     status, data = request(server, "GET", "/api/fix-queue/active")
-    assert status == 200 and json.loads(data) == {"active": [], "paused": False}
+    assert status == 200 and json.loads(data) == {"active": [], "paused": False, "focus": None}
     work.begin(fixer.QUEUE_WORK, "bank-node-a-local", what="finding", id=1380, started=1000, waiting_for=None)
     work.begin(fixer.QUEUE_WORK, "obp-local", what="finding", id=5, started=1000, waiting_for="the work of bank-node-a-local")
     try:

@@ -338,6 +338,10 @@ def test_the_claude_command_may_only_edit_the_worktree_source(config, cfg, trees
     cmd = fixer.command(cfg, "prompt")
     tools = cmd[cmd.index("--allowedTools") + 1:cmd.index("--add-dir")]
     assert f"Edit(/{worktree}/obp-api/src/**)" in tools
+    # The release notes by their own path, and OBP-API's plain English check, which its CLAUDE.md asks for
+    assert f"Edit(/{worktree}/release_notes.md)" in tools
+    assert f"Bash(python3 {worktree}/scripts/plain_english_check.py *)" in tools
+    assert "release_notes.md" in fixer.fix_paths(str(worktree), fixer.toolchain_of(cfg))
     assert not any(t.startswith("Bash(git") and (" commit" in t or " push" in t) for t in tools)
     assert fixer.unavailable_reason(replace(config, obp_api_source="")) is not None
     assert fixer.unavailable_reason(cfg) is None
@@ -1067,7 +1071,10 @@ def test_a_sonarcloud_false_positive_may_be_marked_nosonar_without_running_tests
     assert not change('val p = "123456"\nval q = "weak" // too short\nval r = 2\n')
 
 
-def test_a_fix_can_come_with_a_script_for_what_senti_may_not_change(cfg, trees, monkeypatch):
+WORKFLOW = ".github/workflows/build.yml"
+
+
+def test_a_fix_comes_with_a_script_for_what_senti_never_changes(cfg, trees, monkeypatch):
     source, worktree = trees
     monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
     (finding_id,) = findings(cfg, 1)
@@ -1075,16 +1082,39 @@ def test_a_fix_can_come_with_a_script_for_what_senti_may_not_change(cfg, trees, 
     def run(*args, **kwargs):
         (worktree / "obp-api/src/A.scala").write_text("fixed\n")
         (worktree / "obp-api/src/ATest.scala").write_text("fails without the fix\n")
-        (worktree / fixer.BY_HAND).write_text("# Pin the action to a commit\nprintf 'pinned\\n' > pinned.txt\n")
-        return None, 0.5, FIXED.replace("\nTests:", "\nBy hand: pinned.txt\nTests:"), None
+        (worktree / fixer.BY_HAND).write_text("# Pin the action to a commit\nmkdir -p .github/workflows\n"
+                                              "printf 'pinned\\n' > .github/workflows/build.yml\n")
+        return None, 0.5, FIXED.replace("\nTests:", f"\nBy hand: {WORKFLOW}\nTests:"), None
     monkeypatch.setattr(fixer, "run_claude", run)
     assert fixer.fix(cfg, finding_id) == "staged"
     f = row(cfg, finding_id)
-    assert json.loads(f["fix_files"]) == [A, A_TEST, "pinned.txt"]
+    assert json.loads(f["fix_files"]) == [A, A_TEST, WORKFLOW]
     assert "printf 'pinned" in f["fix_by_hand"] and "the fix of finding" in f["fix_by_hand"]
     assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [A, A_TEST]  # the script is not run
     subprocess.run(["bash", fixer.by_hand_path(cfg, "finding", finding_id)], check=True)
-    assert fixer.git(str(source), "diff", "--cached", "--name-only").splitlines() == [A, A_TEST, "pinned.txt"]
+    assert sorted(fixer.git(str(source), "diff", "--cached", "--name-only").splitlines()) == sorted([A, A_TEST, WORKFLOW])
+
+
+def test_a_fix_that_needs_a_file_senti_may_be_allowed_to_change_stops_and_says_which(cfg, trees, monkeypatch):
+    source, worktree = trees
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    (finding_id,) = findings(cfg, 1)
+
+    def run(*args, **kwargs):
+        (worktree / "obp-api/src/A.scala").write_text("fixed\n")
+        (worktree / "obp-api/src/ATest.scala").write_text("fails without the fix\n")
+        (worktree / fixer.BY_HAND).write_text("# Add the release note\nprintf 'note\\n' >> release_notes.txt\n")
+        return None, 0.5, FIXED.replace("\nTests:", "\nBy hand: release_notes.txt\nTests:"), None
+    monkeypatch.setattr(fixer, "run_claude", run)
+    assert fixer.fix(cfg, finding_id) == "failed"
+    f = row(cfg, finding_id)
+    assert f["fix"].startswith("Needs access: release_notes.txt\n") and "Allow and fix again" in f["fix"]
+    assert not f["fix_by_hand"]
+    assert fixer.git(str(source), "diff", "--cached", "--name-only") == ""  # not half a fix
+    assert fixer.git(str(worktree), "status", "--porcelain") == ""  # thrown away, made whole next time
+    assert fixer.needs_access(["release_notes.md", "crates/x/src/a.rs"]) == ["release_notes.md", "crates/x/src/a.rs"]
+    assert fixer.needs_access([WORKFLOW, "release_notes.md"]) is None  # one Senti never allows: the script stays
+    assert fixer.needs_access([]) is None
 
 
 def test_the_queue_starts_after_a_restart_even_while_another_instance_holds_the_fix_lock(cfg, monkeypatch):
@@ -1235,3 +1265,59 @@ def test_a_probe_waits_while_another_instances_queue_has_a_fix_waiting(cfg):
     finally:
         work.end(fixer.QUEUE_WORK, "obp-local")
         work.end(fixer.QUEUE_WORK, cfg.name)
+
+
+def test_an_idle_queue_does_not_look_as_if_it_were_still_working_on_its_last_job(cfg, monkeypatch):
+    from senti import resilience
+    jobs = iter([("probe", 36), True, None])
+    seen = []
+    monkeypatch.setattr(fixer, "_next_job", lambda config: next(jobs))
+    monkeypatch.setattr(resilience, "probe", lambda config, item_id: seen.append(dict(work.get(fixer.QUEUE_WORK, cfg.name))) or "done")
+    monkeypatch.setattr(fixer.time, "sleep", lambda seconds: seen.append(dict(work.get(fixer.QUEUE_WORK, cfg.name))))
+    monkeypatch.setattr(fixer, "queued_elsewhere", lambda config: False)
+    work.begin(fixer.QUEUE_WORK, cfg.name)
+    fixer._work(cfg)
+    assert seen[0]["what"] == "probe" and seen[0]["id"] == 36  # while it probes
+    assert seen[1]["what"] is None and fixer.busy(cfg) is None  # waiting for the next job: idle
+    assert fixer.active() == []
+
+
+def test_a_services_may_change_lets_its_fixes_change_more_without_a_restart(cfg, trees, monkeypatch, tmp_path):
+    source, worktree = trees
+    (Path(source) / "crates").mkdir(exist_ok=True)
+    setup = tmp_path / "senti.toml"
+    setup.write_text('[[service]]\nname = "obp-api"\nkind = "obp-api"\n'
+                     '[[environment]]\nname = "local"\n'
+                     '[[instance]]\nid = "local"\nservice = "obp-api"\nenvironment = "local"\nurl = "http://localhost:8080"\n')
+    monkeypatch.setenv("SENTI_SETUP", str(setup))
+    before = fixer.toolchain_of(cfg)
+    assert "crates" not in before.source_dirs
+    from senti.model import add_may_change
+    add_may_change(setup, cfg.service, "crates")
+    add_may_change(setup, cfg.service, "NOTICE")
+    after = fixer.toolchain_of(cfg)
+    assert after.source_dirs == before.source_dirs + ("crates",)  # a folder in the checkout
+    assert after.files == before.files + ("NOTICE",)  # anything else, a single file
+    tools = fixer.command(cfg, "prompt")
+    assert f"Edit(/{worktree}/crates/**)" in tools and f"Edit(/{worktree}/NOTICE)" in tools
+
+
+def test_focus_on_an_instance_holds_the_other_queues_back_while_it_has_work(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)  # its queue is played by hand below
+    other = replace(cfg, name="bank-node-a-local")
+    assert fixer.focused() is None and fixer.held_for_focus(cfg) is None
+    assert fixer.focus_on(other, True) == {"focus": "bank-node-a-local"}
+    assert fixer.held_for_focus(other) is None  # never held back for itself
+    assert fixer.held_for_focus(cfg) is None  # its queue has nothing: the others go on
+    work.begin(fixer.QUEUE_WORK, other.name, queued=True)
+    try:
+        assert fixer.held_for_focus(cfg) == "bank-node-a-local"
+        assert fixer._job(cfg) is True or fixer._job(cfg) is None  # nothing new starts here
+        work.update(fixer.QUEUE_WORK, other.name, queued=False, what="finding", id=3)
+        assert fixer.held_for_focus(cfg) == "bank-node-a-local"  # still working on one
+        work.update(fixer.QUEUE_WORK, other.name, what=None, id=None)
+        assert fixer.held_for_focus(cfg) is None
+    finally:
+        work.end(fixer.QUEUE_WORK, other.name)
+    assert fixer.focus_on(cfg, False) == {"focus": "bank-node-a-local"}  # only the focused instance stops its focus
+    assert fixer.focus_on(other, False) == {"focus": None}

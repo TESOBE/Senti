@@ -27,11 +27,12 @@ import shutil
 import subprocess
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import build, classes, sonar, work
 from .analyst import read_rules, run_claude
-from .config import Config
+from .config import Config, ConfigError, current_setup
 from .home import in_home
 from .kinds import Toolchain, kind_of
 from .context import CRYPTOGRAPHY
@@ -43,6 +44,7 @@ TIMEOUT_MINUTES = 45
 COMPILE_TIMEOUT_SECONDS = 1200
 GIT_READ_COMMANDS = ("status", "diff", "log", "show", "grep")
 LOCK_FILE = "work/fixer.lock"  # one fix at a time across Senti processes: they share the worktree
+FOCUS_FILE = "work/fix-queue-focus"  # the instance Senti focuses on: the others' queues hold back while it has work
 PAUSED_FILE = "work/fix-queue-paused"  # while it is there, no fix or feature request starts, in any instance or Senti process
 COMMENT_MAX = 80  # a code comment a fix adds: one plain line
 COMMIT_MAX = 72  # the commit message Claude is asked for: one short line in plain English, starting "Fix: "
@@ -69,9 +71,30 @@ QUEUE_WORK, FIX_WORK = "fix-queue", "fix"
 
 
 def toolchain_of(config: Config) -> Toolchain | None:
-    """The kind's toolchain, for where the service's code is in its checkout."""
+    """The kind's toolchain, for where the service's code is in its checkout, with what its service's may_change in
+    senti.toml adds: each a folder (one in the checkout) or a single file. Read when asked, so Always allow takes
+    effect at the next fix, without a restart."""
     toolchain = kind_of(config.kind).toolchain
-    return toolchain.at(config.folder) if toolchain else None
+    if not toolchain:
+        return None
+    toolchain = toolchain.at(config.folder)
+    extra = may_change_of(config)
+    if not extra:
+        return toolchain
+    source = Path(config.obp_api_source) if config.obp_api_source else None
+    folders = tuple(p for p in extra if source and (source / p).is_dir() and p not in toolchain.source_dirs)
+    files = tuple(p for p in extra if p not in folders and p not in toolchain.source_dirs and p not in toolchain.files)
+    return replace(toolchain, source_dirs=toolchain.source_dirs + folders, files=toolchain.files + files)
+
+
+def may_change_of(config: Config) -> tuple[str, ...]:
+    """The service's may_change in senti.toml (model.Service), or () when it names none or the file cannot be read."""
+    try:
+        setup = current_setup()
+    except ConfigError:
+        return ()
+    service = next((s for s in setup.services if s.name == config.service), None) if setup else None
+    return service.may_change if service else ()
 
 
 def unavailable_reason(config: Config) -> str | None:
@@ -257,6 +280,24 @@ def take_by_hand(worktree: str, source: str, answer: str | None, what: str) -> t
     return script, files
 
 
+NEEDS_ACCESS = "Needs access:"  # the first line of a fix stopped for files Senti may be allowed to change
+
+
+def needs_access(files: list[str]) -> list[str] | None:
+    """The files a by-hand script would change, when Senti could be allowed to change every one of them (may_change):
+    then the fix stops and the page offers Allow and fix again, rather than a script for the person to run. None when
+    the script names no files, or any file is one Senti never allows; the script is then kept."""
+    from .model import may_change_refusal
+    return list(files) if files and not any(may_change_refusal(f) for f in files) else None
+
+
+def needs_access_said(files: list[str], answer: str | None) -> str:
+    """What a fix stopped for files Senti may not change yet says: the files first, then what Claude made of it."""
+    return (f"{NEEDS_ACCESS} {' '.join(files)}\nThis fix also needs to change {', '.join(files)}, which Senti may not "
+            "change yet, so nothing was staged. Press Allow and fix again to let Senti change them and fix it again "
+            f"at the front of the queue.\n{answer or ''}")[:2000]
+
+
 def save_by_hand(config, kind: str, item_id: int, script: str) -> str:
     """Save a by-hand script in Senti's home, ready to run: `kind` is finding or feature. Returns its path."""
     path = Path(in_home(f"work/by-hand/{config.name}-{kind}-{item_id}.sh"))
@@ -271,8 +312,8 @@ def by_hand_path(config, kind: str, item_id: int) -> str:
 
 
 def fix_paths(worktree: str, toolchain: Toolchain) -> tuple[str, ...]:
-    """What a fix may change: the toolchain's source folders, and the Dockerfiles."""
-    return toolchain.source_dirs + dockerfiles(worktree)
+    """What a fix may change: the toolchain's source folders and single files (release notes), and the Dockerfiles."""
+    return toolchain.source_dirs + toolchain.files + dockerfiles(worktree)
 
 
 def changes_a_test(porcelain: str) -> bool:
@@ -485,8 +526,8 @@ def command(config: Config, text: str) -> list[str]:
     # Changes outside them, for the person to run (by_hand_note). Claude Code checks Write against Edit rules: a
     # Write(...) rule alone is refused in dontAsk mode
     tools += [f"Edit(/{worktree}/{BY_HAND})"]
-    # A Dockerfile is a single file, so it is allowed by its own path
-    tools += [f"Edit(/{worktree}/{path})" for path in dockerfiles(worktree)]
+    # A Dockerfile, like the toolchain's single files, is allowed by its own path
+    tools += [f"Edit(/{worktree}/{path})" for path in (*toolchain.files, *dockerfiles(worktree))]
     tools += [f"Bash(git -C {worktree} {c} *)" for c in GIT_READ_COMMANDS]
     return [
         config.claude_command, "-p", text,
@@ -962,6 +1003,40 @@ def unpause(config: Config) -> dict:
     return {"paused": False}
 
 
+def focused() -> str | None:
+    """The instance the person focused Senti on (Focus on this instance on the page), or None."""
+    try:
+        return Path(in_home(FOCUS_FILE)).read_text().strip() or None
+    except OSError:
+        return None
+
+
+def focus_on(config: Config, on: bool) -> dict:
+    """Focus Senti on this instance (on) or on none (off): while the focused instance's queue has a finding or feature
+    request waiting or being worked on, the other instances' queues start nothing new, not even a probe."""
+    path = Path(in_home(FOCUS_FILE))
+    if on:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(config.name + "\n")
+        if not unavailable_reason(config):
+            start(config)
+    elif focused() == config.name:
+        path.unlink(missing_ok=True)
+    return {"focus": focused()}
+
+
+def held_for_focus(config: Config) -> str | None:
+    """The focused instance, when this queue holds back for it: Senti is focused on another instance and that
+    instance's queue has a finding or feature request waiting, or is working on one. None otherwise."""
+    name = focused()
+    if not name or name == config.name:
+        return None
+    job = work.get(QUEUE_WORK, name)
+    if job and (job.get("queued") or job.get("what") in ("finding", "prepare", "feature")):
+        return name
+    return None
+
+
 def waiting(config: Config, finding_id: int | None = None) -> str | None:
     """Why the next fix or feature request waits for a person, or None if it need not: one commit each.
     With `finding_id`, a prepared fix that can be staged beside those already staged (room_for) need not wait."""
@@ -1001,6 +1076,8 @@ def _job(config: Config) -> tuple[str, int] | None | bool:
     what, item_id = item
     if held:
         return True  # Pause queue: nothing starts, not even in the background
+    if held_for_focus(config):
+        return True  # Senti is focused on another instance that has work: nothing new starts here
     if what in ("probe", "coverage") or not why:
         return item  # a probe or a coverage measure stages nothing, so it need not wait for the person
     if what == "finding" and len(ready) < config.fix_ahead:
@@ -1029,34 +1106,40 @@ def _work(config: Config) -> None:
             what, item_id = job
             Path(in_home(LOCK_FILE)).parent.mkdir(exist_ok=True)
             work.update(QUEUE_WORK, config.name, what=what, id=item_id, started=now(), waiting_for=None)
-            with open(in_home(LOCK_FILE), "w") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    work.update(QUEUE_WORK, config.name, waiting_for=_holder(config))
-                    fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another instance or process is fixing
-                work.update(QUEUE_WORK, config.name, started=now(), waiting_for=None)
-                if paused():  # paused while this waited for the other fix: it does not start
-                    continue
-                if what == "probe" and queued_elsewhere(config):  # a fix was queued elsewhere while this waited
-                    continue
-                try:
-                    status = (fix(config, item_id) if what == "finding" else fix(config, item_id, stage=False)
-                              if what == "prepare" else stage_ready(config, item_id) if what == "stage"
-                              else wanted.build(config, item_id) if what == "feature"
-                              else covered.run(config, item_id) if what == "coverage" else resilience.probe(config, item_id))
-                except Exception as e:
-                    logger.exception("Working on %s %s (%s) failed", what, item_id, config.name)
-                    if what in ("finding", "prepare", "stage"):
-                        _record(config, item_id, "failed", f"Could not fix: {e}"[:600])
-                    elif what == "coverage":
-                        covered.record(config, item_id, "failed", said=f"Could not measure: {e}"[:600])
-                    elif what == "probe":
-                        discard(config.fix_worktree, toolchain_of(config))  # a probe's mistake never stays
-                        resilience.record_probe(config, item_id, "failed", answer=f"Could not probe: {e}"[:600])
-                    else:
-                        wanted.record(config, item_id, "failed", f"Could not build: {e}"[:600])
-                    continue
+            try:
+                with open(in_home(LOCK_FILE), "w") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        work.update(QUEUE_WORK, config.name, waiting_for=_holder(config))
+                        fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another instance or process is fixing
+                    work.update(QUEUE_WORK, config.name, started=now(), waiting_for=None)
+                    if paused():  # paused while this waited for the other fix: it does not start
+                        continue
+                    if what == "probe" and queued_elsewhere(config):  # a fix was queued elsewhere while this waited
+                        continue
+                    if what != "stage" and held_for_focus(config):  # focused on another instance while this waited
+                        continue
+                    try:
+                        status = (fix(config, item_id) if what == "finding" else fix(config, item_id, stage=False)
+                                  if what == "prepare" else stage_ready(config, item_id) if what == "stage"
+                                  else wanted.build(config, item_id) if what == "feature"
+                                  else covered.run(config, item_id) if what == "coverage" else resilience.probe(config, item_id))
+                    except Exception as e:
+                        logger.exception("Working on %s %s (%s) failed", what, item_id, config.name)
+                        if what in ("finding", "prepare", "stage"):
+                            _record(config, item_id, "failed", f"Could not fix: {e}"[:600])
+                        elif what == "coverage":
+                            covered.record(config, item_id, "failed", said=f"Could not measure: {e}"[:600])
+                        elif what == "probe":
+                            discard(config.fix_worktree, toolchain_of(config))  # a probe's mistake never stays
+                            resilience.record_probe(config, item_id, "failed", answer=f"Could not probe: {e}"[:600])
+                        else:
+                            wanted.record(config, item_id, "failed", f"Could not build: {e}"[:600])
+                        continue
+            finally:
+                # Done with it, whatever happened: an idle queue must not look as if it were still working on it
+                work.update(QUEUE_WORK, config.name, what=None, id=None, started=None, waiting_for=None)
             if status == "paused":
                 time.sleep(PAUSE_MINUTES * 60)
     finally:
@@ -1284,6 +1367,11 @@ def fix(config: Config, finding_id: int, stage: bool = True) -> str:
             return "paused"
         answer = outcome(result)
         by_hand, by_hand_files = take_by_hand(worktree, config.obp_api_source, answer, f"the fix of finding #{finding_id}")
+        if by_hand and (needed := needs_access(by_hand_files)):
+            discard(worktree, toolchain)  # half a change is never staged: Allow and fix again makes all of it
+            log("sentinel", f"Not staged: it also needs {', '.join(needed)}, which Senti may not change yet")
+            _record(config, finding_id, "failed", needs_access_said(needed, answer))
+            return "failed"
         if by_hand:
             log("sentinel", f"Claude wrote a script for you to run, for what Senti may not change: {', '.join(by_hand_files) or 'its files'}")
         changed = git(worktree, "status", "--porcelain", "--", *fix_paths(worktree, toolchain))

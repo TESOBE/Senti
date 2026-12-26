@@ -25,7 +25,7 @@ from importlib.resources import files
 
 import httpx
 
-from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, iso27001, preferences, probes, recheck, replies, resilience, scoring,
+from . import (build, classes, code_lines, commits, covered, fixer, focus, goals, held, items, history, iso27001, model, preferences, probes, recheck, replies, resilience, scoring,
                setup_page, sonar, states, wanted)
 from .packs.obp import signal_channels
 from .analyst import Analyst, check_claude, decide, pid_alive, unavailable_reason
@@ -51,13 +51,16 @@ UNDO_PATH = re.compile(r"^/api/findings/(\d+)/undo$")
 TRACE_PATH = re.compile(r"^/api/findings/(\d+)/trace$")
 RECHECK_PATH = re.compile(r"^/api/findings/(\d+)/recheck$")
 FIX_PATH = re.compile(r"^/api/findings/(\d+)/fix$")
+ALLOW_AND_FIX_PATH = re.compile(r"^/api/findings/(\d+)/allow-and-fix$")  # {"paths": [...], "tests": bool}
 FIX_ACTION_PATH = re.compile(r"^/api/findings/(\d+)/fix/(stage|unstage|commit|discard|front|unqueue)$")  # front: Move to front; unqueue: Remove from queue
 FIX_LOG_PATH = re.compile(r"^/api/findings/(\d+)/fix-log$")
 LINES_PATH = re.compile(r"^/api/findings/(\d+)/lines$")  # the lines of code the finding names
 SWEEP_PATH = "/api/findings/recheck-security"
 SONAR_SCAN_PATH = "/api/sonar-scan"  # Scan for Focus: GET its progress, POST to read SonarCloud now
+MAY_CHANGE_PATH = "/api/may-change"  # Always allow: POST {"path"} adds it to the service's may_change in senti.toml
 RECHECK_STATES_PATH = "/api/recheck-states"  # Recheck states: POST to check the findings and fixes against git and SonarCloud
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
+QUEUE_FOCUS_PATH = "/api/fix-queue/focus"  # Focus on this instance: the other queues hold back while it has work
 QUEUE_ORDER_PATH = "/api/fix-queue/order"  # {"efficient": true}: Apply efficient queue order; false: Undo queue order
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
 FIX_RATED_PATH = "/api/fix-queue/fix-all-rated"
@@ -229,6 +232,8 @@ def overview(store: Store, config: Config) -> dict:
         "sweep": recheck.sweep_progress(config.name),
         "fix_unavailable": fixer.unavailable_reason(config),
         "fix_waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
+        "fix_focus": fixer.focused(),  # Focus on this instance: the instance the others' queues hold back for
+        "fix_held_for": fixer.held_for_focus(config),  # set when this queue holds back for it now
         "fix_paused": fixer.paused(),  # Pause queue: what is running finishes, nothing more starts
         "fix_efficient": fixer.efficient(config),  # Apply efficient queue order: clusters by file, several staged at once
         "fix_queue_order": fixer.queue_order(config),  # the queued findings in the order they are fixed
@@ -688,7 +693,7 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     self._json(HTTPStatus.OK, self._with_store(config, noticed_now))
                 return
             if path == "/api/fix-queue/active":  # which instance's queue is working now, for the grid; Pause queue
-                return self._json(HTTPStatus.OK, {"active": fixer.active(), "paused": fixer.paused()})
+                return self._json(HTTPStatus.OK, {"active": fixer.active(), "paused": fixer.paused(), "focus": fixer.focused()})
             if path == "/api/sonar-figures":  # SonarCloud's figures for each service's code, by service
                 return self._json(HTTPStatus.OK, sonar.all_figures(configs))
             if path == "/api/commits":  # the checkouts to commit in, and how many files each has changed
@@ -834,6 +839,17 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 return self._json(HTTPStatus.CONFLICT if result.get("error") else HTTPStatus.OK, result)
             if path == "/api/focus":
                 return self._save_focus()
+            if path == MAY_CHANGE_PATH:  # Always allow: let Fix this change a folder or file of the instance's service
+                if (config := self._instance()) is None or (body := self._body()) is None:
+                    return
+                item = str(body.get("path") or "")
+                try:
+                    allowed = model.add_may_change(model.setup_path(), config.service, item)
+                except model.SetupError as e:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+                return self._json(HTTPStatus.OK, {"may_change": list(allowed), "said":
+                    f"From the next fix on, Senti may change {item.strip().rstrip('/')} in {config.service}: senti.toml now says "
+                    f"may_change = [{', '.join(allowed)}]. A fix already made stays as it is."})
             if path == "/api/scoring":
                 if (body := self._body()) is None:
                     return
@@ -908,6 +924,10 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
             if pause := QUEUE_PAUSE_PATH.match(path):
                 if config := self._instance():
                     return self._json(HTTPStatus.OK, fixer.pause() if pause.group(1) == "pause" else fixer.unpause(config))
+                return
+            if path == QUEUE_FOCUS_PATH:  # {"on": true}: focus Senti on this instance; false: on none
+                if (config := self._instance()) and (body := self._body()) is not None:
+                    return self._json(HTTPStatus.OK, fixer.focus_on(config, body.get("on") is True))
                 return
             if path == QUEUE_ORDER_PATH:
                 if config := self._instance():
@@ -999,6 +1019,24 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                     except ValueError as e:
                         return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
                 return
+            if allow := ALLOW_AND_FIX_PATH.match(path):  # Allow and fix again: may_change, then the fix at the front
+                if (config := self._instance()) is None or (body := self._body()) is None:
+                    return
+                item_id, paths = int(allow.group(1)), body.get("paths")
+                if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": "Say which folders or files Senti may change, as paths."})
+                try:
+                    for item in paths:
+                        allowed = model.add_may_change(model.setup_path(), config.service, item)
+                except model.SetupError as e:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+                tests = body.get("tests") is not False
+                try:
+                    queued = (wanted.build_it(config, item_id, tests, first=True) if self._kind(config, item_id) == "feature"
+                              else fixer.queue(config, item_id, tests, first=True))
+                except ValueError as e:
+                    return self._json(HTTPStatus.CONFLICT, {"error": str(e)})
+                return self._json(HTTPStatus.OK, {**queued, "may_change": list(allowed)})
             if fix := FIX_PATH.match(path):
                 if config := self._instance():
                     if reason := fixer.unavailable_reason(config) or unavailable_reason(config, scheduled=False):

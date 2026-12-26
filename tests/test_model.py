@@ -201,3 +201,51 @@ def test_an_app_reads_the_sonarcloud_project_its_service_names(config, monkeypat
 def test_an_app_directory_entry_is_checked(lines, error):
     with pytest.raises(SetupError, match=error):
         parse(tomllib.loads(SETUP + f'\n[[service]]\nname = "x"\nkind = "sveltekit"\n{lines}\n'))
+
+
+def test_always_allow_adds_to_may_change_and_leaves_the_rest_of_the_file_as_it_was(tmp_path):
+    from senti.model import add_may_change
+    path = tmp_path / "senti.toml"
+    path.write_text(SETUP.replace('source = "/src/OBP-Frontend"', 'source = "/src/OBP-Frontend"  # the monorepo'))
+    assert add_may_change(path, "obp-api", "release_notes.md") == ("release_notes.md",)
+    assert add_may_change(path, "obp-api", "scripts/") == ("release_notes.md", "scripts")
+    assert add_may_change(path, "obp-api", "scripts") == ("release_notes.md", "scripts")  # already there: unchanged
+    text = path.read_text()
+    assert text.count("may_change =") == 1
+    assert '# the monorepo' in text and text.replace(
+        '# What Fix this may change besides its kind\'s folders (Always allow, beside a by-hand fix, adds to it)\n'
+        'may_change = ["release_notes.md", "scripts"]\n', '') == SETUP.replace(
+        'source = "/src/OBP-Frontend"', 'source = "/src/OBP-Frontend"  # the monorepo')
+    setup = load(path)
+    assert setup.service("obp-api").may_change == ("release_notes.md", "scripts") and setup.service("portal").may_change == ()
+    assert parse(tomllib.loads(to_toml(setup))).service("obp-api") == setup.service("obp-api")  # written back the same
+
+
+def test_a_value_over_several_lines_gives_way_to_one(tmp_path):
+    from senti.model import add_may_change
+    path = tmp_path / "senti.toml"
+    path.write_text(SETUP.replace('sonarcloud = "OpenBankProject_OBP-API"\n',
+                                  'sonarcloud = "OpenBankProject_OBP-API"\nmay_change = [\n  "crates",\n]\n'))
+    assert add_may_change(path, "obp-api", "release_notes.md") == ("crates", "release_notes.md")
+    assert 'may_change = ["crates", "release_notes.md"]\n' in path.read_text()
+
+
+@pytest.mark.parametrize("item", [".github/workflows/build.yml", ".github", ".env", "config/.env.local", "secrets/x",
+                                  "certs/server.key", "app/db_password.txt", "../elsewhere", "/etc/passwd", "", "."])
+def test_never_allowed_and_paths_outside_the_checkout_are_refused_and_change_nothing(tmp_path, item):
+    from senti.model import add_may_change
+    path = tmp_path / "senti.toml"
+    path.write_text(SETUP)
+    with pytest.raises(SetupError):
+        add_may_change(path, "obp-api", item)
+    assert path.read_text() == SETUP
+    with pytest.raises(SetupError):
+        parse(tomllib.loads(SETUP.replace('kind = "obp-api"\n', f'kind = "obp-api"\nmay_change = ["{item}"]\n')))
+
+
+def test_always_allow_needs_the_services_own_table(tmp_path):
+    from senti.model import add_may_change
+    path = tmp_path / "senti.toml"
+    path.write_text(SETUP)
+    with pytest.raises(SetupError, match="no \\[\\[service\\]\\] table for api-manager"):
+        add_may_change(path, "api-manager", "release_notes.md")

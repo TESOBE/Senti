@@ -305,6 +305,16 @@ button.icon { flex: none; min-width: 44px; min-height: 44px; margin-top: 2px; pa
   border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 button.icon:hover { color: var(--ink); }
 button.icon.copied { color: var(--good); }
+button.copied:not(.icon) { color: var(--good); border-color: var(--good); }
+.allow { margin-top: 12px; }
+.allow h4 { margin: 0 0 4px; font-size: 13px; }
+.allow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; font-size: 14px; }
+.allow-row select { min-height: 32px; font-family: var(--mono); font-size: 13px; }
+.allow-row button { min-height: 32px; margin: 0; }
+.allow-row .sub.error { color: var(--bad); }
+.allow.access { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 8px; white-space: normal; }
+.allow.access p { margin: 0 0 6px; }
+button.allow-fix { font-weight: 600; }
 .scores { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--line);
   border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 24px; }
 .scores div { background: var(--surface); padding: 10px 12px; }
@@ -754,6 +764,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
                 <p class="desc">Part of the change is in files Senti may not change, so Claude wrote it as a script. Senti never runs it. Read it, then run <code id="d-by-hand-run"></code> in a terminal. It stages what it changes, so Commit commits it with the rest.</p>
                 <pre class="commands" id="d-by-hand-script"></pre>
                 <div class="act"><button type="button" id="copy-by-hand-btn">Copy the command</button></div>
+                <div class="allow" id="d-allow" data-testid="allow"></div>
               </div>
               <label for="d-commit-msg">Commit message <span>(edit it before you press Commit)</span></label>
               <textarea id="d-commit-msg" data-testid="commit-message" rows="2" maxlength="500" spellcheck="true"></textarea>
@@ -1286,14 +1297,106 @@ async function fixAllFrom(tests) {
     buttons.forEach((b) => { b.disabled = false; });
   }
 }
-$('copy-by-hand-btn').addEventListener('click', async () => {
+// Always allow, under a by-hand script: for each file the script changes, let later fixes change it (or a folder it is
+// in) themselves, by adding it to the service's may_change in senti.toml. Never offered for what Senti never allows.
+const NEVER_MAY_CHANGE = /(^|\/)(\.git|\.github\/workflows|\.env[^/]*|secrets?)(\/|$)|\.(pem|key|p12|pfx|jks|keystore)$|(^|\/)[^/]*(secret|credential|password)[^/]*$/i;
+const neverAllowed = (path) => path === '.github' || NEVER_MAY_CHANGE.test(path);
+// A fix that stopped for files Senti may not change yet (fixer.NEEDS_ACCESS): those files, else null
+function needsAccess(f) {
+  const first = (f.fix || '').split('\n')[0];
+  return f.fix_status === 'failed' && first.startsWith('Needs access:') ? first.slice('Needs access:'.length).split(/\s+/).filter(Boolean) : null;
+}
+// For each file, the file itself or a folder it is in (the nearest first), not one Senti never allows
+function accessChoices(file) {
+  const parts = file.split('/');
+  return [file, ...parts.slice(0, -1).map((_, i) => parts.slice(0, parts.length - 1 - i).join('/') + '/')]
+    .filter((p) => !neverAllowed(p.replace(/\/$/, '')));
+}
+function accessPanel(f, files) {
+  const service = openService();
+  const picks = files.map((file) => el('select', { ariaLabel: `What Senti may change, for ${file}` },
+    accessChoices(file).map((p) => el('option', { value: p.replace(/\/$/, ''), textContent: p.endsWith('/') ? `the folder ${p}` : p }))));
+  const said = el('span', { className: 'sub' });
+  const button = el('button', { type: 'button', className: 'allow-fix', textContent: 'Allow and fix again',
+    title: `Add them to ${service}'s may_change in senti.toml, then fix this again at the front of the queue` });
+  button.onclick = async () => {
+    button.disabled = true;
+    said.className = 'sub';
+    said.textContent = 'Saving…';
+    try {
+      const queued = await api(`/api/findings/${f.id}/allow-and-fix`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: picks.map((p) => p.value), tests: f.fix_tests !== 0 }) });
+      Object.assign(f, queued);
+      said.textContent = `Allowed. Senti may now change ${queued.may_change.join(', ')} in ${service}, and #${f.id} is first in the queue.`;
+      button.textContent = '✓ Queued';
+      button.classList.add('copied');
+      renderFixQueue();
+      pollWhileRunning(f.id, 'fix_status');
+    } catch (e) {
+      said.className = 'sub error';
+      said.textContent = e.message;
+      button.disabled = false;
+    }
+  };
+  return el('div', { className: 'allow access' }, [
+    el('p', { textContent: `Senti may not change ${files.join(', ')} in ${service} yet, so it staged nothing rather than half a fix. Choose what it may change from now on (the file, or a folder it is in), then fix it again:` }),
+    ...files.map((file, i) => el('div', { className: 'allow-row' }, [el('code', { textContent: file }), ' → ', picks[i]])),
+    el('div', { className: 'allow-row' }, [button, said])]);
+}
+
+function byHandFiles(f) {
+  const line = (f.fix || '').split('\n').find((l) => l.startsWith('By hand:'));
+  return line ? line.slice('By hand:'.length).split(/[\s,]+/).filter(Boolean) : [];
+}
+function renderAllow(f) {
+  const service = openService();
+  const rows = byHandFiles(f).map((file) => {
+    if (neverAllowed(file)) {
+      return el('p', { className: 'sub', textContent: `Senti never lets a fix change ${file}: CI workflows, git's own files and anything holding a key, password or secret stay by-hand changes for you to read first.` });
+    }
+    const choices = accessChoices(file);
+    const pick = el('select', { ariaLabel: `What Senti may change, for ${file}` },
+                    choices.map((p) => el('option', { value: p.replace(/\/$/, ''), textContent: p.endsWith('/') ? `the folder ${p}` : p })));
+    const said = el('span', { className: 'sub' });
+    const button = el('button', { type: 'button', textContent: 'Always allow',
+      title: `Add it to ${service}'s may_change in senti.toml, so later fixes change it themselves instead of writing a script` });
+    button.onclick = async () => {
+      button.disabled = true;
+      said.className = 'sub';
+      said.textContent = 'Saving…';
+      try {
+        const done = await api('/api/may-change', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ path: pick.value }) });
+        said.textContent = done.said;
+        button.textContent = '✓ Allowed';
+        button.classList.add('copied');
+      } catch (e) {
+        said.className = 'sub error';
+        said.textContent = e.message;
+        button.disabled = false;
+      }
+    };
+    return el('div', { className: 'allow-row' }, [`Let Senti change `, pick, ` itself from now on: `, button, said]);
+  });
+  $('d-allow').replaceChildren(...(rows.length ? [el('h4', { textContent: 'Next time, without a script' }), ...rows] : []));
+}
+
+// A Copy button copies its text and says so on itself for two seconds, ✓ Copied, where the person is looking
+async function copyFrom(button, text, said) {
   try {
-    await navigator.clipboard.writeText($('d-by-hand-run').textContent);
-    setStatus('Copied the command that runs the script.');
+    await navigator.clipboard.writeText(text);
+    setStatus(said);
+    if (!button.dataset.label) button.dataset.label = button.textContent;
+    button.textContent = '✓ Copied';
+    button.classList.add('copied');
+    clearTimeout(button.copiedTimer);
+    button.copiedTimer = setTimeout(() => { button.textContent = button.dataset.label; button.classList.remove('copied'); }, 2000);
   } catch (e) {
     setStatus(`Could not copy: ${e.message}`, true);
   }
-});
+}
+$('copy-by-hand-btn').addEventListener('click', (e) =>
+  copyFrom(e.currentTarget, $('d-by-hand-run').textContent, 'Copied the command that runs the script.'));
 $('fix-from-btn').addEventListener('click', () => fixAllFrom(true));
 $('fix-from-fast-btn').addEventListener('click', () => fixAllFrom(false));
 
@@ -2030,11 +2133,19 @@ async function loadActiveQueue() {
     s = await response.json();
   } catch { return; }
   const box = $('queue-now');
-  box.hidden = !s.active.length && !s.paused;
-  box.classList.toggle('paused', !s.active.length && s.paused);
+  const focusLine = () => {
+    if (!s.focus) return [];
+    const instance = state.instances.find((i) => i.name === s.focus);
+    return [el('p', { className: 'sub' }, ['Focused on ', instance ? el('a', { href: Addresses.instancePage(instance.service, instance.name), textContent: s.focus }) : s.focus,
+                                           ': the other queues start nothing new while it has work.'])];
+  };
+  box.hidden = !s.active.length && !s.paused && !s.focus;
+  box.classList.toggle('paused', !s.active.length);  // grey when nothing runs
   box.replaceChildren(...(s.active.length ? [el('h2', { textContent: 'Active queue' }), ...s.active.map((o) => el('p', {}, otherQueueNote(o))),
                                               ...(s.paused ? [el('p', { className: 'sub', textContent: 'The queue is paused: nothing else starts after this.' })] : [])]
-                          : s.paused ? [el('h2', { textContent: 'Queue paused' }), el('p', { textContent: 'No fix or feature request starts anywhere until you press Resume queue on an instance\'s page.' })] : []));
+                          : s.paused ? [el('h2', { textContent: 'Queue paused' }), el('p', { textContent: 'No fix or feature request starts anywhere until you press Resume queue on an instance\'s page.' })]
+                          : s.focus ? [el('h2', { textContent: 'No queue running' })] : []),
+                       ...focusLine());
   showPeersRow();
 }
 
@@ -2224,6 +2335,7 @@ function renderFix(f) {
     $('d-by-hand').hidden = !f.fix_by_hand;
     $('d-by-hand-script').textContent = f.fix_by_hand || '';
     $('d-by-hand-run').textContent = f.by_hand_path ? `bash ${f.by_hand_path}` : '';
+    renderAllow(f);
     document.querySelector('.fix-action[data-action="stage"]').disabled = f.fix_index === 'staged';
     document.querySelector('.fix-action[data-action="unstage"]').disabled = f.fix_index === 'unstaged';
     document.querySelector('.fix-action[data-action="commit"]').disabled = f.fix_index === 'unstaged';
@@ -2254,6 +2366,10 @@ function renderFix(f) {
   if (ns) $('d-fixing').replaceChildren(el('span', { className: 'not-staged-lead', textContent: ns.lead }),
     el('b', { textContent: `${label}: ` }), ...(ns.failed ? [`Which tests failed: ${ns.failed}\n`] : []),
     ...withFindingLinks(ns.rest));
+  // Stopped because it needs files Senti may not change yet: which, and Allow and fix again, instead of a script
+  const needed = needsAccess(f);
+  if (needed) $('d-fixing').replaceChildren(el('span', { className: 'not-staged-lead', textContent: 'Senti needs to change more files to make this fix' }),
+    accessPanel(f, needed), el('b', { textContent: `${label}: ` }), ...withFindingLinks((f.fix || '').split('\n').slice(2).join('\n')));
   const btn = $('fix-btn');
   btn.classList.remove('busy', 'done');
   btn.classList.toggle('not-staged', Boolean(ns));
@@ -2348,14 +2464,7 @@ $('d-commit-msg').addEventListener('input', () => {
 // Enter commits nothing by itself: one line only
 $('d-commit-msg').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
 
-$('copy-commands-btn').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText($('d-commands').textContent);
-    setStatus('Copied the commands.');
-  } catch (e) {
-    setStatus(`Could not copy: ${e.message}`, true);
-  }
-});
+$('copy-commands-btn').addEventListener('click', (e) => copyFrom(e.currentTarget, $('d-commands').textContent, 'Copied the commands.'));
 
 // Stage, Commit and Revert a staged fix. Only Commit and Revert let the queue go on.
 const FIX_DONE = {
@@ -2460,13 +2569,15 @@ function renderFixQueue() {
     of('discarded').filter(fixShown).length ? `${of('discarded').filter(fixShown).length} reverted` : null,
   ].filter(Boolean);
   const others = otherQueues();
+  const heldFor = state.overview?.fix_held_for;
   $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length && !others.length;
   $('fix-queue').classList.toggle('held', held);
   $('fix-queue').replaceChildren(
     ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused for all of Senti: no fix or feature request starts, in any service or instance, until you press Resume queue'])] : []),
     el('p', {}, [el('b', { textContent: 'Fix this: ' }),
-                 ...(now || (others.length && !held ? ['waiting while another queue runs (', ...otherQueueNote(others[0]).slice(0, 1), ')'] : ['nothing being fixed'])),
-                 pauseQueueButton(held), queueOrderButton()]),
+                 ...(now || (heldFor && !held ? [`held back while Senti focuses on ${heldFor}`]
+                   : others.length && !held ? ['waiting while another queue runs (', ...otherQueueNote(others[0]).slice(0, 1), ')'] : ['nothing being fixed'])),
+                 pauseQueueButton(held), focusButton(), queueOrderButton()]),
     ...(moving && running ? [el('p', {}, moving)] : []),
     ...(otherWork() ? [el('p', { className: 'sub' }, [otherWork()])] : []),
     ...(ready.length ? [el('p', {}, [state.overview?.fix_efficient
@@ -2514,6 +2625,9 @@ function queueBoard({ queued, running, ready, staging, staged }) {
     lane('kb-next', 'Next', next ? [card(next, whyHere(next, queued))] : [], 'Nothing next'),
     arrow(),
     el('div', { className: `kb-lane kb-working ${running ? 'busy' : otherQueues().length ? 'idle elsewhere' : 'idle'}` }, [
+      ...(!running && state.overview?.fix_held_for ? [el('div', { className: 'kb-elsewhere', role: 'status' }, [
+        el('strong', { textContent: 'Held back for the focus' }),
+        el('div', {}, [`Senti is focused on ${state.overview.fix_held_for}, which still has work queued. Nothing new starts here until its queue is empty, or until you press Stop focusing on its page.`])])] : []),
       ...(!running && otherQueues().length ? [el('div', { className: 'kb-elsewhere', role: 'status' }, [
         el('strong', { textContent: otherQueues().length > 1 ? 'Other queues are running' : 'Another queue is running' }),
         ...otherQueues().map((o) => el('div', {}, otherQueueNote(o))),
@@ -2601,6 +2715,34 @@ function pauseQueueButton(held) {
       setStatus(held ? 'The queue goes on.' : 'The queue is paused for all of Senti: anything being fixed finishes, then nothing more starts, in any service, until you press Resume queue.');
     } catch (e) {
       setStatus(`Could not ${held ? 'resume' : 'pause'} the queue: ${e.message}`, true);
+      btn.disabled = false;
+    }
+  });
+  return btn;
+}
+
+// Focus on this instance: while its queue has work, the other instances' queues start nothing new (not even a probe)
+function focusButton() {
+  const focus = state.overview?.fix_focus;
+  const here = focus === state.instance;
+  const btn = el('button', { type: 'button', className: 'pause-queue',
+    title: here ? 'Let the other instances\' queues go on as usual'
+      : `While ${state.instance}'s queue has work, the other instances' queues start nothing new${focus ? ` (instead of focusing on ${focus})` : ''}`,
+    textContent: here ? 'Stop focusing' : 'Focus on this instance' });
+  btn.setAttribute('aria-pressed', String(here));
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const answer = await api('/api/fix-queue/focus', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                         body: JSON.stringify({ on: !here }) });
+      if (state.overview) state.overview.fix_focus = answer.focus;
+      renderFixQueue();
+      loadActiveQueue();
+      setStatus(answer.focus === state.instance
+        ? `Senti is focused on ${state.instance}: while its queue has work, the other instances' queues start nothing new.`
+        : 'Senti is focused on no instance: the queues take turns as usual.');
+    } catch (e) {
+      setStatus(`Could not change the focus: ${e.message}`, true);
       btn.disabled = false;
     }
   });
@@ -3845,14 +3987,7 @@ $('sonar-scan').addEventListener('click', async () => {
   }
 });
 $('sonar-more').addEventListener('toggle', () => { if ($('sonar-more').open) loadSonar(); });
-$('sonar-copy').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText($('sonar-suggested').textContent);
-    setStatus('Copied the suggested settings file.');
-  } catch (e) {
-    setStatus(`Could not copy: ${e.message}`, true);
-  }
-});
+$('sonar-copy').addEventListener('click', (e) => copyFrom(e.currentTarget, $('sonar-suggested').textContent, 'Copied the suggested settings file.'));
 
 function renderScanner(sc) {
   const current = sc.scans[0];
