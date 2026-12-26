@@ -24,6 +24,8 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import httpx
 
@@ -229,6 +231,47 @@ def explained(config: Config, kept: list[dict]) -> dict[str, dict]:
     return rules
 
 
+def key_of(rule: str, path: str) -> str:
+    """A SonarCloud finding's key: its rule and file, whichever project reports it, so that moving the service to
+    another project (a fork's) keeps its findings and their history."""
+    return KEY_PREFIX + hashlib.sha1(f"{rule}|{path}".encode()).hexdigest()[:16]
+
+
+OLD_KEYED = re.compile(r"^SonarCloud \((?P<project>[^)]+)\) reports, by its rule (?P<rule>\S+), .*?^- (?P<path>.+?):(?:\d+|\?) on ",
+                       re.S | re.M)
+
+
+def _rekey_old(store: "Store") -> None:
+    """Give the findings kept under the older keys, which also named the project, the key they have now. A finding
+    made again under the new key meanwhile (after the service moved to another project) is merged into the older one,
+    which keeps its history, when it has none of its own."""
+    rows = store.db.execute("SELECT id, key, evidence FROM findings WHERE key LIKE ?", (KEY_PREFIX + "%",)).fetchall()
+    held = {r["key"]: r["id"] for r in rows}
+    for r in rows:
+        m = OLD_KEYED.match(r["evidence"] or "")
+        if not m:
+            continue
+        old = KEY_PREFIX + hashlib.sha1(f"{m['project']}|{m['rule']}|{m['path']}".encode()).hexdigest()[:16]
+        new = key_of(m["rule"], m["path"])
+        if r["key"] != old or new == old:
+            continue  # already re-keyed, or not one of the old keys
+        twin = held.get(new)
+        if twin is not None:
+            if twin > r["id"] and _no_history(store, twin):
+                store.db.execute("DELETE FROM suggestions WHERE finding_id = ?", (twin,))
+                store.db.execute("DELETE FROM findings WHERE id = ?", (twin,))
+            else:
+                continue  # both have a history: left as two findings
+        store.db.execute("UPDATE findings SET key = ? WHERE id = ?", (new, r["id"]))
+        held[new] = r["id"]
+
+
+def _no_history(store: "Store", finding_id: int) -> bool:
+    """Whether nobody and nothing has done anything with the finding yet: no feedback, fix, or observation on it."""
+    return not any(store.db.execute(f"SELECT 1 FROM {table} WHERE finding_id = ? LIMIT 1", (finding_id,)).fetchone()
+                   for table in ("feedback", "fix_steps", "noticed"))
+
+
 def findings(project: str, kept: list[dict], rules: dict[str, dict] | None = None) -> list[dict]:
     """One finding per rule and file, worst severity first; `rules`: each rule's name, why SonarCloud does not like what
     it flags and the change that follows it, if known."""
@@ -251,7 +294,7 @@ def findings(project: str, kept: list[dict], rules: dict[str, dict] | None = Non
              f"{worst['severity'].lower()}:"]
             + [f"- {k['path']}:{k['line'] or '?'} on {k['where']}: {k['message']} {k['url']}" for k in items])
         made.append({
-            "key": KEY_PREFIX + hashlib.sha1(f"{project}|{rule}|{path}".encode()).hexdigest()[:16],
+            "key": key_of(rule, path),
             "category": CATEGORY.get(worst["quality"], "readability"),
             "title": f"{title} in {name}{places}",
             "summary": f"SonarCloud's rule {rule}{rule_called} flags {name}{places}." + (f" {why}" if why else ""),
@@ -268,17 +311,19 @@ def findings(project: str, kept: list[dict], rules: dict[str, dict] | None = Non
 
 def record(config: Config, project: str, made: list[dict]) -> dict:
     """Add or update the findings; mark fixed those from SonarCloud it no longer reports, unless acted on or
-    dismissed. Returns how many were added, updated and marked fixed."""
+    dismissed. A finding another project reported before (the service moved to a fork's project) is the same finding
+    when the rule and file are the same, and marked fixed when this project does not report it. Returns how many were
+    added, updated and marked fixed."""
     store = Store(config.db_path)
     try:
         keys = {f["key"] for f in made}
+        _rekey_old(store)
         before = {r["key"] for r in store.db.execute("SELECT key FROM findings WHERE key LIKE ?", (KEY_PREFIX + "%",))}
         for f in made:
             store.upsert_finding(f)
         gone = [r["id"] for r in store.db.execute(
-            "SELECT id, key FROM findings WHERE key LIKE ? AND evidence LIKE ? "
-            "AND status IN ('open', 'suggested', 'accepted', 'later')",
-            (KEY_PREFIX + "%", f"SonarCloud ({project})%")) if r["key"] not in keys]
+            "SELECT id, key FROM findings WHERE key LIKE ? AND status IN ('open', 'suggested', 'accepted', 'later')",
+            (KEY_PREFIX + "%",)) if r["key"] not in keys]
         for finding_id in gone:
             store.add_feedback(finding_id, "fixed", "SonarCloud no longer reports it.", 0, from_sentinel=True)
         store.commit()
@@ -534,3 +579,63 @@ def settings(config: Config) -> dict | None:
         made = suggest(project, config.obp_api_source)
         _settings[project] = (time.time(), made)
     return made
+
+
+# --- Figures at a glance, for the grid and the SonarCloud page ------------------------------------------------------
+#
+# SonarCloud's own figures for each service's code, as its project page shows them: the quality gate, the open issue
+# counts, the Security, Reliability and Maintainability ratings (A to E), coverage and duplication, and when it last
+# analysed the code. A monorepo's service (with a folder) gets the
+# figures for its folder; the quality gate is the whole project's.
+
+FIGURES_SECONDS = 900  # asked of SonarCloud at most every 15 minutes per project and folder
+FIGURES_RETRY_SECONDS = 300
+FIGURE_METRICS = ("vulnerabilities", "bugs", "security_hotspots", "code_smells", "coverage", "duplicated_lines_density",
+                  "ncloc", "security_rating", "reliability_rating", "sqale_rating")
+RATINGS = ("security_rating", "reliability_rating", "sqale_rating")  # 1.0 to 5.0, which SonarCloud shows as A to E
+_figures: dict[str, tuple[float, dict]] = {}
+
+
+def _figures_now(project: str, folder: str) -> dict:
+    component = f"{project}:{folder}" if folder else project
+    shown = {"project": project, "folder": folder, "url": f"https://sonarcloud.io/project/overview?id={project}"}
+    try:
+        data = _get("measures/component", {"component": component, "metricKeys": ",".join(FIGURE_METRICS)})
+        got = {m["metric"]: float(m["value"]) for m in data.get("component", {}).get("measures", []) if "value" in m}
+        whole = {"vulnerabilities", "bugs", "security_hotspots", "code_smells", "ncloc"}  # counts; the rest are percentages
+        shown.update({m: (int(got[m]) if m in whole else got[m]) if m in got else None for m in FIGURE_METRICS})
+        shown.update({m: "ABCDE"[int(got[m]) - 1] if got.get(m) in (1.0, 2.0, 3.0, 4.0, 5.0) else None for m in RATINGS})
+        gate = _get("qualitygates/project_status", {"projectKey": project}).get("projectStatus", {}).get("status")
+        shown["gate"] = {"OK": "passed", "ERROR": "failed"}.get(gate)  # NONE: no gate yet
+        analyses = _get("project_analyses/search", {"project": project, "ps": 1}).get("analyses", [])
+        shown["analysed_at"] = (int(datetime.strptime(analyses[0]["date"], "%Y-%m-%dT%H:%M:%S%z").timestamp())
+                                if analyses else None)
+    except httpx.HTTPStatusError as e:
+        shown["error"] = (f"SonarCloud knows no project {project}{f' with a folder {folder}' if folder else ''}."
+                          if e.response.status_code == 404 else f"SonarCloud answered {e.response.status_code}.")
+    except (httpx.HTTPError, ValueError, KeyError) as e:
+        shown["error"] = f"Senti could not read SonarCloud: {e}"
+    return shown
+
+
+def figures(config: Config) -> dict | None:
+    """SonarCloud's figures for the service's code, kept for FIGURES_SECONDS; None if the service names no project."""
+    project = config.sonarcloud_project
+    if not project:
+        return None
+    folder = (config.folder or "").strip("/")
+    cache_key = f"{project}|{folder}"
+    at, made = _figures.get(cache_key, (0.0, None))
+    if made is None or time.time() - at > FIGURES_SECONDS:
+        made = _figures_now(project, folder)
+        # a failure is asked again after FIGURES_RETRY_SECONDS, not on every refresh of the grid
+        _figures[cache_key] = (time.time() - (FIGURES_SECONDS - FIGURES_RETRY_SECONDS if "error" in made else 0), made)
+    return made
+
+
+def all_figures(configs: list[Config]) -> dict[str, dict]:
+    """figures() for every service that names a SonarCloud project, by service, read side by side."""
+    chosen = instances(configs)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        made = list(pool.map(figures, chosen))
+    return {c.service: f for c, f in zip(chosen, made) if f}

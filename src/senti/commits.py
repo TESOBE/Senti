@@ -215,6 +215,28 @@ def push_remote(source: str, branch: str) -> str:
     return "origin"
 
 
+SCP_LIKE = re.compile(r"^(?:[\w.-]+@)?(?P<host>[\w.-]+):(?P<path>(?!/)[^\s]+)$")  # git@github.com:owner/repo.git
+
+
+def remotes(source: str) -> list[dict]:
+    """The checkout's remotes, each with its fetch address (any user name or token in it left out) and, where it is a
+    web host, the page to open; the one branches are pushed to first."""
+    listed = run_git(source, "remote").stdout.split()
+    first = push_remote(source, run_git(source, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip())
+    out = []
+    for name in sorted(listed, key=lambda n: (n != first, n)):
+        address = run_git(source, "remote", "get-url", name).stdout.strip()
+        address = re.sub(r"^(https?://)[^/@]*@", r"\1", address)  # never show a token kept in the address
+        if found := SCP_LIKE.match(address):
+            web = f"https://{found['host']}/{found['path']}"
+        elif address.startswith(("https://", "http://", "ssh://")):
+            web = re.sub(r"^ssh://(?:[^/@]*@)?([^/:]+)(?::\d+)?/", r"https://\1/", address)
+        else:
+            web = None  # a folder on this machine
+        out.append({"name": name, "url": address, "web": web.removesuffix(".git") if web else None})
+    return out
+
+
 def remote_state(source: str) -> dict:
     """The branch, the remote branches it pulls from (upstream) and pushes to, how many commits it is ahead of and
     behind its upstream as of the last fetch, and when that was."""

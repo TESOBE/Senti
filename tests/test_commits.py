@@ -504,3 +504,16 @@ def test_revert_refuses_to_take_out_half_of_a_staged_fix(checkout, repo):
     with pytest.raises(ValueError, match=f"#{fid}'s staged fix also changes test_token.py"):
         commits.revert(checkout, [checkout.config], ["token.py"])
     assert (repo / "token.py").exists() and fix_of(checkout.config, fid)["fix_status"] == "staged"
+
+
+def test_remotes_lead_with_the_push_remote_link_to_their_pages_and_never_show_a_token(repo):
+    git(repo, "remote", "add", "upstream", "https://someone:secret-token@github.com/OpenBankProject/OBP-API.git")
+    git(repo, "remote", "add", "origin", "git@github.com:ada/OBP-API.git")
+    git(repo, "remote", "add", "mirror", "/srv/mirror")
+    shown = commits.remotes(str(repo))
+    assert [r["name"] for r in shown] == ["origin", "mirror", "upstream"]
+    assert shown[0]["web"] == "https://github.com/ada/OBP-API"
+    assert shown[1]["web"] is None
+    assert shown[2] == {"name": "upstream", "url": "https://github.com/OpenBankProject/OBP-API.git",
+                        "web": "https://github.com/OpenBankProject/OBP-API"}
+    assert "secret-token" not in json.dumps(shown)

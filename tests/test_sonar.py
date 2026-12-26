@@ -77,6 +77,35 @@ def test_a_finding_sonarcloud_no_longer_reports_is_marked_fixed_unless_dismissed
     store.close()
 
 
+def test_moving_to_a_forks_project_keeps_the_findings_merges_their_twins_and_closes_what_it_no_longer_reports(config, monkeypatch):
+    import hashlib
+    config = replace(config, sonarcloud_project=PROJECT)
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH"), issue("b", "s:7", MAIN, 11, "SECURITY", "HIGH")])
+    kept, _ = sonar.fetch(PROJECT)
+    store = Store(config.db_path)
+    for f in sonar.findings(PROJECT, kept):  # as an older Senti kept them: the key named the project too
+        rule = "s:1" if "s:1" in f["evidence"] else "s:7"
+        store.upsert_finding({**f, "key": "sonar:" + hashlib.sha1(f"{PROJECT}|{rule}|{MAIN}".encode()).hexdigest()[:16]})
+    kept_id = store.db.execute("SELECT id FROM findings WHERE evidence LIKE '%rule s:1,%'").fetchone()[0]
+    store.add_feedback(kept_id, "comment", "Its fix was a by-hand script", 0)  # it has a history
+    store.commit()
+    store.close()
+    fork = replace(config, sonarcloud_project="Fork_OBP-API")
+    fake(monkeypatch, [issue("a2", "s:1", MAIN, 10, "SECURITY", "HIGH")])  # the fork still has s:1, not s:7
+    store = Store(config.db_path)  # a twin made by a Senti that keyed by project, before this change
+    twin = sonar.findings("Fork_OBP-API", sonar.fetch("Fork_OBP-API")[0])[0]
+    store.upsert_finding(twin)
+    store.commit()
+    store.close()
+    assert sonar.check(fork) == {"added": 0, "updated": 1, "fixed": 1, "pull_request": None}
+    store = Store(config.db_path)
+    rows = store.db.execute("SELECT id, status, evidence FROM findings ORDER BY id").fetchall()
+    store.close()
+    assert [(r[0], r[1]) for r in rows if "rule s:1," in r[2]] == [(kept_id, "open")]  # one, the one with the history
+    assert "SonarCloud (Fork_OBP-API)" in [r[2] for r in rows if r[0] == kept_id][0]
+    assert [r[1] for r in rows if "rule s:7," in r[2]] == ["fixed"]  # the fork no longer reports it
+
+
 def test_each_rule_is_explained_once_in_plain_english_and_the_finding_says_why(config, monkeypatch):
     from senti import analyst
     config = replace(config, sonarcloud_project=PROJECT)
@@ -244,3 +273,30 @@ def test_javascript_tests_are_tests_and_its_src_is_main_code():
     assert sonar.TEST_CODE.search("obp-api/src/test/scala/A.scala") and not sonar.TEST_CODE.search("apps/portal/src/lib/a.ts")
     assert sonar.MAIN_CODE.search("apps/portal/src/lib/a.ts") and sonar.MAIN_CODE.search("obp-api/src/main/scala/A.scala")
     assert not sonar.MAIN_CODE.search(".github/workflows/build.yml")
+
+
+def test_the_figures_at_a_glance_are_the_folders_counts_the_projects_gate_and_its_last_analysis(config, monkeypatch):
+    asked = []
+
+    def get(path, params):
+        asked.append((path, params))
+        if path == "measures/component":
+            return {"component": {"measures": [{"metric": "vulnerabilities", "value": "14"}, {"metric": "bugs", "value": "0"},
+                                               {"metric": "duplicated_lines_density", "value": "7.4"},
+                                               {"metric": "security_rating", "value": "5.0"}, {"metric": "sqale_rating", "value": "1.0"}]}}
+        if path == "qualitygates/project_status":
+            return {"projectStatus": {"status": "ERROR"}}
+        if path == "project_analyses/search":
+            return {"analyses": [{"date": "2026-12-25T23:00:24+0000"}]}
+        raise AssertionError(path)
+    monkeypatch.setattr(sonar, "_get", get)
+    monkeypatch.setattr(sonar, "_figures", {})
+    shown = sonar.figures(replace(config, sonarcloud_project=PROJECT, folder="apps/portal/"))
+    assert asked[0][1]["component"] == f"{PROJECT}:apps/portal"
+    assert asked[1][1] == {"projectKey": PROJECT}
+    assert (shown["vulnerabilities"], shown["bugs"], shown["coverage"], shown["duplicated_lines_density"]) == (14, 0, None, 7.4)
+    assert shown["gate"] == "failed" and shown["analysed_at"] == 1798239624
+    assert (shown["security_rating"], shown["reliability_rating"], shown["sqale_rating"]) == ("E", None, "A")
+    assert sonar.figures(replace(config, sonarcloud_project=PROJECT, folder="apps/portal")) is shown  # kept, not asked again
+    assert len(asked) == 3
+    assert sonar.figures(replace(config, sonarcloud_project="")) is None
