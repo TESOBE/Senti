@@ -271,6 +271,14 @@ def test_resting_on_a_file_name_shows_a_quick_look_at_its_changes(server):
     assert status == 200 and "+print('two')" in json.loads(data)["diff"]
 
 
+def test_the_quick_look_says_it_does_not_wait_for_what_it_opens(server):
+    port, _ = server
+    script = call(port, "GET", "/peek.js")[1].decode()
+    # the timer starts show without waiting, and says so with void
+    assert "mouseX = x; void show(target); }, DELAY_MS)" in script
+    assert "mouseX = x; show(target);" not in script
+
+
 def test_a_findings_related_files_have_the_same_quick_look(server):
     port, _ = server
     page = call(port, "GET", "/grid")[1].decode()  # the same file as an instance's findings page

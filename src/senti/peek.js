@@ -48,7 +48,8 @@
     }
     cancel();
     pending = target;
-    showTimer = setTimeout(() => { showTimer = null; mouseX = x; show(target); }, DELAY_MS);
+    // Not waited for: show puts a failed fetch into the quick look itself
+    showTimer = setTimeout(() => { showTimer = null; mouseX = x; void show(target); }, DELAY_MS);
   }
 
   function cancel() {
