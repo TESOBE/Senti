@@ -167,7 +167,27 @@ def test_the_claude_check_asks_one_question_with_no_tools(analyst_config, tmp_pa
     result = check_claude(analyst_config)
     assert result["ok"] and result["error"] is None and result["cost_usd"] == 0.42 and result["reply"] == "No findings."
     args = (tmp_path / "args").read_text()
-    assert CHECK_PROMPT in args and "--strict-mcp-config" in args and "--allowedTools" not in args
+    # The question itself is sent on standard input, never as an argument
+    assert CHECK_PROMPT not in args and "--strict-mcp-config" in args and "--allowedTools" not in args
+
+
+def test_a_prompt_is_sent_on_standard_input_so_it_is_never_read_as_an_option(analyst_config, monkeypatch):
+    from senti import analyst
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def popen(cmd, **kwargs):
+        seen.update(cmd=cmd, stdin=kwargs["stdin"])
+        raise Stop
+
+    monkeypatch.setattr(analyst.subprocess, "Popen", popen)
+    option = "--dangerously-skip-permissions"
+    with pytest.raises(Stop):
+        analyst.run_claude(analyst.ask_command(analyst_config, option, 1), {}, 1, lambda kind, text: None,
+                           threading.Event())
+    assert option not in seen["cmd"] and "-p" in seen["cmd"] and seen["stdin"] == analyst.subprocess.PIPE
 
 
 def test_the_claude_check_says_why_it_failed(analyst_config, monkeypatch):

@@ -251,6 +251,9 @@ def run_claude(cmd: list[str], env: dict, timeout_minutes: int, on_step, stopped
     standard input, for a prompt too long for the command line; the result text is cut at `result_max`."""
     error, cost, result, model = None, None, None, None
     timed_out = threading.Event()
+    # The prompt goes on standard input, so its text is never read as an option
+    if stdin_text is None and cmd[1:2] == ["-p"] and len(cmd) > 2:
+        cmd, stdin_text = [*cmd[:2], *cmd[3:]], cmd[2]
     # Every run writes what a person reads in plain English, and may not read or change Senti's secrets
     cmd = [cmd[0], "--append-system-prompt", WRITING, "--disallowedTools", *secret_rules(), *cmd[1:]]
     try:
