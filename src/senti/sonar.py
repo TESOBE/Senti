@@ -103,6 +103,9 @@ def _kept(issue: dict) -> bool:
 # not by its impacts: a MAJOR bug whose impact is only MEDIUM makes Reliability C. Those issues are kept too, at the
 # older severity when it is the higher, so that the issues setting the ratings are never left out.
 RATED = {"BUG": "RELIABILITY", "VULNERABILITY": "SECURITY"}
+# One blocker bug or vulnerability makes its rating E, one critical D, wherever it is: kept even in test code, where
+# Fix this most often finds a made-up value and marks it NOSONAR
+RATING_SINKERS = {"BLOCKER": "E", "CRITICAL": "D"}
 OLD_SEVERITY = {"BLOCKER": "BLOCKER", "CRITICAL": "HIGH", "MAJOR": "MEDIUM", "MINOR": "LOW", "INFO": "INFO"}
 
 
@@ -132,7 +135,10 @@ def fetch(project: str, source: str = "") -> tuple[list[dict], dict | None]:
                              worst["severity"], f"{page}&open={issue['key']}", "the main branch"))
     # The bugs and vulnerabilities that set the ratings, whatever their impact (see RATED)
     for issue in _issues(project, {"types": ",".join(RATED)}):
-        if issue["key"] in seen or issue.get("type") not in RATED or TEST_CODE.search(path := path_of(issue["component"])):
+        path = path_of(issue["component"])
+        # Test code is left out (made-up passwords and tokens), except what alone pulls a rating down to D or E
+        in_tests = bool(TEST_CODE.search(path))
+        if issue["key"] in seen or issue.get("type") not in RATED or (in_tests and issue.get("severity") not in RATING_SINKERS):
             continue
         quality = RATED[issue["type"]]
         severity = max([OLD_SEVERITY.get(issue.get("severity"), "INFO")]
@@ -140,7 +146,8 @@ def fetch(project: str, source: str = "") -> tuple[list[dict], dict | None]:
                        key=IMPACT.get)
         kept.append(item(path, issue.get("line"), issue["rule"], issue["message"], quality, severity,
                          f"{page}&open={issue['key']}",
-                         f"the main branch, where it sets SonarCloud's {quality.title()} rating"))
+                         f"the main branch{', in test code,' if in_tests else ''} where it sets SonarCloud's "
+                         f"{quality.title()} rating" + (f" to {RATING_SINKERS[issue['severity']]} on its own" if in_tests else "")))
     hotspots = _get("hotspots/search", {"projectKey": project, "status": "TO_REVIEW", "ps": PAGE_SIZE}).get("hotspots", [])
     for spot in hotspots:
         if IMPACT[spot["vulnerabilityProbability"]] >= 3 and not TEST_CODE.search(path := path_of(spot["component"])):

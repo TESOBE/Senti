@@ -300,3 +300,16 @@ def test_the_figures_at_a_glance_are_the_folders_counts_the_projects_gate_and_it
     assert sonar.figures(replace(config, sonarcloud_project=PROJECT, folder="apps/portal")) is shown  # kept, not asked again
     assert len(asked) == 3
     assert sonar.figures(replace(config, sonarcloud_project="")) is None
+
+
+def test_a_blocker_or_critical_in_test_code_is_kept_because_it_alone_sets_the_rating(monkeypatch):
+    fixture = "apps/portal/test/fixtures/oauth.ts"
+    blocker = {**issue("t1", "typescript:S6418", fixture, 108, "SECURITY", "LOW",
+                       '"mockAccessToken" detected here, make sure this is not a hard-coded secret.'),
+               "type": "VULNERABILITY", "severity": "BLOCKER"}
+    minor = {**issue("t2", "jssecurity:S5145", "apps/portal/test/log.test.ts", 3, "SECURITY", "LOW"),
+             "type": "VULNERABILITY", "severity": "MINOR"}
+    fake(monkeypatch, [blocker, minor])
+    kept, _ = sonar.fetch(PROJECT)
+    assert [(k["path"], k["line"], k["severity"]) for k in kept] == [(fixture, 108, "BLOCKER")]
+    assert kept[0]["where"] == "the main branch, in test code, where it sets SonarCloud's Security rating to E on its own"
