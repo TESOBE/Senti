@@ -39,11 +39,11 @@ def eligible_findings(store: Store, config: Config) -> list:
     ts = now()
     result = []
     for f in store.findings(("open", "later")):
-        if f["status"] == "later" and (f["snoozed_until"] or 0) > ts:
+        if f["status"] == "later" and (f["snoozed_until"] or 0) > ts:  # NOSONAR — a database row, read by column name
             continue
-        if f["priority"] < config.min_priority:
+        if f["priority"] < config.min_priority:  # NOSONAR — a database row, read by column name
             continue
-        if not _persistent(store, json.loads(f["signature_ids"])):
+        if not _persistent(store, json.loads(f["signature_ids"])):  # NOSONAR — a database row, read by column name
             continue
         result.append(f)
     return result
