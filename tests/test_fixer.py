@@ -1302,22 +1302,41 @@ def test_a_services_may_change_lets_its_fixes_change_more_without_a_restart(cfg,
     assert f"Edit(/{worktree}/crates/**)" in tools and f"Edit(/{worktree}/NOTICE)" in tools
 
 
-def test_focus_on_an_instance_holds_the_other_queues_back_while_it_has_work(cfg, monkeypatch):
-    monkeypatch.setattr(fixer, "start", lambda config: None)  # its queue is played by hand below
-    other = replace(cfg, name="bank-node-a-local")
-    assert fixer.focused() is None and fixer.held_for_focus(cfg) is None
-    assert fixer.focus_on(other, True) == {"focus": "bank-node-a-local"}
-    assert fixer.held_for_focus(other) is None  # never held back for itself
-    assert fixer.held_for_focus(cfg) is None  # its queue has nothing: the others go on
-    work.begin(fixer.QUEUE_WORK, other.name, queued=True)
+def test_focus_on_instances_holds_the_other_queues_back_while_any_of_them_has_work(cfg, monkeypatch):
+    monkeypatch.setattr(fixer, "start", lambda config: None)  # their queues are played by hand below
+    first, second = replace(cfg, name="bank-node-a-local"), replace(cfg, name="local-portal")
+    assert fixer.focused() == [] and fixer.held_for_focus(cfg) is None
+    assert fixer.focus_on(first, True) == {"focus": ["bank-node-a-local"]}
+    assert fixer.focus_on(second, True) == {"focus": ["bank-node-a-local", "local-portal"]}
+    assert fixer.held_for_focus(first) is None and fixer.held_for_focus(second) is None  # the focused take turns
+    assert fixer.held_for_focus(cfg) is None  # their queues have nothing: the others go on
+    work.begin(fixer.QUEUE_WORK, second.name, queued=True)
     try:
-        assert fixer.held_for_focus(cfg) == "bank-node-a-local"
-        assert fixer._job(cfg) is True or fixer._job(cfg) is None  # nothing new starts here
-        work.update(fixer.QUEUE_WORK, other.name, queued=False, what="finding", id=3)
-        assert fixer.held_for_focus(cfg) == "bank-node-a-local"  # still working on one
-        work.update(fixer.QUEUE_WORK, other.name, what=None, id=None)
+        assert fixer.held_for_focus(cfg) == "local-portal"
+        assert fixer.held_for_focus(first) is None
+        assert fixer._job(cfg) in (True, None)  # nothing new starts here
+        work.update(fixer.QUEUE_WORK, second.name, queued=False, what="finding", id=3)
+        assert fixer.held_for_focus(cfg) == "local-portal"  # still working on one
+        work.update(fixer.QUEUE_WORK, second.name, what=None, id=None)
         assert fixer.held_for_focus(cfg) is None
     finally:
-        work.end(fixer.QUEUE_WORK, other.name)
-    assert fixer.focus_on(cfg, False) == {"focus": "bank-node-a-local"}  # only the focused instance stops its focus
-    assert fixer.focus_on(other, False) == {"focus": None}
+        work.end(fixer.QUEUE_WORK, second.name)
+    assert fixer.focus_on(cfg, False) == {"focus": ["bank-node-a-local", "local-portal"]}  # it was not focused
+    assert fixer.focus_on(first, False) == {"focus": ["local-portal"]}
+    assert fixer.focus_on(second, False) == {"focus": []}
+
+
+def test_focus_on_a_service_focuses_on_all_its_instances(cfg, monkeypatch):
+    started = []
+    monkeypatch.setattr(fixer, "start", lambda config: started.append(config.name))
+    monkeypatch.setattr(fixer, "unavailable_reason", lambda config: None)
+    local, production = replace(cfg, name="local", service="obp-api"), replace(cfg, name="apisandbox", service="obp-api")
+    portal = replace(cfg, name="local-portal", service="portal")
+    configs = [local, production, portal]
+    fixer.focus_on(portal, True)
+    assert fixer.focus_service(configs, "obp-api", True) == {"focus": ["local-portal", "local", "apisandbox"]}
+    assert started == ["local-portal", "local", "apisandbox"]
+    assert fixer.focus_service(configs, "obp-api", False) == {"focus": ["local-portal"]}
+    with pytest.raises(ValueError):
+        fixer.focus_service(configs, "nothing", True)
+    fixer.focus_on(portal, False)

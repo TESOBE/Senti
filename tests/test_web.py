@@ -162,10 +162,22 @@ def test_allow_and_fix_again_adds_to_may_change_and_puts_the_fix_first(server, c
     assert status == 400 and "never lets a fix change" in json.loads(data)["error"] and len(queued) == 1
 
 
+def test_the_grids_focus_for_a_service_is_the_instances_focus(server, config, monkeypatch):
+    from senti import fixer
+    monkeypatch.setattr(fixer, "start", lambda c: None)
+    status, data = request(server, "POST", "/api/fix-queue/focus-service", {"service": config.service, "on": True},
+                           {"Content-Type": "application/json"})
+    assert status == 200 and json.loads(data) == {"focus": [config.name]}
+    assert json.loads(request(server, "GET", "/api/fix-queue/active")[1])["focus"] == [config.name]
+    status, data = request(server, "POST", "/api/fix-queue/focus-service", {"service": config.service, "on": False},
+                           {"Content-Type": "application/json"})
+    assert json.loads(data) == {"focus": []}
+
+
 def test_the_grid_is_told_which_queue_is_active(server):
     from senti import fixer, work
     status, data = request(server, "GET", "/api/fix-queue/active")
-    assert status == 200 and json.loads(data) == {"active": [], "paused": False, "focus": None}
+    assert status == 200 and json.loads(data) == {"active": [], "paused": False, "focus": []}
     work.begin(fixer.QUEUE_WORK, "bank-node-a-local", what="finding", id=1380, started=1000, waiting_for=None)
     work.begin(fixer.QUEUE_WORK, "obp-local", what="finding", id=5, started=1000, waiting_for="the work of bank-node-a-local")
     try:

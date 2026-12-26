@@ -478,6 +478,10 @@ body:not([data-page="main"]) #suggestions, body:not([data-page="main"]) #setup, 
 .fleet th[scope="row"] .sonar a { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 400;
   color: var(--muted); text-decoration: none; }
 .fleet th[scope="row"] .sonar a:hover { color: var(--ink); }
+.fleet th[scope="row"] .focus-service { margin-left: 8px; padding: 0 8px; min-height: 22px; font-size: 11px; font-weight: 500;
+  border: 1px solid var(--line); border-radius: 11px; background: none; color: var(--muted); cursor: pointer; vertical-align: 2px; }
+.fleet th[scope="row"] .focus-service:hover { color: var(--ink); border-color: var(--line-strong); }
+.fleet th[scope="row"] .focus-service.on { color: var(--warn); border-color: var(--warn); }
 .fleet th[scope="row"] .remote { display: block; font-size: 12px; font-weight: 400; font-family: var(--mono); color: var(--muted); }
 .fleet th[scope="row"] .remote a { color: inherit; }
 .fleet th[scope="row"] .remote a:hover { color: var(--ink); }
@@ -666,6 +670,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
   <div class="sweep" id="states" data-testid="states">
     <button type="button" id="states-btn" data-testid="states-btn"
       title="Checks each fix and finding against the checkout and SonarCloud, without Claude, and puts right what was done outside Senti's page">Recheck states</button>
+    <button type="button" id="guards-btn" data-testid="guards-btn" aria-pressed="true"
+      title="The feature requests Senti suggests for a guard (a test or check) against a kind of bug it keeps fixing">Hide guards against future bugs</button>
     <span class="sub" id="states-state" role="status"></span>
   </div>
   <ul class="states-changed" id="states-changed" data-testid="states-changed" hidden></ul>
@@ -939,7 +945,10 @@ const SOURCE_NAME = Object.fromEntries(SOURCES.map(([source, label]) => [source,
 // While Show finished is off, a committed, done or dismissed finding is nowhere: no tab, rating or count
 const fromShown = (f) => (!state.from || f.source === state.from) && (state.finished || !finished(f));
 const ratingShown = (f) => !state.rating || f.rating === state.rating;
-const inTab = (f, tab) => fromShown(f) && ratingShown(f) && tabOf(f) === tab;
+// Hide guards against future bugs (on until you show them, kept in this browser): the guard requests Senti suggested
+const guardsHidden = () => localStorage.getItem('senti-hide-guards') !== 'no';
+const guardShown = (f) => !(f.guard && guardsHidden());
+const inTab = (f, tab) => fromShown(f) && ratingShown(f) && guardShown(f) && tabOf(f) === tab;
 // The filters to open a finding under: those picked if they show it, and Show finished on for a finished one
 const showFor = (f) => ({ from: !state.from || f.source === state.from ? state.from : null,
                           rating: ratingShown(f) ? state.rating : null, finished: state.finished || finished(f), tab: tabOf(f) });
@@ -984,7 +993,7 @@ document.title = HERE ? `Senti · ${HERE.instance}` + (PANEL_PAGES[PAGE] ? ` · 
 if (HERE) document.getElementById(`p-${PAGE}`).setAttribute('aria-current', 'page');
 // The address of one of this instance's pages
 const herePage = (page, rest = '') => Addresses.instancePage(HERE.service, HERE.instance, page, rest);
-const state = { from: savedFrom(), rating: null, finished: false, instance: null, instances: [], checkouts: [], sonar: {}, tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
+const state = { from: savedFrom(), rating: null, finished: false, instance: null, instances: [], checkouts: [], sonar: {}, focused: [], tab: 'review', first: null, selected: null, findings: [], overview: null, learned: null, focus: {}, focusMax: 1000 };
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
@@ -1637,6 +1646,7 @@ addEventListener('resize', () => { if (prioAnchor && !$('prio-pop').hidden) plac
 
 // Suggestions go above the monitoring sections while something waits for review.
 function render() {
+  renderGuardsButton();
   // The open finding moved to another tab (a comment or rating, Fix this, a rescan): follow it there, rather than
   // showing another finding in its place. Not one you dismissed: that one is gone, and the next one in the tab opens.
   // Nor one that finished while Show finished is off: it is hidden, as finished ones are.
@@ -2132,19 +2142,26 @@ async function loadActiveQueue() {
     if (!response.ok) return;
     s = await response.json();
   } catch { return; }
+  const before = JSON.stringify(state.focused);
+  state.focused = s.focus;  // the instances Senti focuses on (state.focus is the Focus boxes' text)
+  if (PAGE === 'grid' && JSON.stringify(s.focus) !== before) renderInstances();
   const box = $('queue-now');
   const focusLine = () => {
-    if (!s.focus) return [];
-    const instance = state.instances.find((i) => i.name === s.focus);
-    return [el('p', { className: 'sub' }, ['Focused on ', instance ? el('a', { href: Addresses.instancePage(instance.service, instance.name), textContent: s.focus }) : s.focus,
-                                           ': the other queues start nothing new while it has work.'])];
+    if (!s.focus.length) return [];
+    const links = s.focus.flatMap((name, n) => {
+      const instance = state.instances.find((i) => i.name === name);
+      return [...(n ? [n === s.focus.length - 1 ? ' and ' : ', '] : []),
+              instance ? el('a', { href: Addresses.instancePage(instance.service, instance.name), textContent: name }) : name];
+    });
+    return [el('p', { className: 'sub' }, ['Focused on ', ...links,
+                                           `: the other queues start nothing new while ${s.focus.length > 1 ? 'they have' : 'it has'} work.`])];
   };
-  box.hidden = !s.active.length && !s.paused && !s.focus;
+  box.hidden = !s.active.length && !s.paused && !s.focus.length;
   box.classList.toggle('paused', !s.active.length);  // grey when nothing runs
   box.replaceChildren(...(s.active.length ? [el('h2', { textContent: 'Active queue' }), ...s.active.map((o) => el('p', {}, otherQueueNote(o))),
                                               ...(s.paused ? [el('p', { className: 'sub', textContent: 'The queue is paused: nothing else starts after this.' })] : [])]
                           : s.paused ? [el('h2', { textContent: 'Queue paused' }), el('p', { textContent: 'No fix or feature request starts anywhere until you press Resume queue on an instance\'s page.' })]
-                          : s.focus ? [el('h2', { textContent: 'No queue running' })] : []),
+                          : s.focus.length ? [el('h2', { textContent: 'No queue running' })] : []),
                        ...focusLine());
   showPeersRow();
 }
@@ -2627,7 +2644,7 @@ function queueBoard({ queued, running, ready, staging, staged }) {
     el('div', { className: `kb-lane kb-working ${running ? 'busy' : otherQueues().length ? 'idle elsewhere' : 'idle'}` }, [
       ...(!running && state.overview?.fix_held_for ? [el('div', { className: 'kb-elsewhere', role: 'status' }, [
         el('strong', { textContent: 'Held back for the focus' }),
-        el('div', {}, [`Senti is focused on ${state.overview.fix_held_for}, which still has work queued. Nothing new starts here until its queue is empty, or until you press Stop focusing on its page.`])])] : []),
+        el('div', {}, [`Senti is focused on ${state.overview.fix_focus.join(', ')}, and ${state.overview.fix_held_for} still has work queued. Nothing new starts here until their queues are empty. To start it sooner, press Focus on this instance here as well.`])])] : []),
       ...(!running && otherQueues().length ? [el('div', { className: 'kb-elsewhere', role: 'status' }, [
         el('strong', { textContent: otherQueues().length > 1 ? 'Other queues are running' : 'Another queue is running' }),
         ...otherQueues().map((o) => el('div', {}, otherQueueNote(o))),
@@ -2723,12 +2740,13 @@ function pauseQueueButton(held) {
 
 // Focus on this instance: while its queue has work, the other instances' queues start nothing new (not even a probe)
 function focusButton() {
-  const focus = state.overview?.fix_focus;
-  const here = focus === state.instance;
+  const focus = state.overview?.fix_focus || [];
+  const here = focus.includes(state.instance);
+  const others = focus.filter((n) => n !== state.instance);
   const btn = el('button', { type: 'button', className: 'pause-queue',
-    title: here ? 'Let the other instances\' queues go on as usual'
-      : `While ${state.instance}'s queue has work, the other instances' queues start nothing new${focus ? ` (instead of focusing on ${focus})` : ''}`,
-    textContent: here ? 'Stop focusing' : 'Focus on this instance' });
+    title: here ? `Take ${state.instance} out of the instances Senti focuses on${others.length ? ` (${others.join(', ')} stay)` : ''}`
+      : `Add ${state.instance} to the instances Senti focuses on${others.length ? `, with ${others.join(', ')}` : ''}: while they have work, the other instances' queues start nothing new`,
+    textContent: here ? 'Stop focusing here' : 'Focus on this instance' });
   btn.setAttribute('aria-pressed', String(here));
   btn.addEventListener('click', async () => {
     btn.disabled = true;
@@ -2738,8 +2756,8 @@ function focusButton() {
       if (state.overview) state.overview.fix_focus = answer.focus;
       renderFixQueue();
       loadActiveQueue();
-      setStatus(answer.focus === state.instance
-        ? `Senti is focused on ${state.instance}: while its queue has work, the other instances' queues start nothing new.`
+      setStatus(answer.focus.length
+        ? `Senti is focused on ${answer.focus.join(', ')}: while they have work, the other instances' queues start nothing new.`
         : 'Senti is focused on no instance: the queues take turns as usual.');
     } catch (e) {
       setStatus(`Could not change the focus: ${e.message}`, true);
@@ -2937,6 +2955,19 @@ function pollSweep() {
     renderUnlessTyping();
   }, 5000);
 }
+
+// Hide guards against future bugs: a switch kept in this browser; it says how many it hides
+function renderGuardsButton() {
+  const hidden = guardsHidden();
+  const count = state.findings.filter((f) => f.guard).length;
+  const btn = $('guards-btn');
+  btn.setAttribute('aria-pressed', String(hidden));
+  btn.textContent = hidden ? `Show guards against future bugs${count ? ` (${count} hidden)` : ''}` : 'Hide guards against future bugs';
+}
+$('guards-btn').addEventListener('click', () => {
+  localStorage.setItem('senti-hide-guards', guardsHidden() ? 'no' : 'yes');
+  render();
+});
 
 // Recheck states: the findings and fixes against the checkout and SonarCloud; it says what it put right
 $('states-btn').addEventListener('click', async () => {
@@ -3416,6 +3447,35 @@ function sonarSummary(service) {
   return [el('span', { className: 'sonar' }, [link])];
 }
 
+// The grid's Focus for a service: all its instances join the instances Senti focuses on (or all leave). Focused
+// when any of them is; the instance pages' Focus on this instance works on the same list.
+function focusServiceButton(service, instances) {
+  const focus = state.focused;
+  const named = instances.filter((i) => focus.includes(i.name)).map((i) => i.name);
+  const on = named.length > 0;  // any of its instances, from here or from an instance's page
+  const btn = el('button', { type: 'button', className: 'focus-service' + (on ? ' on' : ''),
+    textContent: on ? 'Focused · stop' : 'Focus',
+    title: on ? `Senti is focused on ${named.join(', ')}. Stop focusing on ${service}: its instances' queues take turns with the others again`
+      : `Focus on ${service}: while its instances have work, the other services' queues start nothing new` });
+  btn.setAttribute('aria-pressed', String(Boolean(on)));
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const response = await fetch('/api/fix-queue/focus-service', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                                      body: JSON.stringify({ service, on: !on }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || response.statusText);
+      state.focused = body.focus;
+      renderInstances();
+      loadActiveQueue();
+    } catch (e) {
+      btn.disabled = false;
+      btn.title = `Could not change the focus: ${e.message}`;
+    }
+  };
+  return btn;
+}
+
 // The service's git remotes under its name, each linked to its page where it has one
 function remotesOf(service) {
   const checkout = state.checkouts.find((c) => c.services.includes(service));
@@ -3475,7 +3535,7 @@ function renderInstances() {
     focus.colSpan = environments.length + 1;
     return [
       el('tr', { className: 'service' }, [
-        el('th', { scope: 'row' }, [service, ...remotesOf(service),
+        el('th', { scope: 'row' }, [service, focusServiceButton(service, of), ...remotesOf(service),
                                     ...sonarSummary(service)]),
         ...environments.map((e) => el('td', {}, of.filter((i) => i.environment === e)
           .map((i) => instanceButton(i, placeOf(i))))),

@@ -60,6 +60,7 @@ SONAR_SCAN_PATH = "/api/sonar-scan"  # Scan for Focus: GET its progress, POST to
 MAY_CHANGE_PATH = "/api/may-change"  # Always allow: POST {"path"} adds it to the service's may_change in senti.toml
 RECHECK_STATES_PATH = "/api/recheck-states"  # Recheck states: POST to check the findings and fixes against git and SonarCloud
 QUEUE_TESTS_PATH = "/api/fix-queue/tests"
+QUEUE_FOCUS_SERVICE_PATH = "/api/fix-queue/focus-service"  # the grid's Focus: every instance of one service
 QUEUE_FOCUS_PATH = "/api/fix-queue/focus"  # Focus on this instance: the other queues hold back while it has work
 QUEUE_ORDER_PATH = "/api/fix-queue/order"  # {"efficient": true}: Apply efficient queue order; false: Undo queue order
 FIX_BUILD_PATH = "/api/fix-queue/fix-the-build"
@@ -232,7 +233,7 @@ def overview(store: Store, config: Config) -> dict:
         "sweep": recheck.sweep_progress(config.name),
         "fix_unavailable": fixer.unavailable_reason(config),
         "fix_waiting": None if fixer.unavailable_reason(config) else fixer.waiting(config),
-        "fix_focus": fixer.focused(),  # Focus on this instance: the instance the others' queues hold back for
+        "fix_focus": fixer.focused(),  # Focus on this instance: the instances the others' queues hold back for
         "fix_held_for": fixer.held_for_focus(config),  # set when this queue holds back for it now
         "fix_paused": fixer.paused(),  # Pause queue: what is running finishes, nothing more starts
         "fix_efficient": fixer.efficient(config),  # Apply efficient queue order: clusters by file, several staged at once
@@ -476,6 +477,7 @@ def placed_items(store: Store, config: Config, result: list[dict]) -> list[dict]
     for item in result:
         if item["kind"] == "feature" and (request := requests.get(item["id"])):
             item["request"] = request
+            item["guard"] = request["guard"]  # Hide guards against future bugs hides it
             # Snoozed, it stays put until it comes back, unless it is being built or waits to be committed
             snoozed = item["status"] == "later" and request["state"] not in ("building", "waiting")
             if not snoozed:
@@ -925,6 +927,13 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 if config := self._instance():
                     return self._json(HTTPStatus.OK, fixer.pause() if pause.group(1) == "pause" else fixer.unpause(config))
                 return
+            if path == QUEUE_FOCUS_SERVICE_PATH:  # the grid's Focus: {"service", "on"}, all of the service's instances
+                if (body := self._body()) is None:
+                    return
+                try:
+                    return self._json(HTTPStatus.OK, fixer.focus_service(configs, str(body.get("service") or ""), body.get("on") is True))
+                except ValueError as e:
+                    return self._json(HTTPStatus.NOT_FOUND, {"error": str(e)})
             if path == QUEUE_FOCUS_PATH:  # {"on": true}: focus Senti on this instance; false: on none
                 if (config := self._instance()) and (body := self._body()) is not None:
                     return self._json(HTTPStatus.OK, fixer.focus_on(config, body.get("on") is True))

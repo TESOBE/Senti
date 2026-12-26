@@ -44,7 +44,7 @@ TIMEOUT_MINUTES = 45
 COMPILE_TIMEOUT_SECONDS = 1200
 GIT_READ_COMMANDS = ("status", "diff", "log", "show", "grep")
 LOCK_FILE = "work/fixer.lock"  # one fix at a time across Senti processes: they share the worktree
-FOCUS_FILE = "work/fix-queue-focus"  # the instance Senti focuses on: the others' queues hold back while it has work
+FOCUS_FILE = "work/fix-queue-focus"  # the instances Senti focuses on, one a line: the others hold back while they have work
 PAUSED_FILE = "work/fix-queue-paused"  # while it is there, no fix or feature request starts, in any instance or Senti process
 COMMENT_MAX = 80  # a code comment a fix adds: one plain line
 COMMIT_MAX = 72  # the commit message Claude is asked for: one short line in plain English, starting "Fix: "
@@ -1003,37 +1003,59 @@ def unpause(config: Config) -> dict:
     return {"paused": False}
 
 
-def focused() -> str | None:
-    """The instance the person focused Senti on (Focus on this instance on the page), or None."""
+def focused() -> list[str]:
+    """The instances the person focused Senti on (Focus on this instance on their pages), in the order focused."""
     try:
-        return Path(in_home(FOCUS_FILE)).read_text().strip() or None
+        return [line.strip() for line in Path(in_home(FOCUS_FILE)).read_text().splitlines() if line.strip()]
     except OSError:
-        return None
+        return []
 
 
 def focus_on(config: Config, on: bool) -> dict:
-    """Focus Senti on this instance (on) or on none (off): while the focused instance's queue has a finding or feature
-    request waiting or being worked on, the other instances' queues start nothing new, not even a probe."""
+    """Add this instance to the instances Senti focuses on (on), or take it out (off). While any of them has a finding
+    or feature request waiting or being worked on, the other instances' queues start nothing new, not even a probe;
+    the focused ones take turns as usual."""
     path = Path(in_home(FOCUS_FILE))
-    if on:
+    names = [n for n in focused() if n != config.name] + ([config.name] if on else [])
+    if names:
         path.parent.mkdir(exist_ok=True)
-        path.write_text(config.name + "\n")
-        if not unavailable_reason(config):
-            start(config)
-    elif focused() == config.name:
+        path.write_text("".join(f"{n}\n" for n in names))
+    else:
         path.unlink(missing_ok=True)
-    return {"focus": focused()}
+    if on and not unavailable_reason(config):
+        start(config)
+    return {"focus": names}
+
+
+def focus_service(configs: list[Config], service: str, on: bool) -> dict:
+    """Focus on all of a service's instances (on), or on none of them (off): the grid's Focus for a service. The same
+    list as Focus on this instance, so the instances' pages agree."""
+    mine = [c for c in configs if c.service == service]
+    if not mine:
+        raise ValueError(f"Senti watches no service called {service}")
+    path = Path(in_home(FOCUS_FILE))
+    names = [n for n in focused() if n not in {c.name for c in mine}] + ([c.name for c in mine] if on else [])
+    if names:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("".join(f"{n}\n" for n in names))
+    else:
+        path.unlink(missing_ok=True)
+    for c in mine if on else []:
+        if not unavailable_reason(c):
+            start(c)
+    return {"focus": names}
 
 
 def held_for_focus(config: Config) -> str | None:
-    """The focused instance, when this queue holds back for it: Senti is focused on another instance and that
-    instance's queue has a finding or feature request waiting, or is working on one. None otherwise."""
-    name = focused()
-    if not name or name == config.name:
+    """The focused instance this queue holds back for: Senti is focused on other instances, not this one, and one of
+    them has a finding or feature request waiting, or is working on one. None otherwise."""
+    names = focused()
+    if not names or config.name in names:
         return None
-    job = work.get(QUEUE_WORK, name)
-    if job and (job.get("queued") or job.get("what") in ("finding", "prepare", "feature")):
-        return name
+    for name in names:
+        job = work.get(QUEUE_WORK, name)
+        if job and (job.get("queued") or job.get("what") in ("finding", "prepare", "feature")):
+            return name
     return None
 
 
