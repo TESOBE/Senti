@@ -145,6 +145,19 @@ def test_recheck_states_is_on_the_findings_page_and_says_when_there_is_no_checko
     assert status == 200 and json.loads(data)["changed"] == []
 
 
+def test_the_grid_is_told_which_queue_is_active(server):
+    from senti import fixer, work
+    status, data = request(server, "GET", "/api/fix-queue/active")
+    assert status == 200 and json.loads(data) == {"active": [], "paused": False}
+    work.begin(fixer.QUEUE_WORK, "bank-node-a-local", what="finding", id=1380, started=1000, waiting_for=None)
+    work.begin(fixer.QUEUE_WORK, "obp-local", what="finding", id=5, started=1000, waiting_for="the work of bank-node-a-local")
+    try:
+        assert [a["instance"] for a in json.loads(request(server, "GET", "/api/fix-queue/active")[1])["active"]] == ["bank-node-a-local"]
+    finally:
+        work.end(fixer.QUEUE_WORK, "bank-node-a-local")
+        work.end(fixer.QUEUE_WORK, "obp-local")
+
+
 # The main page's tab and filter code, run in Node against a few findings: from const TABS up to savedFrom
 FILTER_FINDINGS = [
     {"id": 1, "source": "code", "status": "suggested", "rating": "urgent"},

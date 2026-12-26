@@ -187,6 +187,14 @@ nav .n { font-family: var(--mono); font-size: 13px; margin-left: 4px; }
 @keyframes kb-pulse { from { transform: scale(.6); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
 .kb-working.idle .kb-live { background: #5A6378; }
 .kb-working.idle .kb-live::after { display: none; }
+.kb-elsewhere { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #F0B429; border-radius: 8px; background: rgba(240,180,41,.12);
+  font-size: 13px; line-height: 1.4; color: #F5E6C4; }
+.kb-elsewhere strong { display: flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 11px; font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase; color: #F0B429; margin-bottom: 4px; }
+.kb-elsewhere strong::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #F0B429; animation: kb-blink 1.2s ease-in-out infinite alternate; }
+@keyframes kb-blink { from { opacity: 1; } to { opacity: .25; } }
+.kb-elsewhere a { color: #FFD166; }
+.kb-elsewhere .kb-elsewhere-why { margin-top: 4px; font-size: 12px; color: #C9D3E3; }
 .kb-working.busy::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 70px; z-index: -1;
                            background: linear-gradient(90deg, transparent, rgba(73,181,210,.22), transparent); animation: kb-scan 2.8s ease-in-out infinite; }
 @keyframes kb-scan { from { transform: translateX(-80px); } to { transform: translateX(290px); } }
@@ -507,6 +515,18 @@ body[data-page="grid"] .fleet { max-width: 1600px; }
 /* Linked Sentis: a small panel under the top menu, on the right */
 .peers-row { max-width: 1280px; margin: -6px auto 0; padding: 0 16px 12px; display: flex; justify-content: flex-end; }
 .peers-row[hidden] { display: none; }
+.peers-row { gap: 12px; align-items: flex-start; }
+.peers[hidden], .queue-now[hidden] { display: none; }
+/* Active queue: which instance's queue is working now, left of Linked Sentis */
+.queue-now { font-size: 13px; border: 1px solid #F0B429; border-radius: 8px; padding: 6px 10px; max-width: 460px;
+  background: color-mix(in srgb, #F0B429 12%, transparent); }
+.queue-now h2 { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--warn); margin: 0 0 4px;
+  text-transform: uppercase; letter-spacing: .04em; }
+.queue-now h2::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #F0B429; animation: kb-blink 1.2s ease-in-out infinite alternate; }
+.queue-now.paused { border-color: var(--line); background: none; }
+.queue-now.paused h2 { color: var(--muted); }
+.queue-now.paused h2::before { background: var(--muted); animation: none; }
+.queue-now p { margin: 2px 0; }
 .peers { font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; max-width: 460px; min-width: 0; }
 .peers h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 4px; text-transform: uppercase; letter-spacing: .04em; }
 .peers p { margin: 2px 0; color: var(--muted); }
@@ -587,7 +607,7 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
     <nav class="menu" id="menu" aria-label="Senti's pages"></nav>
     <button type="button" id="theme"></button>
   </div>
-  <div class="peers-row" id="peers-row" hidden><aside class="peers" id="peers" data-testid="peers" aria-labelledby="peers-title"></aside></div>
+  <div class="peers-row" id="peers-row" hidden><aside class="queue-now" id="queue-now" data-testid="queue-now" role="status" hidden></aside><aside class="peers" id="peers" data-testid="peers" aria-labelledby="peers-title" hidden></aside></div>
   <div class="fleet" id="fleet" role="navigation" aria-label="Services and environments" hidden></div>
   <div class="host">
     <div>
@@ -1995,6 +2015,29 @@ function heardAgo(ts) {
   return days === 1 ? '1 day ago' : `${days} days ago`;
 }
 
+// The row under the top menu shows while either of its panels does
+function showPeersRow() {
+  $('peers-row').hidden = $('peers').hidden && $('queue-now').hidden;
+}
+
+// The Active queue panel (the grid and the instance pages): which instance's queue is working now (only one at a time in all of Senti), or that the
+// queue is paused. Hidden when nothing is running.
+async function loadActiveQueue() {
+  let s;
+  try {
+    const response = await fetch('/api/fix-queue/active');
+    if (!response.ok) return;
+    s = await response.json();
+  } catch { return; }
+  const box = $('queue-now');
+  box.hidden = !s.active.length && !s.paused;
+  box.classList.toggle('paused', !s.active.length && s.paused);
+  box.replaceChildren(...(s.active.length ? [el('h2', { textContent: 'Active queue' }), ...s.active.map((o) => el('p', {}, otherQueueNote(o))),
+                                              ...(s.paused ? [el('p', { className: 'sub', textContent: 'The queue is paused: nothing else starts after this.' })] : [])]
+                          : s.paused ? [el('h2', { textContent: 'Queue paused' }), el('p', { textContent: 'No fix or feature request starts anywhere until you press Resume queue on an instance\'s page.' })] : []));
+  showPeersRow();
+}
+
 // The other Sentis (Signal channels, when set up in senti.toml): a small panel under the top menu, one line each, with a link to its page
 async function loadPeers() {
   let s;
@@ -2002,7 +2045,8 @@ async function loadPeers() {
   state.signal = s;  // Ask Linked Sentis uses it
   $('ask-peers-btn').hidden = !askablePeers().length;
   const box = $('peers');
-  $('peers-row').hidden = !s.on;
+  box.hidden = !s.on;
+  showPeersRow();
   if (!s.on) return;
   const said = [el('h2', { id: 'peers-title', textContent: 'Linked Sentis' })];
   if (s.unavailable) said.push(el('p', { textContent: `Signal Channels: ${s.unavailable}.` }));
@@ -2365,9 +2409,24 @@ function otherWork() {
   const busy = state.overview && state.overview.fix_busy;
   if (!busy) return null;
   const since = new Date(busy.started * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  if (busy.waiting_for) return `Senti is waiting for ${busy.waiting_for} to finish before it goes on (since ${since}).`;
+  if (busy.waiting_for) return null;  // the board's Another queue is running note says so
   if (['finding', 'prepare', 'stage'].includes(busy.what)) return null;
   return `Senti is ${busy.said} (started at ${since}). Everything else in the queue waits until it has finished.`;
+}
+
+// Another instance's queue using the fix lock: only one fix, feature request, probe or coverage measure runs at a time
+// in all of Senti, so nothing starts here while it works. Linked to what it is working on.
+function otherQueues() {
+  return (state.overview && state.overview.fix_elsewhere) || [];
+}
+function otherQueueNote(other) {
+  const instance = state.instances.find((i) => i.name === other.instance);
+  const since = other.started ? new Date(other.started * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : null;
+  const finding = ['finding', 'prepare', 'stage'].includes(other.what) && other.id;
+  const where = instance ? el('a', { href: finding ? Addresses.findingPage(instance.service, instance.name, other.id)
+                                                   : Addresses.instancePage(instance.service, instance.name),
+                                     textContent: other.instance }) : other.instance;
+  return [where, ` is ${other.said}${finding ? ` (#${other.id})` : ''}${since ? ` since ${since}` : ''}.`];
 }
 
 function renderFixQueue() {
@@ -2400,11 +2459,14 @@ function renderFixQueue() {
     of('failed').length ? `${of('failed').length} failed` : null,
     of('discarded').filter(fixShown).length ? `${of('discarded').filter(fixShown).length} reverted` : null,
   ].filter(Boolean);
-  $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length;
+  const others = otherQueues();
+  $('fix-queue').hidden = !now && !queued.length && !ready.length && !ended.length && !others.length;
   $('fix-queue').classList.toggle('held', held);
   $('fix-queue').replaceChildren(
     ...(held ? [el('p', { className: 'held-note' }, [queueIcon('pause'), 'Queue paused for all of Senti: no fix or feature request starts, in any service or instance, until you press Resume queue'])] : []),
-    el('p', {}, [el('b', { textContent: 'Fix this: ' }), ...(now || ['nothing being fixed']), pauseQueueButton(held), queueOrderButton()]),
+    el('p', {}, [el('b', { textContent: 'Fix this: ' }),
+                 ...(now || (others.length && !held ? ['waiting while another queue runs (', ...otherQueueNote(others[0]).slice(0, 1), ')'] : ['nothing being fixed'])),
+                 pauseQueueButton(held), queueOrderButton()]),
     ...(moving && running ? [el('p', {}, moving)] : []),
     ...(otherWork() ? [el('p', { className: 'sub' }, [otherWork()])] : []),
     ...(ready.length ? [el('p', {}, [state.overview?.fix_efficient
@@ -2451,7 +2513,11 @@ function queueBoard({ queued, running, ready, staging, staged }) {
     waitingLane, arrow(),
     lane('kb-next', 'Next', next ? [card(next, whyHere(next, queued))] : [], 'Nothing next'),
     arrow(),
-    el('div', { className: `kb-lane kb-working ${running ? 'busy' : 'idle'}` }, [
+    el('div', { className: `kb-lane kb-working ${running ? 'busy' : otherQueues().length ? 'idle elsewhere' : 'idle'}` }, [
+      ...(!running && otherQueues().length ? [el('div', { className: 'kb-elsewhere', role: 'status' }, [
+        el('strong', { textContent: otherQueues().length > 1 ? 'Other queues are running' : 'Another queue is running' }),
+        ...otherQueues().map((o) => el('div', {}, otherQueueNote(o))),
+        el('div', { className: 'kb-elsewhere-why', textContent: 'Senti works on one thing at a time, so nothing starts here until it has finished.' })])] : []),
       el('h4', {}, [el('span', { className: 'kb-live', ariaHidden: 'true' }), running ? 'Being fixed' : 'Being fixed · idle']),
       el('div', { className: 'kb-row' }, running ? [card(running, running.fix_tests === 0 ? 'Without tests' : 'With tests')] : [el('div', { className: 'kb-empty', textContent: 'Nothing being fixed' })]),
       ...(running ? [saidBox(running, 'claude')] : []),
@@ -3538,6 +3604,9 @@ function renderPanels() {
 }
 setInterval(refresh, 30000);
 loadPeers();
+// The Active queue panel, on the grid and on each instance's pages: which queue is working, anywhere in Senti
+loadActiveQueue();
+setInterval(() => { if (!document.hidden) loadActiveQueue(); }, 5000);
 
 // --- Analyst ---------------------------------------------------------------------------------
 const RUN_STATUS = { running: 'Running', done: 'Done', failed: 'Failed' };

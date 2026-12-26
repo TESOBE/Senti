@@ -232,6 +232,7 @@ def overview(store: Store, config: Config) -> dict:
         "fix_paused": fixer.paused(),  # Pause queue: what is running finishes, nothing more starts
         "fix_efficient": fixer.efficient(config),  # Apply efficient queue order: clusters by file, several staged at once
         "fix_queue_order": fixer.queue_order(config),  # the queued findings in the order they are fixed
+        "fix_elsewhere": fixer.elsewhere(config),  # another instance's queue using the fix lock, which this one waits for
         "fix_busy": fixer.busy(config),  # what the queue's worker is doing now, so the page does not promise too much
         "setup_notice": env_setup_notice(),  # the .env-only setup is deprecated
         "obp_api_source": config.obp_api_source,  # for the git commands a staged fix is committed with
@@ -686,6 +687,8 @@ def make_handler(configs: list[Config], allowed_hosts: set[str], analysts: dict[
                 if config := self._instance():
                     self._json(HTTPStatus.OK, self._with_store(config, noticed_now))
                 return
+            if path == "/api/fix-queue/active":  # which instance's queue is working now, for the grid; Pause queue
+                return self._json(HTTPStatus.OK, {"active": fixer.active(), "paused": fixer.paused()})
             if path == "/api/sonar-figures":  # SonarCloud's figures for each service's code, by service
                 return self._json(HTTPStatus.OK, sonar.all_figures(configs))
             if path == "/api/commits":  # the checkouts to commit in, and how many files each has changed
