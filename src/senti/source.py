@@ -204,7 +204,8 @@ def _show(source: str, commit: str, path: str) -> str | None:
 
 
 def _code(lines: list[str]) -> str:
-    return "code:" + hashlib.sha1("\n".join(lines).encode()).hexdigest()
+    # only a label for finding a function's review again, never a secret
+    return "code:" + hashlib.sha1("\n".join(lines).encode(), usedforsecurity=False).hexdigest()
 
 
 def function_code(text: str, name: str) -> list[str] | None:

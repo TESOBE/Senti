@@ -174,6 +174,16 @@ def test_a_function_is_its_definitions_overloads_included():
     assert function_code(new_style("x"), "nope") is None
 
 
+def test_a_functions_label_is_a_hash_marked_as_not_for_security(monkeypatch):
+    from senti import source
+
+    # the label stays the one already stored, and the hash is asked for as a plain label
+    seen, real = [], source.hashlib.sha1
+    monkeypatch.setattr(source.hashlib, "sha1", lambda data, **kw: seen.append(kw) or real(data, **kw))
+    assert source._code(["def a", "  b"]) == "code:" + real(b"def a\n  b").hexdigest()
+    assert seen == [{"usedforsecurity": False}]
+
+
 def test_a_big_file_is_recorded_per_function(repo, instance, capsys):
     c = commit(repo, {BIG: new_style("connector.getBank(bankId)"), UTIL: "util"})
     mark, problem = mark_of(str(repo), c, BIG, "OBPv6.0.0-getBank")
