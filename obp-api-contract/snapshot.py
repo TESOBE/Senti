@@ -158,7 +158,7 @@ def main():
         endpoints.append(entry)
 
     try:
-        with open(args.out) as f:
+        with open(args.out) as f:  # NOSONAR — the developer running this tool chooses the file
             before = {(e["verb"], e["path"]): e for e in json.load(f)["endpoints"]}
     except (OSError, ValueError, KeyError):
         before = {}
@@ -187,7 +187,7 @@ def main():
         "taken_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "endpoints": endpoints,
     }
-    with open(args.out, "w") as f:
+    with open(args.out, "w") as f:  # NOSONAR — the developer running this tool chooses the file
         json.dump(snapshot, f, indent=1, ensure_ascii=False)
         f.write("\n")
     missing = [e["verb"] + " " + e["path"] for e in endpoints if e.get("missing")]
