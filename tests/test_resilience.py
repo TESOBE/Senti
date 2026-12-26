@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 import os
 import subprocess
 
@@ -133,6 +134,7 @@ def test_build_breaks_recurring_files_and_growing_allowlists_lower_the_history(c
 
 
 def test_a_probe_that_gets_through_is_thrown_away_and_becomes_one_feature_request(cfg, trees, monkeypatch):
+    cfg = replace(cfg, suggest_guards=True)  # SENTINEL_SUGGEST_GUARDS=yes
     source, worktree = trees
     planned = []
     prober(worktree, monkeypatch, MISSED, planned)
@@ -190,6 +192,7 @@ def test_probes_are_due_by_the_day_and_can_be_turned_off(cfg, monkeypatch):
 
 
 def test_a_kind_of_bug_fixed_three_times_is_suggested_once(cfg, monkeypatch):
+    cfg = replace(cfg, suggest_guards=True)  # SENTINEL_SUGGEST_GUARDS=yes
     planned = made_requests(monkeypatch)
     store = Store(cfg.db_path)
     for n in range(3):
@@ -204,6 +207,7 @@ def test_a_kind_of_bug_fixed_three_times_is_suggested_once(cfg, monkeypatch):
 
 
 def test_address_this_makes_a_feature_request_or_an_observation_once_per_issue(cfg, trees, monkeypatch):
+    cfg = replace(cfg, suggest_guards=True)  # SENTINEL_SUGGEST_GUARDS=yes
     source, worktree = trees
     planned = []
     prober(worktree, monkeypatch, MISSED, planned)
@@ -251,3 +255,10 @@ def test_a_guard_request_reads_as_paragraphs_and_old_ones_are_reworded():
         "In the Delete IP Penalty endpoint, I changed the Role", ["obp-api/src/A.scala", "obp-api/src/B.scala"])
     assert "\n\nThe rule it broke: Each management endpoint" in new and "Where: obp-api/src/A.scala, obp-api/src/B.scala" in new
     assert resilience.reword_old_guards("Add a guard, as I wrote it") == "Add a guard, as I wrote it"
+
+
+def test_no_guard_is_suggested_unless_senti_is_told_to(cfg, monkeypatch):
+    planned = made_requests(monkeypatch)
+    assert not cfg.suggest_guards  # SENTINEL_SUGGEST_GUARDS is off unless set
+    assert resilience.suggest(cfg, "class:Path not checked", resilience.class_request("Path not checked", 4)) is None
+    assert planned == []

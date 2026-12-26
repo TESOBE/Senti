@@ -232,6 +232,7 @@ class Config:
     fix_budget_usd: float  # most one fix may spend
     fix_ahead: int  # fixes prepared in the background while one waits in the person's working tree
     probes_per_day: int  # careless-edit probes for the Resilience score (resilience.py); 0: none
+    suggest_guards: bool  # suggest a guard against a probe's mistake or a kind of bug fixed again and again (resilience.py)
     coverage_hours: float  # Senti measures test coverage at most this often, when the commit changed (covered.py); 0: never
 
     sonarcloud_project: str  # SonarCloud's key for OBP-API, read as another source of findings (sonar.py); "" for none
@@ -392,6 +393,7 @@ class Config:
             fix_budget_usd=float(env("SENTINEL_FIX_BUDGET_USD", "15")),
             fix_ahead=max(0, int(env("SENTINEL_FIX_AHEAD", "10"))),
             probes_per_day=int(env("SENTINEL_PROBES_PER_DAY", "2")),
+            suggest_guards=env("SENTINEL_SUGGEST_GUARDS", "no").strip().lower() in ("yes", "true", "1"),
             coverage_hours=float(env("SENTINEL_COVERAGE_HOURS", "24")),
             build_workflows=(app_service.workflows if app_service else () if is_app
                              else obp_service.workflows if listed else ()),

@@ -311,3 +311,12 @@ def test_the_person_can_edit_a_request_until_it_is_being_built(cfg, trees, monke
     assert "What they want:\nExport the findings as CSV, with a header line\n" in prompts[0]
     with pytest.raises(ValueError, match="To commit"):
         wanted.edit(cfg, wanted_id, "Something else")  # staged: built from the old wording
+
+
+def test_the_guards_against_future_bugs_senti_suggests_are_flagged_so_the_pages_can_hide_them(cfg):
+    from senti import resilience
+    guard_id = wanted.add(cfg, resilience.class_request("Path not checked", 4))
+    probe_id = wanted.add(cfg, resilience.guard_text("Use the shared helper", "did it by hand", ["A.scala"]))
+    own_id = wanted.add(cfg, "Add a guard page for the admins")
+    flagged = {r["id"]: r["guard"] for r in wanted.requests(cfg)}
+    assert flagged == {guard_id: True, probe_id: True, own_id: False}

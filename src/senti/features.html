@@ -112,7 +112,8 @@ th, .kb-lane > h4, .eyebrow { font-family: var(--mono); font-weight: 500; letter
 </form>
 <h2 id="list-head">Feature requests</h2>
 <p class="status" id="queue" role="status" hidden></p>
-<p><button type="button" id="pause-queue" title="Let what is being built finish, then start nothing more until you resume" hidden>Pause queue</button></p>
+<p><button type="button" id="pause-queue" title="Let what is being built finish, then start nothing more until you resume" hidden>Pause queue</button>
+  <button type="button" id="guards-btn" aria-pressed="true" title="The feature requests Senti suggests for a guard (a test or check) against a kind of bug it keeps fixing">Hide guards against future bugs</button></p>
 <div id="list"><p class="meta">Choose an instance.</p></div>
 </main>
 <footer class="from">Senti from <a href="https://www.tesobe.com">TESOBE</a> · <a href="https://senti.tesobe.com/">Marketing</a> · <a href="https://github.com/TESOBE/Senti">Senti on GitHub</a></footer>
@@ -156,6 +157,11 @@ function showPauseButton(answer) {
   $('pause-queue').setAttribute('aria-pressed', String(Boolean(answer.paused)));
   $('queue').classList.toggle('held', Boolean(answer.paused));
 }
+
+$('guards-btn').addEventListener('click', () => {
+  localStorage.setItem('senti-hide-guards', localStorage.getItem('senti-hide-guards') === 'no' ? 'yes' : 'no');
+  show();
+});
 
 $('pause-queue').addEventListener('click', async () => {
   const held = Boolean($('pause-queue').dataset.paused);
@@ -306,7 +312,13 @@ async function show() {
     showPauseButton(answer);
     if (answer.requests.some((r) => r.state === 'building')) timer = setTimeout(show, FOLLOW_SECONDS * 1000);
     if (editing && document.activeElement && document.activeElement.matches('#list textarea')) return;  // not under the person
-    $('list').replaceChildren(...(answer.requests.length ? answer.requests.map(requestItem) : [el('p', { className: 'meta', textContent: 'None yet.' })]));
+    // Hide guards against future bugs: the same switch as on the findings page, kept in this browser
+    const hidden = localStorage.getItem('senti-hide-guards') !== 'no';
+    const guards = answer.requests.filter((r) => r.guard).length;
+    $('guards-btn').textContent = hidden ? `Show guards against future bugs${guards ? ` (${guards} hidden)` : ''}` : 'Hide guards against future bugs';
+    $('guards-btn').setAttribute('aria-pressed', String(hidden));
+    const listed = answer.requests.filter((r) => !(hidden && r.guard));
+    $('list').replaceChildren(...(listed.length ? listed.map(requestItem) : [el('p', { className: 'meta', textContent: guards && hidden ? 'None but hidden guards.' : 'None yet.' })]));
     scrollToTarget('feature request', name, (text) => { $('status').className = 'status error'; $('status').textContent = text; });
   } catch (e) {
     $('list').replaceChildren(el('p', { className: 'meta', textContent: 'Could not read the feature requests: ' + e.message }));

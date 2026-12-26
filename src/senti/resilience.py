@@ -613,7 +613,11 @@ def class_request(bug_class: str, count: int) -> str:
 
 
 def suggest(config: Config, key: str, text: str) -> int | None:
-    """Add a feature request, unless it was suggested before or one was suggested today."""
+    """Add a feature request, unless it was suggested before or one was suggested today, or guards are not suggested
+    (SENTINEL_SUGGEST_GUARDS, off unless set: the security fixes come first). Address this is the person's own, so
+    it does not come through here."""
+    if not config.suggest_guards:
+        return None
     store = Store(config.db_path)
     try:
         if store.get_state(f"resilience-suggested:{key}") is not None:

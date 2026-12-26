@@ -468,6 +468,17 @@ def state_of(request: dict) -> str:
     return "tried" if status else "new"
 
 
+# How the guard requests the Resilience score suggests begin (resilience.class_request, resilience.guard_text, and
+# the wording before December 2026): the pages hide them with Hide guards against future bugs
+GUARD_STARTS = ("Add a guard against a kind of bug fixed", "Add a test or check that would catch this mistake",
+                "Add a guard that catches this careless mistake")
+
+
+def is_guard(text: str | None) -> bool:
+    """Whether a feature request is one of the guards against future bugs Senti suggested."""
+    return (text or "").lstrip().startswith(GUARD_STARTS)
+
+
 def requests(config: Config) -> list[dict]:
     """Every feature request on the instance, newest first, with where it is."""
     store = Store(config.db_path)
@@ -487,6 +498,7 @@ def requests(config: Config) -> list[dict]:
                 request["by_hand_path"] = fixer.by_hand_path(config, "feature", request["id"])
             request["attachment_chars"] = len(request.pop("attachment") or "")
             request["state"] = state_of(request)
+            request["guard"] = is_guard(request["text"])  # Hide guards against future bugs hides it
         return rows
     finally:
         store.close()
