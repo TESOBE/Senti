@@ -42,7 +42,8 @@ PAGE_SIZE = 500
 MAX_PAGES = 4  # 2000 issues: the filters keep far fewer than that
 KEY_PREFIX = "sonar:"
 # Tests: a JVM project's src/test/, and a JavaScript project's test/ folders and *.test.ts / *.spec.ts files
-TEST_CODE = re.compile(r"(^|/)(src/)?tests?/|\.(test|spec)\.[cm]?[jt]sx?$")
+# Each side is grouped: a test folder anywhere in the path, or a test file name at its end
+TEST_CODE = re.compile(r"(?:(^|/)(src/)?tests?/)|(?:\.(test|spec)\.[cm]?[jt]sx?$)")
 # Main code: a JVM project's src/main/, or a JavaScript project's src/; elsewhere (scripts, workflows, Docker files)
 # counts for one less
 MAIN_CODE = re.compile(r"(^|/)src/")
