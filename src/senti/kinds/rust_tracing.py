@@ -68,7 +68,8 @@ TOOLCHAIN = Toolchain(
     # Checks the code and every target, its tests included, and runs nothing
     compile_goal=("check", "--all-targets", "--quiet"),
     test_goal="test -- test_one test_two",
-    source_dirs=("{folder}/src", "{folder}/tests"),
+    # A Cargo workspace keeps its member crates, each with its own src/ and tests/, in crates/ by convention
+    source_dirs=("{folder}/src", "{folder}/tests", "{folder}/crates"),
     fix_notes=FIX_NOTES,
     # cargo-llvm-cov (cargo install cargo-llvm-cov): without it, cargo says there is no such command, and that is shown
     coverage=lambda worktree, folder, out_dir: [[*cargo(worktree, folder), "llvm-cov", "--lcov", "--output-path",

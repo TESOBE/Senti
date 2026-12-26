@@ -52,9 +52,9 @@ def test_what_is_not_a_tracing_line_is_a_plain_message(raw):
 def test_fix_this_builds_the_crate_in_its_folder_with_cargo():
     toolchain = RUST.toolchain.at("seq")
     assert toolchain.command("/w") == [str(rust_tracing.CARGO_IN), "/w/seq"]
-    assert toolchain.source_dirs == ("seq/src", "seq/tests")
+    assert toolchain.source_dirs == ("seq/src", "seq/tests", "seq/crates")  # crates/: a Cargo workspace's members
     assert "Rust crate in {worktree}/seq" in toolchain.fix_notes
-    assert RUST.toolchain.at("").source_dirs == ("src", "tests")  # a crate at the top of its checkout
+    assert RUST.toolchain.at("").source_dirs == ("src", "tests", "crates")  # a crate or workspace at the top of its checkout
 
 
 @pytest.mark.skipif(not shutil.which("cargo"), reason="cargo is not installed")
