@@ -515,6 +515,20 @@ def test_a_fix_whose_tests_did_not_pass_is_not_staged_and_says_why(cfg, trees, m
         "rest": "Fixed: it checks the bank now."}
 
 
+def test_a_fix_no_test_can_reach_may_leave_the_tests_unrun_and_tests_not_run_are_not_called_failed(cfg, trees, monkeypatch):
+    source, worktree = trees
+    fid = new_finding(cfg)
+    answer = (f"Fixed: the hand-run main method held two real tokens, so it is gone.\nTests: not run: no test reaches "
+              f"the change\n{fixer.NO_TEST} the method is run by hand and no suite calls it.\nCommit: Remove the tokens")
+    monkeypatch.setattr(fixer, "run_claude", claude_that(worktree, answer))
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    assert fixer.fix(cfg, fid) != "failed"
+    said = f"{fixer.NOT_STAGED_TESTS}\nFixed: it checks the bank now.\nTests: not run: the build took too long."
+    assert fixer.not_staged("failed", said) == {
+        "lead": "Built, but not staged: the tests were not run.", "failed": None,
+        "rest": "Fixed: it checks the bank now.\nTests: not run: the build took too long."}
+
+
 def test_a_fix_without_a_regression_test_is_shown_as_built_but_not_staged():
     said = f"{fixer.NOT_STAGED_NO_TEST}\nFixed: it checks the bank now.\nTests: passed: 3 tests."
     assert fixer.not_staged("failed", said) == {
@@ -1054,6 +1068,7 @@ def test_a_sonarcloud_false_positive_may_be_marked_nosonar_without_running_tests
     assert "NOSONAR" in fixer.prompt({**finding, "key": "sonar:abc"}, "/w", toolchain)
     assert "NOSONAR" not in fixer.prompt({**finding, "key": "log:abc"}, "/w", toolchain)
     assert "placeholder that is not shaped like a real one" in fixer.prompt({**finding, "key": "sonar:abc"}, "/w", toolchain)
+    assert "where SonarCloud reads no NOSONAR comment" in fixer.prompt({**finding, "key": "sonar:abc"}, "/w", toolchain)
     repo = tmp_path / "r"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -1341,3 +1356,26 @@ def test_focus_on_a_service_focuses_on_all_its_instances(cfg, monkeypatch):
     with pytest.raises(ValueError):
         fixer.focus_service(configs, "nothing", True)
     fixer.focus_on(portal, False)
+
+
+def test_one_fix_takes_every_finding_of_its_sonarcloud_rule_and_the_others_leave_the_queue(cfg, trees, monkeypatch):
+    source, worktree = trees
+    store = Store(cfg.db_path)
+    made = {}
+    for name, rule in (("A", "s:1"), ("B", "s:1"), ("C", "s:2")):
+        made[name] = store.upsert_finding({
+            "key": f"sonar:{name}", "title": f"Check this in {name}.scala", "category": "security", "signature_ids": [],
+            "evidence": f"SonarCloud (Ada_OBP-API) reports, by its rule {rule}, security high:\n- {name}.scala:3 on the main branch",
+            "hypothesis": "h", "files": [f"{name}.scala:3"], "suggested_fix": "f", "impact": 4, "confidence": 0.6,
+            "effort": 1, "trend": "stable"})
+    store.db.execute("UPDATE findings SET fix_status = 'queued' WHERE id = ?", (made["B"],))
+    store.commit()
+    store.close()
+    asked = []
+    run = claude_that(worktree, FIXED)
+    monkeypatch.setattr(fixer, "run_claude", lambda *a, **k: (asked.append(a[0]), run(*a, **k))[1])
+    monkeypatch.setattr(fixer, "compiles", lambda w, t: None)
+    fixer.fix(cfg, made["A"])
+    told = " ".join(map(str, asked[0]))
+    assert f"#{made['B']} Check this in B.scala" in told and "C.scala" not in told  # the same rule only
+    assert row(cfg, made["B"])["fix_status"] is None  # out of the queue: this fix takes it

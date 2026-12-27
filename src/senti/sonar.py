@@ -32,7 +32,7 @@ import httpx
 from . import work
 from .analyst import ask
 from .config import Config
-from .store import Store
+from .store import Store, now
 
 logger = logging.getLogger(__name__)
 
@@ -250,9 +250,8 @@ OLD_KEYED = re.compile(r"^SonarCloud \((?P<project>[^)]+)\) reports, by its rule
 
 
 def _rekey_old(store: "Store") -> None:
-    """Give the findings kept under the older keys, which also named the project, the key they have now. A finding
-    made again under the new key meanwhile (after the service moved to another project) is merged into the older one,
-    which keeps its history, when it has none of its own."""
+    """Give the findings kept under the older keys, which also named the project, the key they have now. When the same
+    issue is also held under the new key, the one of the two with no history goes, so that it is held once."""
     rows = store.db.execute("SELECT id, key, evidence FROM findings WHERE key LIKE ?", (KEY_PREFIX + "%",)).fetchall()
     held = {r["key"]: r["id"] for r in rows}
     for r in rows:
@@ -265,13 +264,31 @@ def _rekey_old(store: "Store") -> None:
             continue  # already re-keyed, or not one of the old keys
         twin = held.get(new)
         if twin is not None:
-            if twin > r["id"] and _no_history(store, twin):
-                store.db.execute("DELETE FROM suggestions WHERE finding_id = ?", (twin,))
-                store.db.execute("DELETE FROM findings WHERE id = ?", (twin,))
-            else:
+            gone = r["id"] if _no_history(store, r["id"]) else twin if _no_history(store, twin) else None
+            if gone is None:
                 continue  # both have a history: left as two findings
+            store.db.execute("DELETE FROM suggestions WHERE finding_id = ?", (gone,))
+            store.db.execute("DELETE FROM findings WHERE id = ?", (gone,))
+            if gone == r["id"]:
+                continue  # the twin already has the new key
         store.db.execute("UPDATE findings SET key = ? WHERE id = ?", (new, r["id"]))
         held[new] = r["id"]
+
+
+RULE_OF = re.compile(r"by its rule (\S+),")  # in a finding's evidence (findings below)
+
+
+def same_rule(store: "Store", finding: dict) -> list[dict]:
+    """The other open SonarCloud findings of the finding's rule that are not being fixed or waiting in a person's
+    working tree, so that one fix takes all of them: SonarCloud makes one finding per rule and file."""
+    m = RULE_OF.search(finding.get("evidence") or "") if str(finding.get("key") or "").startswith(KEY_PREFIX) else None
+    if not m:
+        return []
+    return [dict(r) for r in store.db.execute(
+        "SELECT id, title, files FROM findings WHERE key LIKE ? AND id != ? AND instr(evidence, ?) > 0 "
+        "AND status IN ('open', 'suggested', 'accepted', 'later') "
+        "AND (fix_status IS NULL OR fix_status IN ('queued', 'failed', 'discarded')) ORDER BY id",
+        (KEY_PREFIX + "%", finding["id"], f"by its rule {m.group(1)},"))]
 
 
 def _no_history(store: "Store", finding_id: int) -> bool:
@@ -317,11 +334,13 @@ def findings(project: str, kept: list[dict], rules: dict[str, dict] | None = Non
     return made
 
 
-def record(config: Config, project: str, made: list[dict]) -> dict:
+def record(config: Config, project: str, made: list[dict], revision: str | None = None) -> dict:
     """Add or update the findings; mark fixed those from SonarCloud it no longer reports, unless acted on or
     dismissed. A finding another project reported before (the service moved to a fork's project) is the same finding
-    when the rule and file are the same, and marked fixed when this project does not report it. Returns how many were
-    added, updated and marked fixed."""
+    when the rule and file are the same, and marked fixed when this project does not report it. A committed fix that
+    SonarCloud still reports at `revision`, the commit it analysed, when that commit includes the fix, did not clear
+    it: the finding opens again, with its fix failed, so Fix this can try again. Returns how many were added, updated,
+    marked fixed and opened again."""
     store = Store(config.db_path)
     try:
         keys = {f["key"] for f in made}
@@ -334,10 +353,23 @@ def record(config: Config, project: str, made: list[dict]) -> dict:
             (KEY_PREFIX + "%",)) if r["key"] not in keys]
         for finding_id in gone:
             store.add_feedback(finding_id, "fixed", "SonarCloud no longer reports it.", 0, from_sentinel=True)
+        still = []
+        for r in store.db.execute("SELECT id, key, fix FROM findings WHERE key LIKE ? AND status = 'fixed' AND "
+                                  "fix_status = 'committed'", (KEY_PREFIX + "%",)).fetchall():
+            sha = (r["fix"] or "").split(" ", 1)[0]  # "<sha> on <branch>: <subject>"
+            if (revision and r["key"] in keys and sha
+                    and subprocess.run(["git", "-C", config.obp_api_source, "merge-base", "--is-ancestor", sha, revision],
+                                       capture_output=True).returncode == 0):
+                said = (f"SonarCloud still reports it at {revision[:9]}, which includes the fix ({sha[:9]}), so the fix "
+                        "did not clear it.")
+                store.add_feedback(r["id"], "open", said, 0, from_sentinel=True)
+                store.db.execute("UPDATE findings SET fix_status = 'failed', fix = ?, fix_at = ? WHERE id = ?",
+                                 (f"{said} Try fixing it again.", now(), r["id"]))
+                still.append(r["id"])
         store.commit()
     finally:
         store.close()
-    return {"added": len(keys - before), "updated": len(keys & before), "fixed": len(gone)}
+    return {"added": len(keys - before), "updated": len(keys & before), "fixed": len(gone), "opened_again": len(still)}
 
 
 def check(config: Config, owns=None) -> dict:
@@ -345,7 +377,10 @@ def check(config: Config, owns=None) -> dict:
     kept, pr = fetch(config.sonarcloud_project, config.obp_api_source)
     if owns:
         kept = [k for k in kept if owns(k["path"])]
-    done = record(config, config.sonarcloud_project, findings(config.sonarcloud_project, kept, explained(config, kept)))
+    analyses = _get("project_analyses/search", {"project": config.sonarcloud_project, "ps": 1}).get("analyses", [])
+    revision = analyses[0].get("revision") if analyses else None  # the commit the latest analysis read
+    done = record(config, config.sonarcloud_project, findings(config.sonarcloud_project, kept, explained(config, kept)),
+                  revision)
     return {**done, "pull_request": pr["key"] if pr else None}
 
 

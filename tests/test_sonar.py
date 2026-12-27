@@ -11,8 +11,10 @@ def issue(key, rule, path, line, quality, severity, message="Do this. Because.")
             "impacts": [{"softwareQuality": quality, "severity": severity}]}
 
 
-def fake(monkeypatch, issues, hotspots=(), pr_issues=(), pr=None):
+def fake(monkeypatch, issues, hotspots=(), pr_issues=(), pr=None, revision=None):
     def get(path, params):
+        if path == "project_analyses/search":
+            return {"analyses": [{"date": "2026-12-26T20:00:00+0000", "revision": revision}] if revision else []}
         if path == "issues/search":
             found = list(pr_issues) if "pullRequest" in params else list(issues)
             return {"issues": found, "total": len(found)}
@@ -62,14 +64,14 @@ def test_new_issues_on_the_pull_request_count_from_medium_and_are_new(monkeypatc
 def test_a_finding_sonarcloud_no_longer_reports_is_marked_fixed_unless_dismissed(config, monkeypatch):
     config = replace(config, sonarcloud_project=PROJECT)
     fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH"), issue("b", "s:7", MAIN, 11, "SECURITY", "HIGH")])
-    assert sonar.check(config) == {"added": 2, "updated": 0, "fixed": 0, "pull_request": None}
+    assert sonar.check(config) == {"added": 2, "updated": 0, "fixed": 0, "opened_again": 0, "pull_request": None}
     store = Store(config.db_path)
     dismissed = store.db.execute("SELECT id FROM findings WHERE title LIKE 'Do this%' ORDER BY id").fetchall()[1][0]
     store.add_feedback(dismissed, "dismissed", None, 0)
     store.commit()
     store.close()
     fake(monkeypatch, [issue("a", "s:1", MAIN, 12, "SECURITY", "HIGH")])  # moved, still there
-    assert sonar.check(config) == {"added": 0, "updated": 1, "fixed": 0, "pull_request": None}
+    assert sonar.check(config) == {"added": 0, "updated": 1, "fixed": 0, "opened_again": 0, "pull_request": None}
     fake(monkeypatch, [])
     assert sonar.check(config)["fixed"] == 1
     store = Store(config.db_path)
@@ -97,13 +99,61 @@ def test_moving_to_a_forks_project_keeps_the_findings_merges_their_twins_and_clo
     store.upsert_finding(twin)
     store.commit()
     store.close()
-    assert sonar.check(fork) == {"added": 0, "updated": 1, "fixed": 1, "pull_request": None}
+    assert sonar.check(fork) == {"added": 0, "updated": 1, "fixed": 1, "opened_again": 0, "pull_request": None}
     store = Store(config.db_path)
     rows = store.db.execute("SELECT id, status, evidence FROM findings ORDER BY id").fetchall()
     store.close()
     assert [(r[0], r[1]) for r in rows if "rule s:1," in r[2]] == [(kept_id, "open")]  # one, the one with the history
     assert "SonarCloud (Fork_OBP-API)" in [r[2] for r in rows if r[0] == kept_id][0]
     assert [r[1] for r in rows if "rule s:7," in r[2]] == ["fixed"]  # the fork no longer reports it
+
+
+def test_an_older_keyed_twin_made_after_the_finding_under_the_new_key_goes_when_it_has_no_history(config, monkeypatch):
+    import hashlib
+    config = replace(config, sonarcloud_project=PROJECT)
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH")])
+    sonar.check(config)  # under the new key, and it has a history
+    store = Store(config.db_path)
+    kept_id = store.db.execute("SELECT id FROM findings").fetchone()[0]
+    store.add_feedback(kept_id, "comment", "Fixed once", 0)
+    twin = sonar.findings(PROJECT, sonar.fetch(PROJECT)[0])[0]  # made later by a Senti that keyed by project too
+    store.upsert_finding({**twin, "key": "sonar:" + hashlib.sha1(f"{PROJECT}|s:1|{MAIN}".encode()).hexdigest()[:16]})
+    store.commit()
+    store.close()
+    sonar.check(config)
+    store = Store(config.db_path)
+    assert [r[0] for r in store.db.execute("SELECT id FROM findings")] == [kept_id]  # held once
+    store.close()
+
+
+def test_a_committed_fix_that_sonarcloud_still_reports_at_a_commit_including_it_opens_again(config, tmp_path, monkeypatch):
+    import subprocess
+    source = tmp_path / "checkout"
+    source.mkdir()
+    run = lambda *a: subprocess.run(["git", "-C", str(source), *a], check=True, capture_output=True, text=True).stdout.strip()
+    run("init", "-q")
+    run("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "the fix")
+    fix_sha = run("rev-parse", "HEAD")
+    run("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "later")
+    analysed = run("rev-parse", "HEAD")
+    config = replace(config, sonarcloud_project=PROJECT, obp_api_source=str(source))
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH")])
+    sonar.check(config)
+    store = Store(config.db_path)
+    finding_id = store.db.execute("SELECT id FROM findings").fetchone()[0]
+    store.db.execute("UPDATE findings SET fix_status = 'committed', fix = ? WHERE id = ?", (f"{fix_sha} on main: the fix", finding_id))
+    store.add_feedback(finding_id, "fixed", "Should be fixed now", 0)
+    store.commit()
+    store.close()
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH")], revision=fix_sha[:7] + "0" * 33)  # not a commit here
+    assert sonar.check(config)["opened_again"] == 0  # an analysis Senti cannot place says nothing
+    fake(monkeypatch, [issue("a", "s:1", MAIN, 10, "SECURITY", "HIGH")], revision=analysed)
+    assert sonar.check(config)["opened_again"] == 1
+    store = Store(config.db_path)
+    status, fix_status, fix = store.db.execute("SELECT status, fix_status, fix FROM findings").fetchone()
+    store.close()
+    assert (status, fix_status) == ("open", "failed")
+    assert fix.startswith(f"SonarCloud still reports it at {analysed[:9]}, which includes the fix ({fix_sha[:9]})")
 
 
 def test_each_rule_is_explained_once_in_plain_english_and_the_finding_says_why(config, monkeypatch):
