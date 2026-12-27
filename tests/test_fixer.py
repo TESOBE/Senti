@@ -1053,6 +1053,7 @@ def test_a_sonarcloud_false_positive_may_be_marked_nosonar_without_running_tests
     # Only a SonarCloud finding is told about NOSONAR
     assert "NOSONAR" in fixer.prompt({**finding, "key": "sonar:abc"}, "/w", toolchain)
     assert "NOSONAR" not in fixer.prompt({**finding, "key": "log:abc"}, "/w", toolchain)
+    assert "placeholder that is not shaped like a real one" in fixer.prompt({**finding, "key": "sonar:abc"}, "/w", toolchain)
     repo = tmp_path / "r"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)

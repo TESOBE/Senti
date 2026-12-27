@@ -104,7 +104,7 @@ def _kept(issue: dict) -> bool:
 # older severity when it is the higher, so that the issues setting the ratings are never left out.
 RATED = {"BUG": "RELIABILITY", "VULNERABILITY": "SECURITY"}
 # One blocker bug or vulnerability makes its rating E, one critical D, wherever it is: kept even in test code, where
-# Fix this most often finds a made-up value and marks it NOSONAR
+# Fix this most often finds a made-up value, and marks it NOSONAR or replaces it with a placeholder
 RATING_SINKERS = {"BLOCKER": "E", "CRITICAL": "D"}
 OLD_SEVERITY = {"BLOCKER": "BLOCKER", "CRITICAL": "HIGH", "MAJOR": "MEDIUM", "MINOR": "LOW", "INFO": "INFO"}
 

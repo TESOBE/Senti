@@ -336,7 +336,10 @@ NOSONAR_NOTE = (
     "style (// in Scala, -- in SQL, # in Python, shell and YAML), saying NOSONAR, a dash and why the line is safe, "
     "e.g. // NOSONAR — a made-up password for the test. SonarCloud then stops reporting it. Use it only for the "
     "lines the finding names, never on a line with a real problem, and never for a security hotspot (SonarCloud does "
-    "not apply it to those: say Not an issue instead, and why, so that a person marks it Safe on SonarCloud). When "
+    "not apply it to those: say Not an issue instead, and why, so that a person marks it Safe on SonarCloud), nor for a "
+    "secret or token found by a rule whose key starts with secrets: (SonarCloud ignores NOSONAR there): replace a "
+    "made-up or example one with a placeholder that is not shaped like a real one, such as \"<an example JSON Web "
+    "Token>\", and have the program read a real one when it runs. When "
     "you only add NOSONAR comments, compile (step 4) but do not run tests (step 5), and reply Tests: not run: only "
     "NOSONAR comments added.\n")
 # A trailing comment with NOSONAR, and any trailing comment, in the comment styles the note names
