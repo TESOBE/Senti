@@ -286,7 +286,9 @@ def run_claude(cmd: list[str], env: dict, timeout_minutes: int, on_step, stopped
                         cost = event.get("total_cost_usd")
                         result = (event.get("result") or "")[:result_max]
                         if event.get("is_error") or event.get("subtype") != "success":
-                            error = f"Claude Code stopped: {event.get('subtype')}"
+                            # An error from the model's API (a usage limit, say) comes as "success" with its reason as the result
+                            reason = result if event.get("subtype") == "success" else event.get("subtype")
+                            error = f"Claude Code stopped: {reason or 'no reason given'}"
                         continue
                     for kind, text in describe(event, full):
                         on_step(kind, text)

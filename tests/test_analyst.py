@@ -197,6 +197,13 @@ def test_the_claude_check_says_why_it_failed(analyst_config, monkeypatch):
     assert not check_claude(analyst_config)["ok"]
 
 
+def test_an_error_claude_code_calls_success_gives_its_reason(analyst_config, tmp_path):
+    said = "You've hit your monthly spend limit · your limit resets Dec 31"
+    (tmp_path / "events.jsonl").write_text(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": said}) + "\n")
+    check = check_claude(analyst_config)
+    assert not check["ok"] and check["error"] == f"Claude Code stopped: {said}"
+
+
 def test_the_page_keeps_the_claude_check_for_every_instance(analyst_config, tmp_path):
     other = replace(analyst_config, name="other", db_path=str(tmp_path / "other.db"))
     server = make_server([analyst_config, other], "127.0.0.1", 0)
