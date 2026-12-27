@@ -478,7 +478,7 @@ body:not([data-page="main"]) #suggestions, body:not([data-page="main"]) #setup, 
 .fleet th[scope="row"] .sonar a { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 400;
   color: var(--muted); text-decoration: none; }
 .fleet th[scope="row"] .sonar a:hover { color: var(--ink); }
-.fleet th[scope="row"] .focus-service { margin-left: 8px; padding: 0 8px; min-height: 22px; font-size: 11px; font-weight: 500;
+.fleet th[scope="row"] .focus-service { padding: 0 8px; min-height: 22px; font-size: 11px; font-weight: 500;
   border: 1px solid var(--line); border-radius: 11px; background: none; color: var(--muted); cursor: pointer; vertical-align: 2px; }
 .fleet th[scope="row"] .focus-service:hover { color: var(--ink); border-color: var(--line-strong); }
 .fleet th[scope="row"] .focus-service.on { color: var(--warn); border-color: var(--warn); }
@@ -3535,13 +3535,13 @@ function renderInstances() {
     focus.colSpan = environments.length + 1;
     return [
       el('tr', { className: 'service' }, [
-        el('th', { scope: 'row' }, [service, focusServiceButton(service, of), ...remotesOf(service),
+        el('th', { scope: 'row' }, [service, ...remotesOf(service),
                                     ...sonarSummary(service)]),
         ...environments.map((e) => el('td', {}, of.filter((i) => i.environment === e)
           .map((i) => instanceButton(i, placeOf(i))))),
         changesCell(service),
       ]),
-      el('tr', { className: 'focus-row' }, [el('th', { scope: 'row', textContent: 'Focus', title: `What the next analysis of ${service} should look at first` }), focus]),
+      el('tr', { className: 'focus-row' }, [el('th', { scope: 'row' }, [focusServiceButton(service, of)]), focus]),
     ];
   });
   grid.replaceChildren(el('table', {}, [el('thead', {}, [head]), el('tbody', {}, rows)]));
